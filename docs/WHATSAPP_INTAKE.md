@@ -24,7 +24,7 @@ missed:
 
 1. **Vercel → Settings → Environment Variables:** add `WA_LISTENER_KEY`. Use any long random text (at least 20 characters, e.g. from a password generator). Then redeploy. The database tables are created by the deploy's migration.
 2. **File storage:** WhatsApp files use the same Cloudflare R2 storage as compliance documents (already set up, see COMPLIANCE.md). Nothing new to do.
-3. **Users → each staff member → phone:** save the number each person uses on WhatsApp. Without it, their replies in a group are not recognised, and the WhatsApp page lists who is missing.
+3. **Admin → Users → open the person → Edit → WhatsApp / Phone Number:** save the number each person uses on WhatsApp (10 digits is enough; each person can also do it in their own Profile). Without it, their replies in a group are not recognised, and the WhatsApp page lists who is missing.
 4. **Office PC (the one that stays on):**
    - install **Node.js 20 or newer** (nodejs.org, LTS);
    - copy the `listener` folder of this repository to `C:\MVC\whatsapp-listener`;
@@ -36,6 +36,18 @@ missed:
    - its **client**, and
    - for Gudakesa, its **Desk** (GUDAKESA), so its files go to Gudakesa Desk.
 7. Keep the dedicated number's **phone charged and on Wi-Fi**. A linked device stops working if the phone is offline for about 14 days.
+
+## Moving the listener to another PC
+
+Everything the listener needs is in two folders: the program (`C:\MVC\whatsapp-listener`) and its data
+(`C:\MVC\whatsapp-listener-data`, which holds the WhatsApp login and the messages not yet sent).
+
+1. On the **old PC**: close the listener window, and in Task Scheduler disable or delete its task. Two PCs must never run it at the same time with the same login.
+2. Copy **both folders** to the new PC at the same paths (pen drive or Google Drive), but leave out `node_modules`.
+3. On the **new PC**: install Node.js 20+, open Command Prompt in `C:\MVC\whatsapp-listener`, run `npm install`, then `npm start`. Because the login was copied, it connects without a QR code.
+4. Create the Task Scheduler task on the new PC (step 5 above) and set the PC never to sleep.
+
+If the data folder cannot be copied (old PC dead): on the dedicated phone, WhatsApp → Linked devices → tap *MVC Listener* → Log out; then set up the new PC from step 4 above and scan a new QR. Messages that came while no PC was linked are not picked up, so check the groups for that gap by hand.
 
 ## Neon (database) cost
 

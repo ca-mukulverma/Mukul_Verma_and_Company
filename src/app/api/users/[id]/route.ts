@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { forgetStaffPhones } from "@/lib/wa-intake";
 import { prisma } from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
@@ -56,6 +57,7 @@ export async function GET(
         name: true,
         email: true,
         role: true,
+        phone: true,
         avatar: true, // Ensure avatar is included
         isActive: true,
         createdAt: true,
@@ -137,7 +139,18 @@ export async function PUT(
     }
 
     // Get request data
-    const { name, email, role: newRole, phone, password } = await req.json();
+    const { name, email, role: newRole, phone: rawPhone, password } = await req.json();
+    // Phone: undefined = leave as is, "" or null = remove, otherwise +91XXXXXXXXXX
+    let phone: string | null | undefined = undefined;
+    if (rawPhone === null || rawPhone === "") {
+      phone = null;
+    } else if (typeof rawPhone === "string") {
+      const digits = rawPhone.replace(/\D/g, "").slice(-10);
+      if (!/^[6-9]\d{9}$/.test(digits)) {
+        return NextResponse.json({ error: "Phone must be a 10-digit Indian mobile number" }, { status: 400 });
+      }
+      phone = `+91${digits}`;
+    }
     const normalizedEmail = email?.toLowerCase().trim();
 
     // Get the user to update
@@ -203,9 +216,11 @@ export async function PUT(
         `Role changed from "${userToUpdate.role}" to "${newRole}". Please log out and log back in to see the changes.`
       );
     }
-    if (phone && phone !== userToUpdate.phone) {
+    if (phone !== undefined && phone !== userToUpdate.phone) {
       updatedFields.push(
-        `Phone number changed from "${userToUpdate.phone}" to "${phone}"`
+        phone
+          ? `Phone number changed from "${userToUpdate.phone ?? "none"}" to "${phone}"`
+          : "Phone number removed"
       );
     }
     if (password) {
@@ -224,6 +239,7 @@ export async function PUT(
         updatedById,
       },
     });
+    if (phone !== undefined && phone !== userToUpdate.phone) await forgetStaffPhones();
 
     // Send notifications
     const isSelfUpdate = updatedById === userId;

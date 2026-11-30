@@ -47,6 +47,13 @@ const editUserSchema = z.object({
   ], {
     required_error: "Please select a role",
   }),
+  // The number the person uses on WhatsApp. 10 digits or +91XXXXXXXXXX; empty removes it.
+  phone: z
+    .string()
+    .transform((v) => v.replace(/\D/g, "").slice(-10))
+    .refine((v) => v === "" || /^[6-9]\d{9}$/.test(v), {
+      message: "Enter a 10-digit Indian mobile number",
+    }),
 });
 
 // Update the params type to reflect that it's a Promise in Next.js 15
@@ -60,12 +67,13 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
   const userId = resolvedParams.id;
 
   // Setup form with default values
-  const form = useForm<z.infer<typeof editUserSchema>>({
+  const form = useForm<z.input<typeof editUserSchema>, unknown, z.output<typeof editUserSchema>>({
     resolver: zodResolver(editUserSchema),
     defaultValues: {
       name: "",
       email: "",
       role: "BUSINESS_EXECUTIVE",
+      phone: "",
     },
   });
 
@@ -81,6 +89,7 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
           name: userData.name,
           email: userData.email,
           role: userData.role,
+          phone: userData.phone ?? "",
         });
       } catch {
         toast.error("Failed to load user data");
@@ -93,15 +102,16 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
   }, [userId, form]);
 
   // Handle form submission
-  const onSubmit = async (data: z.infer<typeof editUserSchema>) => {
+  const onSubmit = async (data: z.output<typeof editUserSchema>) => {
     setIsSubmitting(true);
     try {
-      await axios.put(`/api/users/${userId}`, data);
+      await axios.put(`/api/users/${userId}`, { ...data, phone: data.phone ? `+91${data.phone}` : null });
       toast.success("User updated successfully");
       router.push(`/dashboard/admin/users/${userId}`);
     } catch (error) {
       console.error("Error:", error);
-      toast.error("An error occurred");
+      const message = axios.isAxiosError(error) ? error.response?.data?.error : undefined;
+      toast.error(message || "An error occurred");
     } finally {
       setIsSubmitting(false);
     }
@@ -190,6 +200,23 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
                     <FormControl>
                       <Input {...field} />
                     </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="phone"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>WhatsApp / Phone Number</FormLabel>
+                    <FormControl>
+                      <Input {...field} inputMode="tel" placeholder="98XXXXXXXX" />
+                    </FormControl>
+                    <p className="text-xs text-muted-foreground">
+                      The number this person uses on WhatsApp. Needed so their replies in client groups are recognised.
+                    </p>
                     <FormMessage />
                   </FormItem>
                 )}

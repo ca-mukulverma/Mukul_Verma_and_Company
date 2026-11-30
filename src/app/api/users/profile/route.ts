@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { forgetStaffPhones } from "@/lib/wa-intake";
 import { prisma } from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
@@ -119,6 +120,7 @@ export async function PUT(request: Request) {
       where: { id: userId },
       data: userData,
     });
+    if (userData.phone !== undefined && userData.phone !== userToUpdate.phone) await forgetStaffPhones();
 
     // Send notifications
     if (updatedFields.length > 0) {
