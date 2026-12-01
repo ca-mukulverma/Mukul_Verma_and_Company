@@ -35,6 +35,30 @@ export const TOUR_CLOSED_EVENT = "app:tour-closed";
 // Newest first
 export const ANNOUNCEMENTS: Announcement[] = [
   {
+    id: "gstr1-workbench",
+    date: "2026-12-01",
+    audience: "everyone",
+    title: { en: "GSTR-1 Workbench inside Compliance, with your work saved", hi: "Compliance में GSTR-1 Workbench, आपका काम सेव रहता है" },
+    steps: {
+      en: [
+        "Open a client's GSTR-1 period in Compliance and click Open GSTR-1 Workbench. It opens in a new tab with the party, GSTIN and period filled in.",
+        "Your files, choices and column mapping are saved as you work. Close the tab any time; next time it opens where you left off, on any PC.",
+        "One person works on a period at a time. Others see who is on it and can only view and download.",
+        "After the GSTR-1 is filed, the button shows the final working, to view and download. The uploaded files are deleted once the GSTR-3B is filed.",
+      ],
+      hi: [
+        "Compliance में क्लाइंट का GSTR-1 पीरियड खोलें और Open GSTR-1 Workbench दबाएँ। यह नए टैब में पार्टी, GSTIN और पीरियड भरा हुआ खुलता है।",
+        "आपकी फ़ाइलें, चुनाव और कॉलम मैपिंग काम करते-करते सेव होते रहते हैं। टैब कभी भी बंद करें; अगली बार वहीं से खुलेगा, किसी भी कंप्यूटर पर।",
+        "एक पीरियड पर एक समय में एक ही व्यक्ति काम करता है। बाकी लोग देखते हैं कि कौन काम कर रहा है, और सिर्फ़ देख व डाउनलोड कर सकते हैं।",
+        "GSTR-1 फ़ाइल होने के बाद बटन फ़ाइनल वर्किंग दिखाता है, देखने और डाउनलोड के लिए। GSTR-3B फ़ाइल होने पर अपलोड की गई फ़ाइलें हट जाती हैं।",
+      ],
+    },
+    push: {
+      title: "New: GSTR-1 Workbench in Compliance",
+      body: "Open a GSTR-1 period → Open GSTR-1 Workbench. Your work is saved; carry on any time.",
+    },
+  },
+  {
     id: "ledger-pdf-whatsapp-email",
     date: "2026-11-23",
     audience: "admin",

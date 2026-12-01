@@ -11,6 +11,7 @@ import { runAnnouncementPushes } from "@/lib/whats-new-server";
 import { sendAttendanceReminders } from "@/lib/attendance";
 import { alertMissingDeskReports } from "@/lib/desk";
 import { cleanupLedgerShares, sendMonthlyRecoveryReport } from "@/lib/tally-debtors";
+import { purgeFiledWorkbenchFiles } from "@/lib/gstr1-workbench";
 
 export const maxDuration = 60;
 
@@ -47,6 +48,8 @@ export async function GET(request: Request) {
     await runStep("cleanup-notifications", runCleanupNotifications),
     // Debtors: ledger PDFs whose 7-day WhatsApp link has expired (R2 only, no database)
     await runStep("ledger-share-cleanup", cleanupLedgerShares),
+    // GSTR-1 Workbench: uploaded files of periods whose GSTR-3B is filed (the compact working stays)
+    await runStep("gstr1-workbench-files", () => purgeFiledWorkbenchFiles()),
     // Debtors: on the 1st (or the next days, if missed) last month's recovery to Admin, once
     await runStep("recovery-report", sendMonthlyRecoveryReport),
     await runStep("billing-email-delivery", runBillingEmailDelivery),
