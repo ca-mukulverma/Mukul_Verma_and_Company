@@ -30,6 +30,7 @@ const DESK_FEED = "wa:desk:"; // + Desk code -> list of JSON items
 const ACKED = "wa:desk:acked"; // set of WaMessage ids collected by a Desk (written to the DB at the next batch)
 const LISTENER_SEEN = "wa:listener:seen";
 const STAFF_CACHE = "wa:staff:v1";
+const CHECK_NOW = "wa:listener:check"; // set by Admin's "Check now"; the listener asks every minute
 const DAY = 24 * 60 * 60;
 
 
@@ -44,6 +45,12 @@ export interface IncomingMessage {
   fileName?: string;
   fileKey?: string;
   fileSize?: number;
+}
+
+/** A group the dedicated number is in (sent by the listener when it connects, even with no new message). */
+export interface IncomingGroup {
+  jid: string;
+  name?: string;
 }
 
 // ------------------------------------------------------------------ listener key
@@ -61,6 +68,25 @@ export async function listenerFromRequest(request: Request): Promise<boolean> {
     /* optional */
   }
   return true;
+}
+
+/** Admin's "Check now": the listener sees it within a minute and sends at once (any hour). */
+export async function askListenerToCheck(): Promise<boolean> {
+  try {
+    await redis.set(CHECK_NOW, new Date().toISOString(), "EX", 15 * 60);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The listener's one-minute question (Redis only, no database): has Admin asked for a check? */
+export async function takeCheckRequest(): Promise<boolean> {
+  try {
+    return !!(await redis.getdel(CHECK_NOW));
+  } catch {
+    return false;
+  }
 }
 
 export async function listenerLastSeen(): Promise<string | null> {
@@ -171,11 +197,28 @@ export interface BatchResult {
   answered: number;
   alerts: number;
   groups: number;
+  listed: number;
   summary: number;
 }
 
-export async function saveBatch(messages: IncomingMessage[], endOfDay = false, now = new Date()): Promise<BatchResult> {
-  const res: BatchResult = { saved: 0, answered: 0, alerts: 0, groups: 0, summary: 0 };
+export async function saveBatch(
+  messages: IncomingMessage[],
+  endOfDay = false,
+  now = new Date(),
+  groupList: IncomingGroup[] = []
+): Promise<BatchResult> {
+  const res: BatchResult = { saved: 0, answered: 0, alerts: 0, groups: 0, listed: 0, summary: 0 };
+  // Every group the number is in, so Admin can link them before anyone writes
+  if (groupList.length) {
+    const known = new Map((await prisma.waGroup.findMany({ select: { jid: true, name: true } })).map((g) => [g.jid, g.name]));
+    for (const g of groupList) {
+      const name = (g.name || g.jid).slice(0, 120);
+      if (!known.has(g.jid)) await prisma.waGroup.create({ data: { jid: g.jid, name } });
+      else if (g.name && known.get(g.jid) !== name) await prisma.waGroup.update({ where: { jid: g.jid }, data: { name } });
+      else continue;
+      res.listed++;
+    }
+  }
   // Desk collections since the last batch
   let acked: string[] = [];
   try {
