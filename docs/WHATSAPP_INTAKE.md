@@ -37,6 +37,13 @@ missed:
    - for Gudakesa, its **Desk** (GUDAKESA), so its files go to Gudakesa Desk.
 7. Keep the dedicated number's **phone charged and on Wi-Fi**. A linked device stops working if the phone is offline for about 14 days.
 
+## If the window keeps showing "connection closed … 405"
+
+WhatsApp refuses a linked device that announces an old WhatsApp Web version (this started on 30 Nov 2026). The
+listener asks web.whatsapp.com for the current version at every start, and prints it ("WhatsApp Web version …").
+If 405 still repeats, get the newest `listener/index.mjs` from GitHub, and if that does not help, put the current
+version in `.env` as `WA_VERSION=2.3000.xxxxxxxxxx` (ask Claude for the current number) and start it again.
+
 ## Moving the listener to another PC
 
 Everything the listener needs is in two folders: the program (`C:\MVC\whatsapp-listener`) and its data
