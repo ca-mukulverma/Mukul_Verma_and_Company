@@ -40,7 +40,9 @@ if (KEY.length < 20) {
 fs.mkdirSync(DATA, { recursive: true });
 const QUEUE = path.join(DATA, "queue.jsonl");
 const STATE = path.join(DATA, "state.json");
-const log = pino({ level: "warn" });
+// Only fatal library errors are shown; the listener's own lines say what is happening.
+// (WhatsApp's library prints harmless decrypt errors for direct chats and the first messages after linking.)
+const log = pino({ level: process.env.LOG_LEVEL || "fatal" });
 const say = (...a) => console.log(new Date().toLocaleString("en-IN"), ...a);
 
 // ------------------------------------------------------------------ the queue on disk
@@ -196,7 +198,11 @@ async function start() {
       const text = m.conversation || m.extendedTextMessage?.text || m.imageMessage?.caption || m.documentMessage?.caption || m.videoMessage?.caption || "";
       const mediaType = Object.keys(MEDIA).find((k) => m[k]);
       if (!text && !mediaType) continue; // reactions, polls, protocol messages
-      const sender = (msg.key.participant || msg.participant || "").split("@")[0].split(":")[0];
+      // Groups now often name the sender by a hidden id ("...@lid") instead of the phone number;
+      // WhatsApp then sends the phone number alongside as participantPn. Use the phone when given.
+      const senderJid = [msg.key.participantPn, msg.key.senderPn, msg.key.participant, msg.participant].find((j) => j && !j.endsWith("@lid"))
+        || msg.key.participant || msg.participant || "";
+      const sender = senderJid.split("@")[0].split(":")[0];
       const out = {
         waId: msg.key.id,
         groupJid: jid,
