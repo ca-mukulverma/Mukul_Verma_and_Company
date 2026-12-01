@@ -13,7 +13,13 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import makeWASocket, { DisconnectReason, downloadMediaMessage, fetchLatestBaileysVersion, useMultiFileAuthState } from "@whiskeysockets/baileys";
+import makeWASocket, {
+  DisconnectReason,
+  downloadMediaMessage,
+  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
+  useMultiFileAuthState,
+} from "@whiskeysockets/baileys";
 import pino from "pino";
 import qrcode from "qrcode-terminal";
 
@@ -137,9 +143,31 @@ const MEDIA = {
   videoMessage: ["video.mp4", "video/mp4"],
 };
 
+// WhatsApp refuses (code 405, before any QR) a client that announces an old WhatsApp
+// Web version. Ask web.whatsapp.com for the current one first; if that fails, use
+// WA_VERSION from .env, then the last version that worked, then Baileys' own list.
+async function waVersion() {
+  const fromEnv = /^(\d+)\.(\d+)\.(\d+)$/.exec((process.env.WA_VERSION || "").trim());
+  if (fromEnv) return fromEnv.slice(1).map(Number);
+  for (const fetchVersion of [fetchLatestWaWebVersion, fetchLatestBaileysVersion]) {
+    try {
+      const r = await fetchVersion({ timeout: 10_000 });
+      if (r?.isLatest && r.version) {
+        state.waVersion = r.version;
+        saveState();
+        return r.version;
+      }
+    } catch {
+      /* try the next one */
+    }
+  }
+  return state.waVersion || (await fetchLatestBaileysVersion()).version;
+}
+
 async function start() {
   const { state: auth, saveCreds } = await useMultiFileAuthState(path.join(DATA, "auth"));
-  const { version } = await fetchLatestBaileysVersion();
+  const version = await waVersion();
+  say(`WhatsApp Web version ${version.join(".")}`);
   const sock = makeWASocket({ version, auth, logger: log, markOnlineOnConnect: false, syncFullHistory: false, browser: ["MVC Listener", "Chrome", "1.0"] });
   sock.ev.on("creds.update", saveCreds);
   sock.ev.on("connection.update", ({ connection, lastDisconnect, qr }) => {
@@ -154,6 +182,7 @@ async function start() {
         say("LOGGED OUT: the number was unlinked. Delete the folder", path.join(DATA, "auth"), "and start again to scan a new QR.");
         process.exit(2);
       }
+      if (code === 405) say("WhatsApp refused the connection (405). If this repeats, put WA_VERSION=2.3000.xxxxxxxxxx in .env - see docs/WHATSAPP_INTAKE.md");
       say("connection closed, reconnecting in 10 s", code ?? "");
       setTimeout(start, 10_000);
     }
