@@ -62,9 +62,9 @@ const saveState = () => fs.writeFileSync(STATE, JSON.stringify(state));
 // ------------------------------------------------------------------ talking to the app
 async function call(p, body) {
   const r = await fetch(APP_URL + p, {
-    method: "POST",
+    method: body === undefined ? "GET" : "POST",
     headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json", "User-Agent": "MVC-WhatsApp-Listener/1.0" },
-    body: JSON.stringify(body),
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!r.ok) throw new Error(`${p} answered ${r.status}: ${(await r.text()).slice(0, 200)}`);
   return r.json();
@@ -77,12 +77,31 @@ async function uploadFile(fileName, contentType, bytes) {
   return key;
 }
 
-async function sendBatch(endOfDay) {
+// Every group the number is in, sent once after each connect (and on "Check now"),
+// so Admin can link quiet groups too. null = nothing new to send.
+let groupList = null;
+let sock = null;
+async function readGroups() {
+  if (!sock) return;
+  try {
+    const all = await sock.groupFetchAllParticipating();
+    groupList = Object.values(all).map((g) => ({ jid: g.id, name: g.subject || g.id }));
+    for (const g of groupList) groupNames.set(g.jid, g.name);
+    say(`${groupList.length} group(s) on this number`);
+  } catch (e) {
+    say("could not read the group list:", e.message);
+  }
+}
+
+async function sendBatch(endOfDay, force = false) {
   const all = queued();
-  if (!all.length && !endOfDay) return;
+  if (!all.length && !endOfDay && !groupList && !force) return;
   for (let i = 0; i < Math.max(all.length, 1); i += 500) {
     const part = all.slice(i, i + 500);
-    const res = await call("/api/whatsapp/batch", { messages: part, endOfDay: endOfDay && i + 500 >= all.length });
+    const body = { messages: part, endOfDay: endOfDay && i + 500 >= all.length };
+    if (i === 0 && groupList) body.groups = groupList;
+    const res = await call("/api/whatsapp/batch", body);
+    if (i === 0) groupList = null;
     say(`batch sent: ${part.length} message(s)`, JSON.stringify(res));
   }
   keepOnly(queued().slice(all.length)); // anything that arrived while sending stays for next time
@@ -100,12 +119,23 @@ setInterval(async () => {
   if (sending) return;
   const t = ist();
   const office = t.weekday >= 1 && t.weekday <= 5 && t.minutes >= 11 * 60 && t.minutes < 20 * 60;
-  const due = office && Date.now() - state.lastSent >= BATCH_MINUTES * 60 * 1000 && queued().length > 0;
+  // Admin pressed "Check now" in the app? (one small call a minute, no database)
+  let checkNow = false;
+  try {
+    checkNow = !!(await call("/api/whatsapp/poll")).checkNow;
+  } catch {
+    /* offline or an older app: carry on as usual */
+  }
+  const due = office && Date.now() - state.lastSent >= BATCH_MINUTES * 60 * 1000 && (queued().length > 0 || !!groupList);
   const evening = t.minutes >= 20 * 60 + 5 && state.endOfDay !== t.day;
-  if (!due && !evening) return;
+  if (!due && !evening && !checkNow) return;
   sending = true;
   try {
-    await sendBatch(evening);
+    if (checkNow) {
+      say("Check now - asked from the app");
+      await readGroups();
+    }
+    await sendBatch(evening, checkNow);
     if (evening) {
       state.endOfDay = t.day;
       saveState();
@@ -170,14 +200,17 @@ async function start() {
   const { state: auth, saveCreds } = await useMultiFileAuthState(path.join(DATA, "auth"));
   const version = await waVersion();
   say(`WhatsApp Web version ${version.join(".")}`);
-  const sock = makeWASocket({ version, auth, logger: log, markOnlineOnConnect: false, syncFullHistory: false, browser: ["MVC Listener", "Chrome", "1.0"] });
+  sock = makeWASocket({ version, auth, logger: log, markOnlineOnConnect: false, syncFullHistory: false, browser: ["MVC Listener", "Chrome", "1.0"] });
   sock.ev.on("creds.update", saveCreds);
   sock.ev.on("connection.update", ({ connection, lastDisconnect, qr }) => {
     if (qr) {
       say("Scan this with the dedicated number's phone: WhatsApp > Linked devices > Link a device");
       qrcode.generate(qr, { small: true });
     }
-    if (connection === "open") say("connected - listening to the groups (read-only)");
+    if (connection === "open") {
+      say("connected - listening to the groups (read-only)");
+      readGroups();
+    }
     if (connection === "close") {
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {

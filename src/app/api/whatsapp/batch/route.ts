@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { IncomingMessage, listenerFromRequest, saveBatch } from "@/lib/wa-intake";
+import { IncomingGroup, IncomingMessage, listenerFromRequest, saveBatch } from "@/lib/wa-intake";
 
 export const dynamic = "force-dynamic";
 
@@ -7,6 +7,7 @@ const MAX = 500;
 
 // POST /api/whatsapp/batch – the listener sends the messages it collected
 // (every 30 minutes 11:00–20:00 IST, once after 20:00 with endOfDay: true).
+// Optional groups: [{ jid, name }] lists every group, even quiet ones.
 // One call wakes the database at most once; alerts and the evening summary
 // run inside it (docs/WHATSAPP_INTAKE.md).
 export async function POST(request: Request) {
@@ -19,6 +20,11 @@ export async function POST(request: Request) {
     (m) => m && typeof m.waId === "string" && typeof m.groupJid === "string" && typeof m.senderPhone === "string" &&
       typeof m.sentAt === "string" && !Number.isNaN(Date.parse(m.sentAt))
   );
-  const res = await saveBatch(ok, !!b.endOfDay);
+  // groups: [{ jid, name }] – every group the number is in (optional)
+  const groups: IncomingGroup[] = (Array.isArray(b.groups) ? b.groups : [])
+    .filter((g: IncomingGroup) => g && typeof g.jid === "string" && g.jid.endsWith("@g.us") && g.jid.length <= 100)
+    .slice(0, 2000)
+    .map((g: IncomingGroup) => ({ jid: g.jid, name: typeof g.name === "string" ? g.name : undefined }));
+  const res = await saveBatch(ok, !!b.endOfDay, new Date(), groups);
   return NextResponse.json({ ...res, skipped: list.length - ok.length });
 }

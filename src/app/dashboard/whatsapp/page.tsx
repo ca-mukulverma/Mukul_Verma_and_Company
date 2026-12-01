@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
 import { toast } from "sonner";
-import { CheckCheck, ClipboardPlus, FileText, Loader2, MessageCircle, RotateCcw, Info, X } from "lucide-react";
+import { CheckCheck, ClipboardPlus, FileText, Loader2, MessageCircle, RefreshCw, RotateCcw, Info, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -61,6 +61,23 @@ export default function WhatsAppInbox() {
   const [busy, setBusy] = useState<string | null>(null);
   const [key, setKey] = useState(0);
   const reload = useCallback(() => setKey((k) => k + 1), []);
+  const [checking, setChecking] = useState(false);
+  // Admin: ask the office PC to send what it has now; the page refreshes itself after 1 and 2 minutes.
+  const checkNow = async () => {
+    setChecking(true);
+    try {
+      await axios.post("/api/admin/whatsapp/check-now");
+      toast.success("Asked the office PC. New messages and groups appear here within about a minute.");
+      setTimeout(reload, 70_000);
+      setTimeout(() => {
+        reload();
+        setChecking(false);
+      }, 130_000);
+    } catch (e) {
+      toast.error(apiError(e, "Could not ask the office PC"));
+      setChecking(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -211,7 +228,13 @@ export default function WhatsAppInbox() {
       {admin && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-lg">Groups (Admin)</CardTitle>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="text-lg">Groups (Admin)</CardTitle>
+              <Button size="sm" variant="outline" onClick={checkNow} disabled={checking} title="The office PC sends its messages and the list of all groups within a minute">
+                {checking ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-1 h-4 w-4" />}
+                {checking ? "Checking…" : "Check now"}
+              </Button>
+            </div>
             <CardDescription>
               The listener on the office PC was last heard from{" "}
               <b>{admin.listenerLastSeen ? new Date(admin.listenerLastSeen).toLocaleString("en-IN") : "never"}</b>
@@ -239,7 +262,7 @@ export default function WhatsAppInbox() {
                 {admin.groups.length === 0 && (
                   <tr>
                     <td colSpan={5} className="px-2 py-4 text-center text-muted-foreground">
-                      No group yet — they appear after the listener&apos;s first batch.
+                      No group yet — press Check now, or wait for the listener&apos;s next batch.
                     </td>
                   </tr>
                 )}
