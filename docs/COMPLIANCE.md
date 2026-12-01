@@ -259,6 +259,14 @@ always on record.
    the billing manager. Until then it shows the steps left (`req ✓ · file ·
    mail`) under its cell.
 
+## GSTR-1 Workbench
+
+GSTR-1 periods have an **Open GSTR-1 Workbench** button: the GST desk's
+workbench (registers to Universal Working, 3B summary and GST utility), with
+the work saved against the period until its GSTR-3B is filed, one person
+editing at a time. Once filed, **View final working**. See
+[GSTR1_WORKBENCH.md](GSTR1_WORKBENCH.md).
+
 ## GSTR-1A
 
 Upload the GSTR-1A PDF (Upload documents, or the GSTR-1 item's window): it marks
@@ -742,7 +750,7 @@ which is several years of return PDFs.
 |---|---|
 | Neon | Small tables (tens of MB a year); files are not in Neon. Sheets load only when opened. Within the free plan |
 | Vercel | One more daily job; no extra functions running in the background |
-| Cloudflare R2 | Free up to 10 GB, then about ₹1.3 per GB a month |
+| Cloudflare R2 | Free up to 10 GB, then about ₹1.3 per GB a month (the GSTR-1 Workbench adds about 1–2 GB of files at a time for 200 clients, see [GSTR1_WORKBENCH.md](GSTR1_WORKBENCH.md)) |
 | WhatsApp reminders | Free (link method) |
 | Email reminders and files | Free (existing Gmail accounts, about 500 emails a day shared with bills) |
 | Claude | ₹0 extra (Pro plan; no API key in the app) |

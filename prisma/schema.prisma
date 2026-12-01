@@ -151,6 +151,8 @@ model User {
   complianceReminders         ComplianceReminder[]
   complianceCompleted         ComplianceItem[]           @relation("ComplianceItemCompletedBy")
   complianceChecked           ComplianceItem[]           @relation("ComplianceItemCheckedBy")
+  gstr1WorkbenchesLocked      Gstr1Workbench[]           @relation("Gstr1WorkbenchLockedBy")
+  gstr1WorkbenchesSaved       Gstr1Workbench[]           @relation("Gstr1WorkbenchSavedBy")
   complianceAdjustments       ComplianceAdjustment[]     @relation("ComplianceAdjustmentCreatedBy")
   complianceAdjustmentsEdited ComplianceAdjustment[]     @relation("ComplianceAdjustmentUpdatedBy")
   gstWorkingChecks            GstWorkingCheck[]          @relation("GstWorkingCheckedBy")
@@ -1024,13 +1026,14 @@ model ComplianceItem {
   createdAt       DateTime            @default(now())
   updatedAt       DateTime            @updatedAt
 
-  documents   ComplianceDocument[]
-  lines       ComplianceObligationLine[]
-  challans    TdsChallan[]
-  reminders   ComplianceReminder[]
-  events      ComplianceEvent[]
-  notes       ComplianceNote[]
-  adjustments ComplianceAdjustment[]
+  documents      ComplianceDocument[]
+  lines          ComplianceObligationLine[]
+  challans       TdsChallan[]
+  reminders      ComplianceReminder[]
+  events         ComplianceEvent[]
+  notes          ComplianceNote[]
+  adjustments    ComplianceAdjustment[]
+  gstr1Workbench Gstr1Workbench?
 
   @@unique([clientId, workTypeId, periodStart])
   @@index([workTypeId, periodEnd])
@@ -1210,6 +1213,58 @@ model GstWorkingCheck {
   createdAt   DateTime @default(now())
 
   @@unique([clientId, periodStart])
+}
+
+// The GSTR-1 Workbench's saved work for one GSTR-1 period (see
+// docs/GSTR1_WORKBENCH.md). The uploaded files are in R2 under
+// clients/<clientId>/gstr1-workbench/<itemId>/raw/ until the period's GSTR-3B
+// is filed; the compact final working (working.json.gz) is kept for good.
+// One person edits at a time: the lock is renewed by their open page and
+// lapses about 2 minutes after it stops.
+model Gstr1Workbench {
+  id           String               @id @default(uuid()) @db.Char(36)
+  itemId       String               @unique @db.Char(36)
+  item         ComplianceItem       @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  // The workbench version the work was made on (public/gstr1-workbench/<version>.html)
+  version      String               @db.VarChar(20)
+  // What staff chose: way of working, party details, column mapping, files in order
+  state        Json?
+  savedAt      DateTime?
+  savedById    String?              @db.Char(36)
+  savedBy      User?                @relation("Gstr1WorkbenchSavedBy", fields: [savedById], references: [id], onDelete: SetNull)
+  // The compact final working and its GSTR-3B Table 3.1 figures
+  workingAt    DateTime?
+  workingBytes Int?
+  summary      Json?
+  lockedById   String?              @db.Char(36)
+  lockedBy     User?                @relation("Gstr1WorkbenchLockedBy", fields: [lockedById], references: [id], onDelete: SetNull)
+  lockedAt     DateTime?
+  // The browser tab holding the lock (a reload of the same tab keeps it; another tab only views)
+  lockToken    String?              @db.VarChar(40)
+  // When the uploaded files were deleted (after the GSTR-3B was filed)
+  rawPurgedAt  DateTime?
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+  files        Gstr1WorkbenchFile[]
+
+  @@index([rawPurgedAt])
+}
+
+// One file uploaded in the workbench (a register, e-invoice file, summary…)
+model Gstr1WorkbenchFile {
+  id          String         @id @default(uuid()) @db.Char(36)
+  workbenchId String         @db.Char(36)
+  workbench   Gstr1Workbench @relation(fields: [workbenchId], references: [id], onDelete: Cascade)
+  // The workbench's upload box: sales, cn, dn, eb2b, ecdnr, hsn, doc, uni, hsnB, docB, utilA, utilB
+  slot        String         @db.VarChar(10)
+  name        String         @db.VarChar(200)
+  size        Int
+  storageKey  String         @db.VarChar(200)
+  // False until the browser says the upload finished
+  uploaded    Boolean        @default(false)
+  createdAt   DateTime       @default(now())
+
+  @@index([workbenchId])
 }
 
 // Firm-wide compliance settings, e.g. {"gstSwingPercent": 50}

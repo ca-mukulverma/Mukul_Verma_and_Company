@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { toast } from "sonner";
-import { AlertTriangle, Check, ChevronDown, ChevronUp, CloudDownload, Download, FileUp, History, Loader2, Lock, Mail, Trash2, Undo2, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronUp, CloudDownload, Download, FileSpreadsheet, FileUp, History, Loader2, Lock, Mail, Trash2, Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EVENT_LABELS } from "./event-labels";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -280,6 +280,21 @@ export function ItemDialog({ item, client, isManager, onClose, onChange }: Props
 
           {item.needsCertificates && (item.status === "filed" || item.status === "completed") && (
             <Certificates item={item} client={client} disabled={readOnly} busy={busy} run={run} onChange={onChange} />
+          )}
+
+          {item.kind === "GSTR1" && !item.historical && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
+              <span className="text-muted-foreground">
+                {open
+                  ? "Prepare the GSTR-1 in the workbench: registers to working, 3B summary and GST utility. Your work is saved, so you can stop and carry on later."
+                  : "The final GSTR-1 working from the workbench, to view and download."}
+              </span>
+              <Button size="sm" variant={open ? "default" : "outline"} asChild data-showme="gstr1-workbench">
+                <a href={`/api/compliance/gstr1-workbench/${item.id}/open`} target="_blank" rel="noopener">
+                  <FileSpreadsheet className="mr-1 h-4 w-4" /> {open ? "Open GSTR-1 Workbench" : "View final working"}
+                </a>
+              </Button>
+            </div>
           )}
 
           {downloads && canDownloadFor(item) && !readOnly && client.gstin && (

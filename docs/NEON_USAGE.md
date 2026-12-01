@@ -137,3 +137,10 @@ Clients' desktop software contacts the app on weekdays at 11:30, 13:00, 16:00
 and 19:00 IST. The first three are answered from Redis (no database wake-up);
 only the 19:00 report writes to the database, inside office use. The
 missing-report check runs inside the daily job. See docs/CONTROL_CENTRE.md.
+
+## GSTR-1 Workbench (added 1 Dec 2026)
+
+While a GSTR-1 Workbench page is open for editing, it renews its lock every 45
+seconds and saves at most every 30 seconds, so the database stays awake while
+someone works in it (office hours). Viewing writes nothing, and the files are
+in R2, not Neon. See docs/GSTR1_WORKBENCH.md.
