@@ -1,0 +1,12 @@
+{
+  "name": "citymotors-sales-portal",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Salesman-wise targets, sales and recovery read from Tally (City Motors prototype)",
+  "type": "module",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/tally.test.js"
+  }
+}
