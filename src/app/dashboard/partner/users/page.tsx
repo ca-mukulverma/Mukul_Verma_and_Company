@@ -47,7 +47,7 @@ import Link from "next/link";
 import { UserCount } from "@/components/dashboard/user-count";
 import { RoleFilter } from "@/components/ui/role-filter";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SHOW_USER_EMAILS_IN_LIST } from "@/lib/privacy-flags";
+import { SHOW_USER_EMAILS } from "@/lib/privacy-flags";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ResponsiveTable } from "@/components/ui/responsive-table";
@@ -130,7 +130,7 @@ const UserCard = ({
         </Avatar>
         <div className="text-center w-full">
           <p className="font-semibold text-lg">{user.name}</p>
-          {SHOW_USER_EMAILS_IN_LIST && (
+          {SHOW_USER_EMAILS && (
             <p className="text-sm text-muted-foreground">{user.email}</p>
           )}
         </div>
@@ -284,7 +284,7 @@ export default function PartnerUsersPage() {
   const filteredUsers = users.filter(
     (user) =>
       user.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (SHOW_USER_EMAILS_IN_LIST &&
+      (SHOW_USER_EMAILS &&
         user.email.toLowerCase().includes(searchTerm.toLowerCase()))
   );
 
@@ -329,7 +329,7 @@ export default function PartnerUsersPage() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>Name</TableHead>
-                      {SHOW_USER_EMAILS_IN_LIST && <TableHead>Email</TableHead>}
+                      {SHOW_USER_EMAILS && <TableHead>Email</TableHead>}
                       <TableHead>Role</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Created</TableHead>
@@ -475,7 +475,7 @@ export default function PartnerUsersPage() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>Name</TableHead>
-                      {SHOW_USER_EMAILS_IN_LIST && <TableHead>Email</TableHead>}
+                      {SHOW_USER_EMAILS && <TableHead>Email</TableHead>}
                       <TableHead>Role</TableHead>
                       <TableHead className="whitespace-nowrap">Tasks</TableHead>
                       <TableHead>Status</TableHead>
@@ -494,7 +494,7 @@ export default function PartnerUsersPage() {
                           aria-label={`View details for ${user.name}`}
                         >
                           <TableCell className="font-medium">{user.name}</TableCell>
-                          {SHOW_USER_EMAILS_IN_LIST && <TableCell>{user.email}</TableCell>}
+                          {SHOW_USER_EMAILS && <TableCell>{user.email}</TableCell>}
                           <TableCell>{formatRole(user.role)}</TableCell>
                           <TableCell>
                             <div className="flex items-center gap-2">
@@ -568,7 +568,7 @@ export default function PartnerUsersPage() {
                     ) : (
                       <TableRow>
                         <TableCell
-                          colSpan={SHOW_USER_EMAILS_IN_LIST ? 7 : 6}
+                          colSpan={SHOW_USER_EMAILS ? 7 : 6}
                           className="text-center py-6 text-muted-foreground"
                         >
                           No users found

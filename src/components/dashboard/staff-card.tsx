@@ -1,4 +1,4 @@
-import { SHOW_USER_EMAILS_IN_LIST } from "@/lib/privacy-flags";
+import { SHOW_USER_EMAILS } from "@/lib/privacy-flags";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
@@ -82,7 +82,7 @@ export function StaffCard({
             </Avatar>
             <div>
               <CardTitle className="text-base">{name}</CardTitle>
-              {SHOW_USER_EMAILS_IN_LIST && (
+              {SHOW_USER_EMAILS && (
                 <CardDescription className="text-xs">{email}</CardDescription>
               )}
             </div>
