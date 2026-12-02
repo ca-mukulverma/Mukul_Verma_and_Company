@@ -4,9 +4,14 @@
   "private": true,
   "description": "Salesman-wise targets, sales and recovery read from Tally (City Motors prototype)",
   "type": "module",
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/tally.test.js"
+    "test": "node --test test/tally.test.js test/online.test.js"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.0.2"
   }
 }

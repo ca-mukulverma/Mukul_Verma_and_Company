@@ -266,6 +266,7 @@ function trendChart(trend) {
 // ─── Status (top right) ─────────────────────────────────────────────────────
 
 let statusTimer;
+let waitingSince = 0;
 async function refreshStatus() {
   clearTimeout(statusTimer);
   let st;
@@ -275,28 +276,46 @@ async function refreshStatus() {
     return;
   }
   today = st.today;
-  const anyRunning = st.branches.some((b) => b.running);
+  const pc = st.tallyPc;
+  const waiting = st.source === "tally" && pc.refreshRequested;
   $status.innerHTML =
-    (st.source === "demo" ? `<span class="demo-badge" title="Made-up figures. Switch to Tally in Settings.">DEMO DATA</span>` : "") +
+    (st.source === "demo" ? `<span class="demo-badge" title="Made-up figures. They are replaced by Tally's once the Tally PC is connected (Settings).">DEMO DATA</span>` : "") +
     st.branches
       .map((b) => {
-        const cls = b.running ? "run" : b.ok === false ? "bad" : b.readAt ? "ok" : "";
-        const text = b.running ? `${b.label}: ${b.running}…` : b.ok === false ? `${b.label}: update failed` : `${b.label}: ${b.readAt ? ago(b.readAt) : "no data"}`;
+        const cls = b.ok === false ? "bad" : b.readAt ? "ok" : "";
+        const text = b.ok === false ? `${b.label}: update failed` : `${b.label}: ${b.readAt ? ago(b.readAt) : "no data"}`;
         return `<span class="pill ${cls}" title="${esc(b.error ?? `Tally data of ${b.name} as of ${b.readAt ?? "—"}`)}"><span class="dot"></span>${esc(text)}</span>`;
       })
       .join("") +
-    `<button class="btn small light" id="syncNow" ${anyRunning ? "disabled" : ""}>${anyRunning ? "Reading Tally…" : "Refresh from Tally"}</button>`;
+    (waiting ? `<span class="pill run" title="In office hours (${st.hours.from}–${st.hours.to}) the Tally PC picks this up ${st.quickChecks ? "within a minute" : `within ${st.checkEvery} minutes`}"><span class="dot"></span>Update asked from the Tally PC</span>` : "") +
+    `<button class="btn small light" id="syncNow" ${waiting ? "disabled" : ""}>Refresh now</button>` +
+    (st.passwordSet ? `<button class="btn small light" id="logout" title="Log out">⎋</button>` : "");
   document.getElementById("syncNow").onclick = async () => {
-    await api("/api/sync", {});
-    toast("Reading Tally…");
-    setTimeout(refreshStatus, 600);
+    try {
+      const r = await api("/api/sync", {});
+      toast(r.message);
+      waitingSince = Date.now();
+    } catch (e) {
+      toast(e.message);
+    }
+    await refreshStatus();
+    if (st.source === "demo") render();
   };
-  if (anyRunning) {
+  const lo = document.getElementById("logout");
+  if (lo) lo.onclick = async () => {
+    await fetch("/api/logout", { method: "POST" });
+    renderLogin();
+  };
+  // While an update is awaited (up to 20 minutes), look once a minute; redraw when it comes
+  if (st.source === "tally" && waitingSince && Date.now() - waitingSince < 20 * 60_000) {
+    const before = st.branches.map((b) => `${b.readAt}${b.failedAt}`).join();
     statusTimer = setTimeout(async () => {
-      await refreshStatus();
-      const still = (await api("/api/status")).branches.some((b) => b.running);
-      if (!still) render(); // fresh data: redraw the page
-    }, 2500);
+      const now = await refreshStatus();
+      if (now && now.branches.map((b) => `${b.readAt}${b.failedAt}`).join() !== before) {
+        waitingSince = 0;
+        render();
+      }
+    }, 30_000);
   }
   return st;
 }
@@ -668,31 +687,38 @@ async function pageTargets(q) {
 // ─── Settings ───────────────────────────────────────────────────────────────
 
 async function pageSettings() {
-  const [s, st] = await Promise.all([api("/api/settings"), api("/api/status")]);
+  const s = await api("/api/settings");
+  const st = s.status;
+  const pc = st.tallyPc;
   $app.innerHTML = `
     <h1>Settings</h1>
     <div class="sub">Where the figures come from and how they are counted.</div>
     <div class="grid2" style="margin-top:14px">
-      <div class="panel"><h2>Data</h2>
-        <div class="form-row"><label>Figures from</label>
-          <div class="seg"><button data-src="tally" class="${s.source === "tally" ? "on" : ""}">Tally</button><button data-src="demo" class="${s.source === "demo" ? "on" : ""}">Demo (made-up)</button></div></div>
-        <div class="form-row"><label>Tally PC</label><input type="text" id="tHost" value="${esc(s.tally.host)}" style="width:150px"> port <input type="number" id="tPort" value="${esc(s.tally.port)}" style="width:90px"></div>
-        <div class="form-row"><label>Read vouchers from</label><input type="date" id="readFrom" value="${esc(s.readFrom)}"></div>
-        <div class="form-row"><label>Read Tally at (IST)</label><input type="text" id="syncTimes" value="${esc(s.syncTimes.join(", "))}" style="width:240px"></div>
-        <div class="form-row"><label>Sales counted as</label><select id="basis"><option value="gross" ${s.salesBasis === "gross" ? "selected" : ""}>Bill value with GST</option><option value="taxable" ${s.salesBasis === "taxable" ? "selected" : ""}>Taxable value (before GST)</option></select></div>
-        <div class="form-row"><label>Portal password</label><input type="password" id="pw" value="${esc(s.password)}" placeholder="none: anyone on the network can open it" style="width:280px"></div>
-        <button class="btn" id="testTally">Check the Tally connection</button>
-        <div id="testOut" style="margin-top:10px"></div>
-      </div>
-      <div class="panel"><h2>Last updates</h2>
+      <div class="panel"><h2>Tally PC</h2>
+        <p class="sub" style="margin-top:0">The <b>Tally connector</b> runs on the PC where TallyPrime is open. It reads the salesman groups from Tally (it never changes anything in Tally) and sends them here at <b>${esc(s.syncTimes.join(", "))}</b>, and when <i>Refresh now</i> is pressed (${st.quickChecks ? "within about a minute" : `within ${esc(st.checkEvery)} minutes`}, in office hours ${esc(s.hours.from)}–${esc(s.hours.to)}).</p>
+        ${
+          pc.connected
+            ? `<div class="form-row"><label>Connector</label><span>${pc.lastSeen ? `<span class="good">last in touch ${ago(pc.lastSeen)}</span>${pc.version ? ` · version ${esc(pc.version)}` : ""}` : '<span class="warn">downloaded, not started yet</span>'}</span></div>`
+            : `<div class="note">No Tally PC is connected yet. On the Tally PC, open this page and download the connector:</div>`
+        }
         ${st.branches
           .map(
-            (b) => `<div style="margin-bottom:10px"><b>${esc(b.label)}</b> <span class="sub">(${esc(b.name)})</span><br>
-            ${b.running ? `<span class="warn">Reading now: ${esc(b.running)}</span>` : b.ok === false ? `<span class="bad">Failed: ${esc(b.error)}</span><br><span class="sub">Last good data: ${ago(b.readAt)}</span>` : b.readAt ? `<span class="good">Data as of ${ago(b.readAt)}</span>` : '<span class="muted">No data yet</span>'}
-            ${b.missingGroups?.length ? `<br><span class="warn">Groups not found: ${esc(b.missingGroups.join(", "))}</span>` : ""}</div>`
+            (b) => `<div class="form-row"><label>${esc(b.label)}</label><span>${
+              b.ok === false && st.source === "tally" ? `<span class="bad">Failed: ${esc(b.error)}</span>${b.readAt ? `<br><span class="sub">Last good data: ${ago(b.readAt)}</span>` : ""}` : b.readAt && st.source === "tally" ? `<span class="good">Data as of ${ago(b.readAt)}</span>` : '<span class="muted">No Tally data yet</span>'
+            }${b.missingGroups?.length && st.source === "tally" ? `<br><span class="warn">Groups not found in Tally: ${esc(b.missingGroups.join(", "))}</span>` : ""}</span></div>`
           )
           .join("")}
-        <div class="sub">Source now: <b>${st.source === "demo" ? "Demo" : "Tally"}</b>. Tally is read at ${esc(st.syncTimes.join(", "))} and on <i>Refresh from Tally</i>.</div>
+        <button class="btn primary" id="dlConn">Download the Tally connector</button>
+        <div class="hint" style="margin-top:6px">${pc.connected ? "Downloading again gives a new key: the connector already on the Tally PC stops until it is replaced with the new one." : "Then unzip it on the Tally PC and double-click <b>start-connector.bat</b>. Node.js (LTS, from nodejs.org) is needed on that PC."}</div>
+      </div>
+      <div class="panel"><h2>Figures</h2>
+        <div class="form-row"><label>Figures from</label>
+          <div class="seg"><button data-src="tally" class="${s.source === "tally" ? "on" : ""}">Tally</button><button data-src="demo" class="${s.source === "demo" ? "on" : ""}">Demo (made-up)</button></div></div>
+        <div class="form-row"><label>Sales counted as</label><select id="basis"><option value="gross" ${s.salesBasis === "gross" ? "selected" : ""}>Bill value with GST</option><option value="taxable" ${s.salesBasis === "taxable" ? "selected" : ""}>Taxable value (before GST)</option></select></div>
+        <div class="form-row"><label>Read vouchers from</label><input type="date" id="readFrom" value="${esc(s.readFrom)}"></div>
+        <div class="form-row"><label>Update at (IST)</label><input type="text" id="syncTimes" value="${esc(s.syncTimes.join(", "))}" style="width:220px"></div>
+        <div class="form-row"><label>Office hours (IST)</label><input type="time" id="hFrom" value="${esc(s.hours.from)}"> to <input type="time" id="hTo" value="${esc(s.hours.to)}"></div>
+        <div class="hint">Refresh now works in office hours. Outside them the Tally PC asks nothing of the portal.</div>
       </div>
     </div>
     <div class="panel"><div class="panel-head"><h2>Branches and salesmen</h2><span class="sub">Each branch is a company in Tally. Each salesman is a group in that company, holding the ledgers of the parties they look after.</span></div>
@@ -716,17 +742,16 @@ async function pageSettings() {
     document.querySelector("#coTbl tbody").insertAdjacentHTML("beforeend", coRow({ id: "", label: "", name: "", groups: [] }));
     wireRemove();
   };
-  document.getElementById("testTally").onclick = async () => {
-    const out = document.getElementById("testOut");
-    out.innerHTML = '<span class="sub">Asking Tally… (save first if you changed the PC or port)</span>';
-    const t = await api("/api/tally/test", {});
-    if (!t.ok) return (out.innerHTML = `<div class="error">${esc(t.error)}</div>`);
-    out.innerHTML = `<div class="sub">Open in Tally: <b>${esc(t.open.join(", ") || "none")}</b></div>${t.companies
-      .map(
-        (c) => `<div style="margin-top:6px"><b>${esc(c.label)}</b>: ${c.open ? '<span class="good">open</span>' : '<span class="bad">not open in Tally</span>'}
-        ${c.groups.map((g) => (g.found ? `<span class="tag">${esc(g.name)} ✓ under ${esc(g.parent)}</span>` : `<span class="tag red">${esc(g.name)} not found</span>`)).join(" ")}${c.error ? `<span class="bad">${esc(c.error)}</span>` : ""}</div>`
-      )
-      .join("")}`;
+  document.getElementById("dlConn").onclick = async () => {
+    if (pc.connected && !confirm("This makes a new key. The connector already on the Tally PC stops working until you replace it with this download. Continue?")) return;
+    const res = await fetch("/api/connector/download", { method: "POST" });
+    if (!res.ok) return toast((await res.json()).error || "Could not download");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = "citymotors-connector.zip";
+    a.click();
+    toast("Downloaded. Unzip it on the Tally PC and double-click start-connector.bat");
+    setTimeout(() => render(), 800);
   };
   document.getElementById("saveS").onclick = async () => {
     const companies = [...$app.querySelectorAll("#coTbl tbody tr")].map((tr) => ({
@@ -737,11 +762,10 @@ async function pageSettings() {
     }));
     await api("/api/settings", {
       source,
-      tally: { host: document.getElementById("tHost").value, port: document.getElementById("tPort").value },
       readFrom: document.getElementById("readFrom").value,
       syncTimes: document.getElementById("syncTimes").value.split(",").map((x) => x.trim().padStart(5, "0")),
+      hours: { from: document.getElementById("hFrom").value, to: document.getElementById("hTo").value },
       salesBasis: document.getElementById("basis").value,
-      password: document.getElementById("pw").value,
       companies,
     });
     toast("Settings saved");
@@ -756,12 +780,12 @@ const coRow = (c) =>
 
 function renderLogin() {
   $status.innerHTML = "";
-  $app.innerHTML = `<div class="panel login"><h2>City Motors portal</h2><p class="sub">Enter the portal password.</p>
+  $app.innerHTML = `<div class="panel login"><h2>City Motors portal</h2><p class="sub">Enter the owner's password.</p>
     <form id="loginF"><input type="password" id="lpw" style="width:100%" autofocus><div style="margin-top:10px"><button class="btn primary">Open</button> <span id="lerr" class="bad"></span></div></form></div>`;
   document.getElementById("loginF").onsubmit = async (e) => {
     e.preventDefault();
     const res = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: document.getElementById("lpw").value }) });
-    if (!res.ok) return (document.getElementById("lerr").textContent = "Wrong password");
+    if (!res.ok) return (document.getElementById("lerr").textContent = (await res.json().catch(() => ({}))).error || "Wrong password");
     await refreshStatus();
     render();
   };

@@ -1,7 +1,7 @@
 @echo off
-REM City Motors portal: double-click to start. Keep this window open.
+title City Motors Tally connector
+REM Double-click to start. Keep this window open while Tally is in use.
 cd /d "%~dp0"
 where node >nul 2>nul || (echo Node.js is not installed. Install the LTS version from https://nodejs.org and run this again. & pause & exit /b)
-start "" http://localhost:8080
-node server.js
+node connector.js
 pause

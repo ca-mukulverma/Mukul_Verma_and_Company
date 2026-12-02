@@ -1,57 +1,87 @@
-// Everything the portal keeps is in JSON files under data/ (next to this app).
+// Key-value storage: Postgres (Neon) online, JSON files on a PC.
+// Values are JSON, kept gzipped.
+//   DATABASE_URL (or POSTGRES_URL) set  -> table cm_kv in that database
+//   otherwise                           -> files in ./data (or CM_DATA_DIR)
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-export const DATA_DIR = process.env.CM_DATA_DIR || path.join(here, "..", "data");
-fs.mkdirSync(DATA_DIR, { recursive: true });
+const DB_URL = process.env.DATABASE_URL || process.env.POSTGRES_URL || "";
+const pack = (value) => zlib.gzipSync(JSON.stringify(value)).toString("base64");
+const unpack = (text) => JSON.parse(zlib.gunzipSync(Buffer.from(text, "base64")).toString("utf8"));
 
-const file = (name) => path.join(DATA_DIR, name);
+// ─── Files ──────────────────────────────────────────────────────────────────
 
-export function readJson(name, fallback) {
-  try {
-    return JSON.parse(fs.readFileSync(file(name), "utf8"));
-  } catch {
-    return fallback;
-  }
+function fileStore() {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const dir = process.env.CM_DATA_DIR || path.join(here, "..", "data");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = (key) => path.join(dir, `${key.replace(/[^a-z0-9_.-]/gi, "_")}.json`);
+  return {
+    kind: "files",
+    async getMany(keys) {
+      const out = {};
+      for (const k of keys) {
+        try {
+          out[k] = JSON.parse(fs.readFileSync(file(k), "utf8"));
+        } catch {
+          out[k] = undefined;
+        }
+      }
+      return out;
+    },
+    async set(key, value) {
+      const tmp = `${file(key)}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(value));
+      fs.renameSync(tmp, file(key));
+    },
+  };
 }
 
-export function writeJson(name, value) {
-  const tmp = file(`${name}.tmp`);
-  fs.writeFileSync(tmp, JSON.stringify(value));
-  fs.renameSync(tmp, file(name));
+// ─── Postgres (Neon, over HTTPS) ────────────────────────────────────────────
+
+// connect: () => a tagged-template sql function (Neon's, or a stand-in in tests)
+export function postgresStore(connect) {
+  let sqlPromise;
+  const sql = () =>
+    (sqlPromise ??= (async () => {
+      const q = await connect();
+      await q`create table if not exists cm_kv (key text primary key, value text not null, updated_at timestamptz not null default now())`;
+      return q;
+    })());
+  // Values already read by this server instance, by their update time
+  const cache = new Map(); // key -> { at, value }
+  return {
+    kind: "postgres",
+    async getMany(keys) {
+      const q = await sql();
+      const stamps = await q`select key, updated_at::text as at from cm_kv where key = any(${keys})`;
+      const stale = stamps.filter((r) => cache.get(r.key)?.at !== r.at).map((r) => r.key);
+      if (stale.length) {
+        const rows = await q`select key, value, updated_at::text as at from cm_kv where key = any(${stale})`;
+        for (const r of rows) cache.set(r.key, { at: r.at, value: unpack(r.value) });
+      }
+      const present = new Set(stamps.map((r) => r.key));
+      const out = {};
+      for (const k of keys) out[k] = present.has(k) ? cache.get(k)?.value : undefined;
+      return out;
+    },
+    async set(key, value) {
+      const q = await sql();
+      const rows = await q`insert into cm_kv (key, value, updated_at) values (${key}, ${pack(value)}, now())
+        on conflict (key) do update set value = excluded.value, updated_at = now() returning updated_at::text as at`;
+      cache.set(key, { at: rows[0].at, value });
+    },
+  };
 }
 
-export const DEFAULT_SETTINGS = {
-  // "demo": made-up figures to show the portal; "tally": read from TallyPrime
-  source: "demo",
-  tally: { host: "localhost", port: 9000 },
-  companies: [
-    { id: "govindpura", label: "Govindpura", name: "City Motors Govindpura 2023", groups: ["Amar", "Faizal", "Rohit", "Ziyab"] },
-    { id: "gwalior", label: "Gwalior", name: "City Motors Gwalior", groups: ["AMIT", "JITENDRA", "MANOJ", "ROHIT"] },
-  ],
-  readFrom: "2025-04-01", // vouchers are read from this day
-  syncTimes: ["10:30", "13:30", "16:30", "19:30"],
-  salesBasis: "gross", // "gross": bill value with GST; "taxable": value before GST
-  password: "", // when set, the portal asks for it
-};
+const neonConnect = async () => (await import("@neondatabase/serverless")).neon(DB_URL);
+export const store = DB_URL ? postgresStore(neonConnect) : fileStore();
 
-export function getSettings() {
-  const saved = readJson("settings.json", {});
-  return { ...DEFAULT_SETTINGS, ...saved, tally: { ...DEFAULT_SETTINGS.tally, ...(saved.tally ?? {}) } };
+export async function get(key, fallback) {
+  const v = (await store.getMany([key]))[key];
+  return v === undefined ? fallback : v;
 }
-
-export function saveSettings(next) {
-  writeJson("settings.json", next);
-}
-
-export const snapshotName = (source, companyId) => `snapshot-${source}-${companyId}.json`;
-export const getSnapshot = (source, companyId) => readJson(snapshotName(source, companyId), null);
-export const saveSnapshot = (source, companyId, snap) => writeJson(snapshotName(source, companyId), snap);
-
-export const getTargets = (source) => readJson(`targets-${source}.json`, {});
-export const saveTargets = (source, t) => writeJson(`targets-${source}.json`, t);
-
-export const getSyncStatus = () => readJson("sync-status.json", {});
-export const saveSyncStatus = (s) => writeJson("sync-status.json", s);
+export const set = (key, value) => store.set(key, value);
+export const getMany = (keys) => store.getMany(keys);

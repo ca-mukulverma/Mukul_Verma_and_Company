@@ -174,7 +174,9 @@ function baseTypes(voucherTypes) {
  * Reads one company.
  * @param tally   { host, port }
  * @param company { name: "City Motors Govindpura 2023", groups: ["Amar", ...] }
- * @param period  { from: "2025-04-01", to: "2026-12-02" }
+ * @param period  { from: "2025-04-01", to: "2026-12-02", vouchersFrom?: "2026-11-01" }
+ *                 vouchersFrom: read only the vouchers from this day (a quick update;
+ *                 the opening balances are then as on that day)
  * @param onProgress optional (message) => void
  */
 export async function readCompany(tally, company, period, onProgress = () => {}) {
@@ -234,7 +236,8 @@ export async function readCompany(tally, company, period, onProgress = () => {})
   }
 
   const seen = new Set();
-  for (const m of months(period.from, period.to)) {
+  const vouchersFrom = period.vouchersFrom && period.vouchersFrom > period.from ? period.vouchersFrom : period.from;
+  for (const m of months(vouchersFrom, period.to)) {
     onProgress(`Reading vouchers ${m.from.slice(0, 7)}`);
     const text = await exportCollection(
       tally,
@@ -299,5 +302,5 @@ export async function readCompany(tally, company, period, onProgress = () => {})
     const moved = p.entries.reduce((s, e) => s + e.dr - e.cr, 0);
     ledgers.push({ ...p, opening: round2(p.closing - moved) });
   }
-  return { readAt, from: period.from, to: period.to, missingGroups: missing, ledgers };
+  return { readAt, from: vouchersFrom, to: period.to, missingGroups: missing, ledgers };
 }
