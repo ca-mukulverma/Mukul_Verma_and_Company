@@ -1,3 +1,4 @@
+import { SHOW_USER_EMAILS } from "@/lib/privacy-flags";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
@@ -81,7 +82,9 @@ export function StaffCard({
             </Avatar>
             <div>
               <CardTitle className="text-base">{name}</CardTitle>
-              <CardDescription className="text-xs">{email}</CardDescription>
+              {SHOW_USER_EMAILS && (
+                <CardDescription className="text-xs">{email}</CardDescription>
+              )}
             </div>
           </div>
           <Badge className={getStatusStyle(status)}>
