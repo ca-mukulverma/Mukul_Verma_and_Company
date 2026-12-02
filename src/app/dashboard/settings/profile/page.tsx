@@ -25,6 +25,7 @@ import {
   CardDescription,
   CardFooter,
 } from "@/components/ui/card";
+import { SHOW_USER_PHOTOS } from "@/lib/privacy-flags";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { toast } from "sonner";
 import {
@@ -361,7 +362,7 @@ export default function ProfilePage() {
               {formatRoleName(session?.user?.role || "")}
             </div>
 
-            {profile.avatar ? (
+            {SHOW_USER_PHOTOS && (profile.avatar ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -390,7 +391,7 @@ export default function ProfilePage() {
                   <Upload className="h-4 w-4 mr-2" /> Upload Profile Picture
                 </Button>
               </div>
-            )}
+            ))}
 
             <Separator className="my-4 w-full" />
 

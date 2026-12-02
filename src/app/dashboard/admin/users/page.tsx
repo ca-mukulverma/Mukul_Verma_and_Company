@@ -35,6 +35,7 @@ import {
   Trash,
   ClipboardPlus, // Add this import
 } from "lucide-react";
+import { SHOW_USER_EMAILS } from "@/lib/privacy-flags";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import Link from "next/link";
@@ -150,7 +151,9 @@ const UserCard = ({
         </Avatar>
         <div className="text-center w-full">
           <p className="font-semibold text-lg">{user.name}</p>
-          <p className="text-sm text-muted-foreground">{user.email}</p>
+          {SHOW_USER_EMAILS && (
+            <p className="text-sm text-muted-foreground">{user.email}</p>
+          )}
         </div>
         <div className="flex flex-wrap justify-center gap-2 mt-3">
           <Badge variant="outline" className="text-xs">
@@ -404,7 +407,8 @@ export default function UsersPage() {
   const filteredUsers = users.filter(
     (user) =>
       user.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.email.toLowerCase().includes(searchTerm.toLowerCase())
+      (SHOW_USER_EMAILS &&
+        user.email.toLowerCase().includes(searchTerm.toLowerCase()))
   );
 
   // Define the roles available for filtering
@@ -446,7 +450,7 @@ export default function UsersPage() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>Name</TableHead>
-                      <TableHead>Email</TableHead>
+                      {SHOW_USER_EMAILS && <TableHead>Email</TableHead>}
                       <TableHead>Role</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Created</TableHead>
@@ -578,7 +582,7 @@ export default function UsersPage() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>Name</TableHead>
-                      <TableHead>Email</TableHead>
+                      {SHOW_USER_EMAILS && <TableHead>Email</TableHead>}
                       <TableHead>Role</TableHead>
                       <TableHead className="whitespace-nowrap">
                         Tasks 
@@ -599,7 +603,7 @@ export default function UsersPage() {
                           aria-label={`View details for ${user.name}`}
                         >
                           <TableCell className="font-medium">{user.name}</TableCell>
-                          <TableCell>{user.email}</TableCell>
+                          {SHOW_USER_EMAILS && <TableCell>{user.email}</TableCell>}
                           <TableCell>{formatRole(user.role)}</TableCell>
                           <TableCell>
                             <div className="flex items-center gap-2">
@@ -719,7 +723,7 @@ export default function UsersPage() {
                     ) : (
                       <TableRow>
                         <TableCell
-                          colSpan={7}
+                          colSpan={SHOW_USER_EMAILS ? 7 : 6}
                           className="text-center py-6 text-muted-foreground"
                         >
                           No users found

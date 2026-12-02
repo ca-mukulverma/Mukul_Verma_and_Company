@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { SHOW_USER_EMAILS } from "@/lib/privacy-flags";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { format } from "date-fns";
 import {
@@ -219,13 +220,15 @@ export default function PartnerUserDetailsPage({
             </div>
 
             <div className="space-y-3">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-                  <Mail className="h-4 w-4" />
-                  Email Address
-                </p>
-                <p className="text-lg break-all">{user.email}</p>
-              </div>
+              {SHOW_USER_EMAILS && (
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground flex items-center gap-2">
+                    <Mail className="h-4 w-4" />
+                    Email Address
+                  </p>
+                  <p className="text-lg break-all">{user.email}</p>
+                </div>
+              )}
               
               <div>
                 <p className="text-sm font-medium text-muted-foreground flex items-center gap-2">

@@ -4,6 +4,7 @@ import * as React from "react"
 import * as AvatarPrimitive from "@radix-ui/react-avatar"
 import { cn } from "@/lib/utils"
 import Image from 'next/image';
+import { SHOW_USER_PHOTOS } from "@/lib/privacy-flags";
 
 // Enhanced interface to accept Next.js Image props
 interface ExtendedAvatarImageProps extends React.ComponentPropsWithoutRef<typeof AvatarPrimitive.Image> {
@@ -37,7 +38,8 @@ const AvatarImage = React.forwardRef<
   const isValidSrc = typeof src === 'string' && src.trim().length > 0;
   const isRemoteUrl = isValidSrc && (src.startsWith('http') || src.startsWith('https'));
   
-  if (!isValidSrc) {
+  // Photos are switched off: render nothing so the initials fallback shows.
+  if (!SHOW_USER_PHOTOS || !isValidSrc) {
     return null;
   }
   
