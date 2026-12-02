@@ -26,6 +26,8 @@ const routePermissions = {
   "/dashboard/debtors": ["ADMIN", "PARTNER"],
   // Sales from Tally: Admin only
   "/dashboard/sales": ["ADMIN"],
+  // City Motors (a client): salesmen's targets, sales and recovery from its Tally: Admin only
+  "/dashboard/city-motors": ["ADMIN"],
   // Junior staff routes
   "/dashboard/junior": ["ADMIN", "PARTNER", "BUSINESS_EXECUTIVE", "BUSINESS_CONSULTANT"],
   // Client management routes - accessible to all staff

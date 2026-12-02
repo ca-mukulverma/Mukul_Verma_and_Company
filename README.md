@@ -70,6 +70,11 @@ Access the live demo: [https://mvcompany.vercel.app/](https://mvcompany.vercel.a
   and pulls rates/limits published by Admin; alert when a client did not report –
   see [docs/CONTROL_CENTRE.md](docs/CONTROL_CENTRE.md)
 
+### 🚗 City Motors (Admin)
+- A client's module: City Motors' salesmen's targets, sales and recovery from its
+  Tally (a connector on its Tally PC), with their parties and ledgers – see
+  [docs/CITY_MOTORS.md](docs/CITY_MOTORS.md)
+
 ### 💬 Communication System
 - Real-time notifications (bell with unread count, phone push) and one daily digest per person
 - Header search (Ctrl+K) and keyboard shortcuts (press ? in the app)

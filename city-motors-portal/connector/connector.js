@@ -22,6 +22,8 @@ try {
   process.exit(1);
 }
 const url = String(conf.url).replace(/\/+$/, "");
+// Where the portal answers the connector: the City Motors portal, or the MVC portal's City Motors module
+const api = String(conf.api || "/api/connector").replace(/\/+$/, "");
 const tally = { host: conf.tally?.host || "localhost", port: Number(conf.tally?.port) || 9000 };
 
 const ist = () => new Date(Date.now() + 5.5 * 3600_000).toISOString();
@@ -29,7 +31,7 @@ const todayIst = () => ist().slice(0, 10);
 const log = (msg) => console.log(`[${ist().slice(0, 16).replace("T", " ")}] ${msg}`);
 
 async function cloud(method, p, body, type = "application/json") {
-  const res = await fetch(url + p, {
+  const res = await fetch(url + api + p, {
     method,
     headers: { Authorization: `Bearer ${conf.key}`, "X-Connector-Version": VERSION, ...(body && { "Content-Type": type }) },
     body: body && (type === "application/json" ? JSON.stringify(body) : body),
@@ -86,13 +88,13 @@ async function syncCompany(company, config, reason) {
     if (!full) snap = merge(cache.snapshot, snap, vouchersFrom);
     fs.writeFileSync(cacheFile, JSON.stringify({ fullDay: full ? today : cache.fullDay, readFrom: config.readFrom, groupsKey, snapshot: snap }));
     const gz = zlib.gzipSync(JSON.stringify({ company: company.id, snapshot: snap }));
-    await cloud("POST", "/api/connector/upload", gz, "application/octet-stream");
+    await cloud("POST", "/upload", gz, "application/octet-stream");
     log(`${company.label}: sent ${snap.ledgers.length} parties (${Math.round(gz.length / 1024)} KB)${snap.missingGroups.length ? `. Groups not found in Tally: ${snap.missingGroups.join(", ")}` : ""}`);
   } catch (error) {
     if (error.fatal) throw error;
     log(`${company.label}: FAILED: ${error.message}`);
     try {
-      await cloud("POST", "/api/connector/error", { company: company.id, message: error.message });
+      await cloud("POST", "/error", { company: company.id, message: error.message });
     } catch {
       /* the portal is out of reach too */
     }
@@ -117,7 +119,7 @@ function lastSlot() {
 }
 
 async function update(reason) {
-  config = await cloud("GET", "/api/connector/config");
+  config = await cloud("GET", "/config");
   pollEvery = config.pollEvery || pollEvery;
   log(`Update (${reason})`);
   for (const c of config.companies) await syncCompany(c, config, reason);
@@ -142,7 +144,7 @@ async function tick() {
     } else if (inOfficeHours() && Date.now() - lastPoll >= (Number(process.env.CM_POLL_MS) || pollEvery * 60_000 - 5000)) {
       // "Refresh now" pressed on the portal? (outside office hours nothing is asked)
       lastPoll = Date.now();
-      const p = await cloud("GET", "/api/connector/poll");
+      const p = await cloud("GET", "/poll");
       pollEvery = p.pollEvery || pollEvery;
       if (p.refresh) await update("Refresh now, from the portal");
     }
