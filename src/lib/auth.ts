@@ -9,7 +9,8 @@ const isProduction = process.env.NODE_ENV === "production";
 
 // The signed-in user from the session, so API routes don't have to look the
 // user up in the database again on every request. The JWT callback below
-// re-checks the user (active, role unchanged) at most once a minute.
+// re-checks the user (active, role unchanged, password not changed since
+// sign-in) at most once a minute.
 // Returns null for blocked users or a session without an id.
 export function getSessionUser(session: Session | null) {
   if (!session?.user?.id || (session as { blocked?: boolean }).blocked) {
@@ -75,6 +76,7 @@ export const authOptions: NextAuthOptions = {
             canFollowUpTasks: true,
             canViewDebtors: true,
             roleVersion: true,
+            sessionVersion: true,
           }, // Include avatar, isActive, and password
         });
 
@@ -103,6 +105,7 @@ export const authOptions: NextAuthOptions = {
           canFollowUpTasks: user.canFollowUpTasks,
           canViewDebtors: user.canViewDebtors,
           roleVersion: user.roleVersion,
+          sessionVersion: user.sessionVersion,
         };
       },
     }),
@@ -119,6 +122,7 @@ export const authOptions: NextAuthOptions = {
           canFollowUpTasks: user.canFollowUpTasks || false,
           canViewDebtors: user.canViewDebtors || false,
           roleVersion: user.roleVersion,
+          sessionVersion: user.sessionVersion,
           checkedAt: Date.now(),
         };
       }
@@ -143,6 +147,7 @@ export const authOptions: NextAuthOptions = {
             canViewDebtors: true,
             role: true,
             roleVersion: true,
+            sessionVersion: true,
           },
         });
 
@@ -150,6 +155,16 @@ export const authOptions: NextAuthOptions = {
           return {
             ...token,
             blocked: true,
+          };
+        }
+
+        // The password was changed or reset since this session signed in.
+        // Sessions from before sessionVersion existed count as version 1.
+        if ((token.sessionVersion ?? 1) !== user.sessionVersion) {
+          return {
+            ...token,
+            blocked: true,
+            passwordChanged: true,
           };
         }
 
@@ -181,7 +196,12 @@ export const authOptions: NextAuthOptions = {
 
     async session({ session, token }) {
       if (token.blocked) {
-        return { ...session, blocked: true, roleChanged: token.roleChanged };
+        return {
+          ...session,
+          blocked: true,
+          roleChanged: token.roleChanged,
+          passwordChanged: token.passwordChanged,
+        };
       }
 
       return {

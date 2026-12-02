@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import bcrypt from "bcryptjs";
 import { authOptions } from "@/lib/auth";
+import { keepThisDeviceSignedIn } from "@/lib/session-version";
 
 export async function POST(req: NextRequest) {
     try {
@@ -58,21 +59,30 @@ export async function POST(req: NextRequest) {
         // Hash the new password
         const hashedPassword = await bcrypt.hash(newPassword, 10);
 
-        // Update the user's password
-        await prisma.user.update({
+        // Update the user's password, and log out every device signed in with the old one
+        const updated = await prisma.user.update({
             where: { id: targetUserId },
             data: {
                 password: hashedPassword,
                 // Clear any reset tokens
                 passwordResetToken: null,
                 passwordResetTokenExpiry: null,
+                sessionVersion: { increment: 1 },
             },
+            select: { sessionVersion: true },
         });
 
-        return NextResponse.json(
+        const response = NextResponse.json(
             { message: "Password updated successfully" },
             { status: 200 }
         );
+
+        // Changed their own password: this device stays signed in, the others are logged out.
+        // An admin resetting someone else's password logs out all of that user's devices.
+        if (targetUserId === session.user.id) {
+            return keepThisDeviceSignedIn(req, response, updated.sessionVersion);
+        }
+        return response;
     } catch (error) {
         console.error("Error in reset password endpoint:", error);
         return NextResponse.json(
