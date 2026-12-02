@@ -19,7 +19,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const BRIDGE = "bridge-1.js";
+export const BRIDGE = "bridge-2.js";
 
 const PATCHES = [
   {

@@ -12,6 +12,7 @@ import { sendAttendanceReminders } from "@/lib/attendance";
 import { alertMissingDeskReports } from "@/lib/desk";
 import { cleanupLedgerShares, sendMonthlyRecoveryReport } from "@/lib/tally-debtors";
 import { purgeFiledWorkbenchFiles } from "@/lib/gstr1-workbench";
+import { purgeFiledToolFiles } from "@/lib/gst-tools";
 
 export const maxDuration = 60;
 
@@ -50,6 +51,8 @@ export async function GET(request: Request) {
     await runStep("ledger-share-cleanup", cleanupLedgerShares),
     // GSTR-1 Workbench: uploaded files of periods whose GSTR-3B is filed (the compact working stays)
     await runStep("gstr1-workbench-files", () => purgeFiledWorkbenchFiles()),
+    // GSTR-2B / GSTR-3B: uploaded files of periods whose GSTR-3B is filed (the finalised result stays)
+    await runStep("gst-tool-files", () => purgeFiledToolFiles()),
     // Debtors: on the 1st (or the next days, if missed) last month's recovery to Admin, once
     await runStep("recovery-report", sendMonthlyRecoveryReport),
     await runStep("billing-email-delivery", runBillingEmailDelivery),

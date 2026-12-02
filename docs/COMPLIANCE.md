@@ -267,6 +267,16 @@ the work saved against the period until its GSTR-3B is filed, one person
 editing at a time. Once filed, **View final working**. See
 [GSTR1_WORKBENCH.md](GSTR1_WORKBENCH.md).
 
+## GSTR-2B, GSTR-3B and the check after filing
+
+GSTR-3B periods have **Open 2B reconciliation** (one per month) and **Open
+GSTR-3B Workbench**: the GST desk's 2B and 3B tools, chained to the GSTR-1
+Workbench, with ITC and RCM choices, lists for the client, the suppliers or
+the Desk, and a client-wise bills record (Clients → a client → GSTR-2B). Once
+a return is filed, its window compares the filed figures with the workings.
+**Training** sessions run the same tools on practice periods. See
+[GST_CHAIN.md](GST_CHAIN.md).
+
 ## GSTR-1A
 
 Upload the GSTR-1A PDF (Upload documents, or the GSTR-1 item's window): it marks
@@ -759,7 +769,6 @@ which is several years of return PDFs.
 
 - Reading TDS return figures from files (GST figures are read; see
   [GST_WORKING.md](GST_WORKING.md)).
-- GSTR-2B against the Tally purchase register.
 - Importing the old Excel tracker (a column-matching import can be added when
   the sheet is available).
 - More than one mobile number / email per client (the client master's are used).

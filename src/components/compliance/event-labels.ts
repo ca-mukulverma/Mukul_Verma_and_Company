@@ -2,6 +2,8 @@
 // the client's recent activity)
 export const EVENT_LABELS: Record<string, string> = {
   data_received: "Data received",
+  gst_tool_finalised: "3B working finalised",
+  gst_list_sent: "2B list sent",
   data_received_undone: "Data received undone",
   filed: "Filed",
   filing_updated: "Filing details changed",

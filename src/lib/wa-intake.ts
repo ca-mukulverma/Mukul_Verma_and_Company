@@ -191,6 +191,25 @@ export async function ackDeskItems(code: string, ids: string[]) {
   return n;
 }
 
+/** A file from the app itself (e.g. a GSTR-2B list) for the client's Desk: it
+ *  arrives with the WhatsApp files, the same way, and is collected the same way. */
+export async function pushDeskFile(code: string, file: { fileName: string; fileKey: string; caption: string; from: string }) {
+  const item: DeskItem = {
+    id: `app-${crypto.randomUUID()}`,
+    waId: "",
+    receivedAt: new Date().toISOString(),
+    sender: "MV Company app",
+    senderName: file.from,
+    caption: file.caption,
+    text: null,
+    fileName: file.fileName,
+    fileKey: file.fileKey,
+  };
+  await redis.rpush(DESK_FEED + code, JSON.stringify(item));
+  await redis.expire(DESK_FEED + code, 14 * DAY);
+  return item.id;
+}
+
 // ------------------------------------------------------------------ the batch
 export interface BatchResult {
   saved: number;

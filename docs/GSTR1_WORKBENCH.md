@@ -109,7 +109,8 @@ on v6 stays on v6 until it is filed.
 ## For developers
 
 - Page: `public/gstr1-workbench/<version>.html` (the desk's file, patched by
-  `scripts/gstr1-workbench-patch.mjs`), loading `public/gstr1-workbench/bridge-1.js`.
+  `scripts/gstr1-workbench-patch.mjs`), loading `public/gstr1-workbench/bridge-2.js`
+  (bridge-1.js stays for browsers that still have the old page; bridge-2 also opens training tools and the hidden `?embed=1` mode).
   The patch adds `window.WBHook` calls (`fileAdded`, `fileRemoved`, `processed`),
   keeps the register lines in `A.result.lines`, and exposes the workbench's
   functions as `window.WB`. Static `.js` files are cached for a year
@@ -131,7 +132,10 @@ on v6 stays on v6 until it is filed.
 - Test: `node --test tests/gstr1-workbench/` (Chromium, with stand-ins for the
   API and R2).
 
-## For the GSTR-3B and GSTR-2B steps (next)
+## For the GSTR-3B and GSTR-2B steps
+
+These are built: see [GST_CHAIN.md](GST_CHAIN.md). The GSTR-3B rebuilds the Universal Working from the compact working below.
+
 
 They read `Gstr1Workbench.summary` for the GSTR-1 period(s) of the 3B period:
 `table31` is the workbench's `summary3B` (B2B, B2C, credit and debit notes, net
