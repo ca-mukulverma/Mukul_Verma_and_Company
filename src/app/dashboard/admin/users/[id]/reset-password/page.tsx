@@ -65,7 +65,7 @@ export default function AdminResetPasswordPage(props: {
         userId: userId,
       });
       
-      toast.success("User password reset successfully");
+      toast.success("Password reset. The user is signed out of every device within a minute.");
       router.back();
     } catch (error: unknown) {
       toast.error((error as { response?: { data?: { error?: string } } })?.response?.data?.error || "Failed to reset password");

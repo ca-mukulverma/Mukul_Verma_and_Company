@@ -41,6 +41,8 @@ export async function POST(req: NextRequest) {
         password: hashedPassword,
         passwordResetToken: null,
         passwordResetTokenExpiry: null,
+        // Forgot-password or first sign-in: log out every device signed in with the old password
+        sessionVersion: { increment: 1 },
         ...(phone ? { phone } : {}), // Add phone if provided
       },
     });

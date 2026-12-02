@@ -31,6 +31,8 @@ const loginSchema = z.object({
 export default function LoginPage() {
   const router = useRouter();
   const [blocked, setBlocked] = useState(false);
+  // Signed out because the password was changed (here or on another device)
+  const [passwordChanged, setPasswordChanged] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Read URL parameters using window.location
@@ -39,6 +41,7 @@ export default function LoginPage() {
       try {
         const url = new URL(window.location.href);
         setBlocked(url.searchParams.get("blocked") === "true");
+        setPasswordChanged(url.searchParams.get("reason") === "password-changed");
       } catch (error) {
         console.error("Error parsing URL parameters:", error);
       }
@@ -137,6 +140,16 @@ export default function LoginPage() {
               <AlertTitle>Access Denied</AlertTitle>
               <AlertDescription>
                 Your account has been blocked. Please contact an administrator for assistance.
+              </AlertDescription>
+            </Alert>
+          )}
+          {passwordChanged && !blocked && (
+            <Alert className="mb-4">
+              <AlertCircle className="h-4 w-4" />
+              <AlertTitle>Password changed</AlertTitle>
+              <AlertDescription>
+                The password of this account was changed, so you were signed out. Please sign in
+                with the new password.
               </AlertDescription>
             </Alert>
           )}

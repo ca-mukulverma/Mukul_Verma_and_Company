@@ -172,7 +172,7 @@ export async function middleware(request: NextRequest) {
 
   // Check if user is blocked based on JWT token
   if (token.blocked) {
-    return signOutAndRedirect(request);
+    return signOutAndRedirect(request, token.passwordChanged ? "password-changed" : "role-changed");
   }
 
   // Check if user is blocked based on JWT token
@@ -221,8 +221,8 @@ export async function middleware(request: NextRequest) {
 }
 
 // Helper function to sign out and redirect
-function signOutAndRedirect(request: NextRequest) {
-  const response = NextResponse.redirect(new URL("/login?reason=role-changed", request.url));
+function signOutAndRedirect(request: NextRequest, reason: string) {
+  const response = NextResponse.redirect(new URL(`/login?reason=${reason}`, request.url));
   
   // Clear auth cookies
   response.cookies.delete("next-auth.session-token");

@@ -151,7 +151,7 @@ export default function ResetPasswordPage() {
               <Check className="h-4 w-4" />
               <AlertTitle>Success!</AlertTitle>
               <AlertDescription>
-                Your password has been updated successfully. You&apos;ll use your new password the next time you sign in.
+                Your password has been updated successfully. This device stays signed in; any other phone, computer or app signed in to your account is signed out within a minute and needs the new password.
               </AlertDescription>
               <Button 
                 className="mt-4 bg-green-600 hover:bg-green-700" 

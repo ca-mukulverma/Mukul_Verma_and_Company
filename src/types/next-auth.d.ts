@@ -10,6 +10,7 @@ declare module "next-auth" {
     canFollowUpTasks?: boolean
     canViewDebtors?: boolean
     roleVersion: number
+    sessionVersion: number
   }
 
   interface Session {
@@ -32,6 +33,11 @@ declare module "next-auth/jwt" {
     role: UserRole
     avatar: string | null
     roleVersion: number
+    // The user's sessionVersion at sign-in; raised by a password change (lib/session-version.ts)
+    sessionVersion?: number
     checkedAt?: number
+    blocked?: boolean
+    roleChanged?: boolean
+    passwordChanged?: boolean
   }
 }

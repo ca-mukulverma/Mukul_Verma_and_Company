@@ -7,6 +7,7 @@ import { logActivity } from "@/lib/activity-logger";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { createNotification } from "@/lib/notifications";
+import { keepThisDeviceSignedIn } from "@/lib/session-version";
 
 // Schema for user update validation
 const userUpdateSchema = z.object({
@@ -236,6 +237,8 @@ export async function PUT(
         role: newRole,
         phone,
         password: password ? await bcrypt.hash(password, 10) : undefined,
+        // A new password logs out every device signed in with the old one
+        ...(password ? { sessionVersion: { increment: 1 } } : {}),
         updatedById,
       },
     });
@@ -278,7 +281,7 @@ export async function PUT(
       );
     }
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       message: "User updated successfully",
       user: {
         id: updatedUser.id,
@@ -287,6 +290,12 @@ export async function PUT(
         role: updatedUser.role,
       },
     });
+
+    // Changed their own password: this device stays signed in, the others are logged out
+    if (password && isSelfUpdate) {
+      return keepThisDeviceSignedIn(req, response, updatedUser.sessionVersion);
+    }
+    return response;
   } catch (error) {
     console.error("Error updating user:", error);
     return NextResponse.json(
