@@ -35,35 +35,6 @@ export const TOUR_CLOSED_EVENT = "app:tour-closed";
 // Newest first
 export const ANNOUNCEMENTS: Announcement[] = [
   {
-    id: "city-motors",
-    date: "2026-12-03",
-    audience: "admin",
-    title: { en: "City Motors: salesmen's targets, sales and recovery", hi: "सिटी मोटर्स: सेल्समैन के टारगेट, बिक्री और वसूली" },
-    steps: {
-      en: [
-        "City Motors (menu → Office) shows each salesman's target, net sales and recovery from City Motors' Tally, for a day, week, month, quarter, year or your own dates, with both branches.",
-        "Click a salesman to see their parties with dues by age, and a party to see its ledger as in Tally.",
-        "Targets: set each salesman's sales and recovery target for the month (weeks optional).",
-        "Set up once, on City Motors' Tally PC: City Motors → Settings → Download the Tally connector, unzip it and start it. It sends at 11:30, 1:00, 4:00 and 7:00, and on Refresh now.",
-      ],
-      hi: [
-        "City Motors (मेनू → Office) में सिटी मोटर्स के टैली से हर सेल्समैन का टारगेट, नेट बिक्री और वसूली दिखती है: दिन, हफ्ता, महीना, तिमाही, साल या अपनी तारीखें, दोनों ब्रांच के साथ।",
-        "सेल्समैन पर क्लिक करें तो उसकी पार्टियाँ और पुराने बकाया दिखते हैं, पार्टी पर क्लिक करें तो उसका लेजर टैली जैसा।",
-        "Targets: हर सेल्समैन का महीने का बिक्री और वसूली टारगेट डालें (हफ्ते का चाहें तो)।",
-        "एक बार सेटअप, सिटी मोटर्स के टैली वाले कंप्यूटर पर: City Motors → Settings → Download the Tally connector, अनज़िप करके चालू करें। यह 11:30, 1:00, 4:00 और 7:00 बजे और Refresh now दबाने पर भेजता है।",
-      ],
-    },
-    showMe: {
-      href: "/dashboard/city-motors?view=settings",
-      target: "city-motors-connector",
-      hint: { en: "Download the Tally connector for City Motors' Tally PC", hi: "सिटी मोटर्स के टैली कंप्यूटर के लिए Tally connector डाउनलोड करें" },
-    },
-    push: {
-      title: "New: City Motors",
-      body: "Salesmen's targets, sales and recovery from City Motors' Tally. Connect its Tally PC from City Motors → Settings.",
-    },
-  },
-  {
     id: "gst-chain-2b-3b-training",
     date: "2026-12-02",
     audience: "everyone",

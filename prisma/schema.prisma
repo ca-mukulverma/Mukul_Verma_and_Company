@@ -1745,12 +1745,3 @@ model WaMessage {
   @@index([clientId])
 }
 
-// City Motors (a client; Maruti parts dealer): salesmen's targets, sales and
-// recovery from its Tally. docs/CITY_MOTORS.md
-// One value per key, as gzipped JSON: "settings", "targets", "status",
-// "connector", and "snap:<branch id>" (the branch's party ledgers from Tally)
-model CityMotorsData {
-  key       String   @id @db.VarChar(100)
-  value     Bytes
-  updatedAt DateTime @updatedAt
-}

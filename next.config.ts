@@ -36,10 +36,6 @@ const nextConfig: NextConfig = {
     ],
     // PPR removed as it requires canary version
   },
-  // City Motors: the Tally connector's files, put in its download (src/lib/city-motors/server.ts)
-  outputFileTracingIncludes: {
-    "/api/city-motors/[...path]": ["./city-motors-portal/connector/**"],
-  },
   // Strip console.log calls from production bundles (keeps console.error/warn)
   compiler: {
     removeConsole: process.env.NODE_ENV === "production" ? { exclude: ["error", "warn"] } : false,
