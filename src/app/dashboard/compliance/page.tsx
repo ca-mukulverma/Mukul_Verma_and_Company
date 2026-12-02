@@ -16,6 +16,7 @@ import { ComplianceReco } from "@/components/compliance/reco";
 import { ComplianceSetup, WorkType } from "@/components/compliance/setup";
 import { apiError } from "@/components/compliance/types";
 import { HelpLink } from "@/components/help/help-link";
+import { TrainingPanel, useTrainingVisible } from "@/components/compliance/training-panel";
 
 // Red count of overdue items on a sheet's tab
 function OverdueBadge({ count }: { count?: number }) {
@@ -37,7 +38,7 @@ export default function CompliancePage() {
   );
 }
 
-const TABS = ["overview", "gst", "tds", "work", "reco", "clients", "downloads", "setup"] as const;
+const TABS = ["overview", "gst", "tds", "work", "reco", "clients", "downloads", "training", "setup"] as const;
 type Tab = (typeof TABS)[number];
 
 function CompliancePageContent() {
@@ -45,6 +46,8 @@ function CompliancePageContent() {
   const params = useSearchParams();
   const { data: session } = useSession();
   const isManager = session?.user?.role === "ADMIN" || session?.user?.role === "PARTNER";
+  // Training: Admin, and whoever is the trainer of a session
+  const showTraining = useTrainingVisible(session?.user?.role === "ADMIN");
   const requested = params.get("tab") as Tab | null;
   const tab: Tab = requested && TABS.includes(requested) && (requested !== "setup" || isManager) ? requested : "overview";
   const [workTypes, setWorkTypes] = useState<WorkType[] | null>(null);
@@ -119,6 +122,7 @@ function CompliancePageContent() {
               <TabsTrigger value="reco">Reconciliation</TabsTrigger>
               <TabsTrigger value="clients">Clients</TabsTrigger>
               <TabsTrigger value="downloads">GST downloads</TabsTrigger>
+              {showTraining && <TabsTrigger value="training">Training</TabsTrigger>}
               {isManager && <TabsTrigger value="setup">Setup</TabsTrigger>}
             </TabsList>
             <TabsContent value="overview" className="mt-4">
@@ -162,6 +166,11 @@ function CompliancePageContent() {
             <TabsContent value="downloads" className="mt-4">
               {tab === "downloads" && <GstPortalRound />}
             </TabsContent>
+            {showTraining && (
+              <TabsContent value="training" className="mt-4">
+                {tab === "training" && <TrainingPanel />}
+              </TabsContent>
+            )}
             {isManager && (
               <TabsContent value="setup" className="mt-4">
                 <ComplianceSetup workTypes={workTypes} onChanged={loadWorkTypes} />

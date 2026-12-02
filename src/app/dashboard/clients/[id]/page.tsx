@@ -46,6 +46,7 @@ import { RecentActivity } from "@/components/clients/recent-activity";
 import { canCreateTask, canEditClient, canModifyClient } from "@/lib/permissions";
 import { CredentialsTab } from "@/components/clients/credentials-tab";
 import { ClientLedgerTab } from "@/components/clients/client-ledger-tab";
+import { ClientGst2bTab } from "@/components/clients/client-gst2b-tab";
 import { ClientDocumentsTab } from "@/components/clients/client-documents-tab";
 import { REGISTRATION_FIELDS, RegistrationField } from "@/lib/client-documents";
 import { clientPhones } from "@/lib/client-contacts";
@@ -268,6 +269,7 @@ export default function ClientDetailsPage({ params }: { params: Promise<{ id: st
           <TabsTrigger value="history">History</TabsTrigger>
           <TabsTrigger value="credentials">Credentials</TabsTrigger>
           {seesDebtors && <TabsTrigger value="ledger">Ledger</TabsTrigger>}
+          {client.gstin && <TabsTrigger value="gst2b">GSTR-2B</TabsTrigger>}
         </TabsList>
 
         {/* Details Tab */}
@@ -562,6 +564,13 @@ export default function ClientDetailsPage({ params }: { params: Promise<{ id: st
         {seesDebtors && (
           <TabsContent value="ledger" className="space-y-4">
             <ClientLedgerTab clientId={client.id} />
+          </TabsContent>
+        )}
+
+        {/* GSTR-2B reconciliation by month and the bills record (docs/GST_CHAIN.md) */}
+        {client.gstin && (
+          <TabsContent value="gst2b" className="space-y-4">
+            <ClientGst2bTab clientId={client.id} />
           </TabsContent>
         )}
       </Tabs>

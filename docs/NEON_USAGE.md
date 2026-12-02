@@ -144,3 +144,10 @@ While a GSTR-1 Workbench page is open for editing, it renews its lock every 45
 seconds and saves at most every 30 seconds, so the database stays awake while
 someone works in it (office hours). Viewing writes nothing, and the files are
 in R2, not Neon. See docs/GSTR1_WORKBENCH.md.
+
+## GSTR-2B / GSTR-3B tools and training (added 2 Dec 2026)
+
+The 2B and 3B pages save and hold their lock the same way as the GSTR-1
+Workbench (every 45 seconds while open for editing; files in R2). Finalising
+a 2B writes its new bills to the bills record in a few batched queries. See
+docs/GST_CHAIN.md.

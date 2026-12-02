@@ -153,6 +153,12 @@ model User {
   complianceChecked           ComplianceItem[]           @relation("ComplianceItemCheckedBy")
   gstr1WorkbenchesLocked      Gstr1Workbench[]           @relation("Gstr1WorkbenchLockedBy")
   gstr1WorkbenchesSaved       Gstr1Workbench[]           @relation("Gstr1WorkbenchSavedBy")
+  gstToolsLocked              GstTool[]                  @relation("GstToolLockedBy")
+  gstToolsSaved               GstTool[]                  @relation("GstToolSavedBy")
+  gstToolsFinalised           GstTool[]                  @relation("GstToolFinalisedBy")
+  purchaseBillsDone           PurchaseBill[]             @relation("PurchaseBillDoneBy")
+  trainingsGiven              TrainingSession[]          @relation("TrainingTrainer")
+  trainingsCreated            TrainingSession[]          @relation("TrainingCreatedBy")
   complianceAdjustments       ComplianceAdjustment[]     @relation("ComplianceAdjustmentCreatedBy")
   complianceAdjustmentsEdited ComplianceAdjustment[]     @relation("ComplianceAdjustmentUpdatedBy")
   gstWorkingChecks            GstWorkingCheck[]          @relation("GstWorkingCheckedBy")
@@ -241,6 +247,9 @@ model Client {
   dispatches              ClientDispatch[]
   gstWorkingChecks        GstWorkingCheck[]
   deskClients             DeskClient[]
+  gstTools                GstTool[]
+  purchaseBills           PurchaseBill[]
+  supplierContacts        SupplierContact[]
 
   @@index([managerId])
   @@index([contactPerson]) // Index for searching by contact person name
@@ -1034,6 +1043,7 @@ model ComplianceItem {
   notes          ComplianceNote[]
   adjustments    ComplianceAdjustment[]
   gstr1Workbench Gstr1Workbench?
+  gstTools       GstTool[]
 
   @@unique([clientId, workTypeId, periodStart])
   @@index([workTypeId, periodEnd])
@@ -1265,6 +1275,157 @@ model Gstr1WorkbenchFile {
   createdAt   DateTime       @default(now())
 
   @@index([workbenchId])
+}
+
+enum GstToolKind {
+  GSTR1 // training only; real GSTR-1 work is in Gstr1Workbench
+  GSTR2B
+  GSTR3B
+}
+
+// A GSTR-2B reconciliation or GSTR-3B workbench (see docs/GST_CHAIN.md), or
+// any of the three tools inside a training session. Works like
+// Gstr1Workbench: the GST desk's page does the work in the browser; this row
+// keeps the choices (state), the edit lock, the uploaded files (R2) and, once
+// finalised, the result (summary + compact working).
+//   GSTR-2B: one per client per month, scope "c:<clientId>:2B:<YYYY-MM>",
+//            the same one from Compliance and from the client's page
+//   GSTR-3B: one per GSTR-3B compliance period, scope "i:<itemId>"
+//   training: "t:<sessionId>:<kind>:<party>:<period start>"
+model GstTool {
+  id                String              @id @default(uuid()) @db.Char(36)
+  kind              GstToolKind
+  scope             String              @unique @db.VarChar(200)
+  clientId          String?             @db.Char(36)
+  client            Client?             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  itemId            String?             @db.Char(36)
+  item              ComplianceItem?     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  trainingSessionId String?             @db.Char(36)
+  trainingSession   TrainingSession?    @relation(fields: [trainingSessionId], references: [id], onDelete: Cascade)
+  // Training: the party as typed by the trainer
+  partyName         String?             @db.VarChar(120)
+  gstin             String?             @db.VarChar(15)
+  frequency         ComplianceFrequency @default(MONTHLY)
+  periodStart       DateTime            @db.Date
+  periodEnd         DateTime            @db.Date
+  // The page version it was made on (public/gst-tools/)
+  version           String              @db.VarChar(40)
+  state             Json?
+  savedAt           DateTime?
+  savedById         String?             @db.Char(36)
+  savedBy           User?               @relation("GstToolSavedBy", fields: [savedById], references: [id], onDelete: SetNull)
+  // Finalised: its result goes to the next step (2B → 3B); 3B: ready to file
+  finalisedAt       DateTime?
+  finalisedById     String?             @db.Char(36)
+  finalisedBy       User?               @relation("GstToolFinalisedBy", fields: [finalisedById], references: [id], onDelete: SetNull)
+  workingAt         DateTime?
+  workingBytes      Int?
+  summary           Json?
+  lockedById        String?             @db.Char(36)
+  lockedBy          User?               @relation("GstToolLockedBy", fields: [lockedById], references: [id], onDelete: SetNull)
+  lockToken         String?             @db.VarChar(40)
+  lockedAt          DateTime?
+  rawPurgedAt       DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  files             GstToolFile[]
+
+  @@index([clientId, kind, periodStart])
+  @@index([itemId])
+  @@index([trainingSessionId])
+}
+
+model GstToolFile {
+  id         String   @id @default(uuid()) @db.Char(36)
+  toolId     String   @db.Char(36)
+  tool       GstTool  @relation(fields: [toolId], references: [id], onDelete: Cascade)
+  slot       String   @db.VarChar(10)
+  name       String   @db.VarChar(200)
+  size       Int
+  storageKey String   @db.VarChar(250)
+  uploaded   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([toolId])
+}
+
+enum PurchaseBillList {
+  TO_ENTER // in GSTR-2B, not in the books: to be entered in Tally
+  NOT_IN_2B // in the books, not in GSTR-2B: the supplier hasn't reported it
+  DEFERRED // ITC deferred (4B(2)); reclaimed in a later GSTR-3B (4D(1))
+}
+
+// The running record of a client's purchase bills that need follow-up, kept
+// across months by the GSTR-2B reconciliations (see docs/GST_CHAIN.md). A
+// bill closes by itself when a later reconciliation finds it (entered in the
+// books, reported in 2B) or a GSTR-3B reclaims it, or by hand.
+model PurchaseBill {
+  id         String           @id @default(uuid()) @db.Char(36)
+  clientId   String           @db.Char(36)
+  client     Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  list       PurchaseBillList
+  gstin      String           @db.VarChar(15)
+  supplier   String?          @db.VarChar(150)
+  kind       String           @db.VarChar(10) // Invoice / Note
+  docNo      String           @db.VarChar(40)
+  // GSTIN + kind + invoice number without spaces, symbols or leading zeros
+  docKey     String           @db.VarChar(120)
+  docDate    DateTime?        @db.Date
+  taxable    Decimal          @default(0) @db.Decimal(14, 2)
+  igst       Decimal          @default(0) @db.Decimal(14, 2)
+  cgst       Decimal          @default(0) @db.Decimal(14, 2)
+  sgst       Decimal          @default(0) @db.Decimal(14, 2)
+  cess       Decimal          @default(0) @db.Decimal(14, 2)
+  // The 2B month it was first and last seen in
+  firstMonth DateTime         @db.Date
+  lastMonth  DateTime         @db.Date
+  done       Boolean          @default(false)
+  doneAt     DateTime?
+  // "found" (a later reconciliation), "reclaimed" (in a GSTR-3B), "by hand"
+  doneHow    String?          @db.VarChar(20)
+  doneMonth  DateTime?        @db.Date
+  doneById   String?          @db.Char(36)
+  doneBy     User?            @relation("PurchaseBillDoneBy", fields: [doneById], references: [id], onDelete: SetNull)
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@unique([clientId, list, docKey])
+  @@index([clientId, list, done])
+}
+
+// A supplier's phone / email, remembered per client for sending it the list
+// of bills it hasn't reported in its GSTR-1
+model SupplierContact {
+  id        String   @id @default(uuid()) @db.Char(36)
+  clientId  String   @db.Char(36)
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  gstin     String   @db.VarChar(15)
+  name      String?  @db.VarChar(150)
+  phone     String?  @db.VarChar(20)
+  email     String?  @db.VarChar(120)
+  updatedAt DateTime @updatedAt
+
+  @@unique([clientId, gstin])
+}
+
+// A training session (see docs/GST_CHAIN.md#training): Admin creates it for a
+// topic and gives it to a trainer, who runs the GSTR-1 / 2B / 3B tools on
+// real files in front of the others. Its work is separate from Compliance
+// (nothing is sent anywhere) and is deleted with the session when completed.
+model TrainingSession {
+  id          String    @id @default(uuid()) @db.Char(36)
+  title       String    @db.VarChar(120)
+  // GSTR1, GSTR2B, GSTR3B or ALL
+  topic       String    @db.VarChar(10)
+  trainerId   String    @db.Char(36)
+  trainer     User      @relation("TrainingTrainer", fields: [trainerId], references: [id], onDelete: Cascade)
+  createdById String?   @db.Char(36)
+  createdBy   User?     @relation("TrainingCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  notes       String?   @db.Text
+  createdAt   DateTime  @default(now())
+  tools       GstTool[]
+
+  @@index([trainerId])
 }
 
 // Firm-wide compliance settings, e.g. {"gstSwingPercent": 50}

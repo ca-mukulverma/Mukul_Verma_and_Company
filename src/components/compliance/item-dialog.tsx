@@ -33,6 +33,7 @@ import { canDownloadFor } from "@/lib/gst-portal";
 import { requiredReturnFiles } from "@/lib/compliance-files";
 import { useGstDownloads } from "./gst-download-queue";
 import { PortalDownloadDialog } from "./portal-download-panel";
+import { GstChain } from "./gst-chain";
 import {
   AddAdjustment,
   Adjustment,
@@ -296,6 +297,8 @@ export function ItemDialog({ item, client, isManager, onClose, onChange }: Props
               </Button>
             </div>
           )}
+
+          <GstChain item={item} />
 
           {downloads && canDownloadFor(item) && !readOnly && client.gstin && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">

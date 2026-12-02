@@ -35,6 +35,30 @@ export const TOUR_CLOSED_EVENT = "app:tour-closed";
 // Newest first
 export const ANNOUNCEMENTS: Announcement[] = [
   {
+    id: "gst-chain-2b-3b-training",
+    date: "2026-12-02",
+    audience: "everyone",
+    title: { en: "GSTR-2B and GSTR-3B workbenches, connected to GSTR-1", hi: "GSTR-2B और GSTR-3B वर्कबेंच, GSTR-1 से जुड़े" },
+    steps: {
+      en: [
+        "Open a client's GSTR-3B period in Compliance: each month has Open 2B reconciliation, then Open GSTR-3B Workbench.",
+        "2B: upload the purchase register and the portal's 2B (JSON or Excel). Every bill gets a suggested ITC / RCM choice; change what's needed. Send the 'to enter in Tally' and 'not in 2B' lists to the client, the supplier or the Desk, then Finalise.",
+        "3B fills itself from the GSTR-1 working and the finalised 2B. Write a comment for every figure you enter or change, then Finalise.",
+        "After filing, the item shows the filed return against the working, with differences highlighted. Clients → a client → GSTR-2B keeps the bills still to enter or still not in 2B.",
+      ],
+      hi: [
+        "Compliance में क्लाइंट का GSTR-3B पीरियड खोलें: हर महीने का Open 2B reconciliation, फिर Open GSTR-3B Workbench।",
+        "2B: purchase register और पोर्टल का 2B (JSON या Excel) अपलोड करें। हर बिल पर ITC / RCM का सुझाव लगा होता है; ज़रूरत हो तो बदलें। 'Tally में एंट्री करनी है' और '2B में नहीं' वाली लिस्ट क्लाइंट, सप्लायर या Desk को भेजें, फिर Finalise करें।",
+        "3B, GSTR-1 वर्किंग और finalise हुए 2B से अपने-आप भरता है। जो भी फ़िगर डालें या बदलें उस पर कमेंट लिखें, फिर Finalise करें।",
+        "फ़ाइल होने के बाद आइटम में फ़ाइल हुआ रिटर्न वर्किंग से मिलाकर दिखता है, अंतर हाईलाइट होता है। Clients → क्लाइंट → GSTR-2B में बाकी एंट्री वाले और 2B में न आए बिल रहते हैं।",
+      ],
+    },
+    push: {
+      title: "New: GSTR-2B and GSTR-3B workbenches",
+      body: "Compliance → a GSTR-3B period → Open 2B reconciliation, then Open GSTR-3B Workbench.",
+    },
+  },
+  {
     id: "gstr1-workbench",
     date: "2026-12-01",
     audience: "everyone",
