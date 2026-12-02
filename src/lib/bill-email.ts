@@ -227,6 +227,49 @@ export function buildBillEmail(
   return { subject, html, text };
 }
 
+// Records an email of bills on each bill: the Billing List's Emailed column,
+// the bill's history, and (with messageId) a later bounce matched to it.
+// `failure`: Gmail did not accept the email at all. `remark` says how it was
+// sent when not from the Billing List (e.g. with a ledger from Debtors).
+export async function recordBillEmail(
+  docs: Pick<BillDocument, "id" | "billNumber">[],
+  sent: { to: string[]; userId: string; messageId?: string; failure?: string; remark?: string }
+) {
+  if (docs.length === 0) return;
+  const billIds = docs.map((d) => d.id);
+  const emailedTo = sent.to.join(", ").slice(0, 400);
+  const now = new Date();
+  const how = sent.remark ? ` (${sent.remark})` : "";
+  if (sent.failure) {
+    await prisma.$transaction([
+      prisma.bill.updateMany({
+        where: { id: { in: billIds } },
+        data: { emailedAt: now, emailedTo, emailStatus: "failed", emailError: sent.failure, emailStatusAt: now, emailMessageId: null },
+      }),
+      prisma.billEvent.createMany({
+        data: billIds.map((billId) => ({ billId, action: "email_failed", userId: sent.userId, remark: `${sent.failure} – ${emailedTo}${how}` })),
+      }),
+    ]);
+    return;
+  }
+  await prisma.$transaction([
+    prisma.bill.updateMany({
+      where: { id: { in: billIds } },
+      data: { emailedAt: now, emailedTo, emailStatus: "sent", emailError: null, emailStatusAt: now, emailMessageId: sent.messageId ?? null },
+    }),
+    prisma.billEvent.createMany({
+      data: billIds.map((billId) => ({
+        billId,
+        action: "emailed",
+        userId: sent.userId,
+        remark: `Emailed to ${emailedTo}${how}`,
+        // messageId lets a later bounce notice be matched to this email
+        details: { to: sent.to, messageId: sent.messageId ?? null, billNumbers: docs.map((d) => d.billNumber) } as Prisma.InputJsonValue,
+      })),
+    }),
+  ]);
+}
+
 export interface BillEmailResult {
   key: string;
   partyName: string;
@@ -264,8 +307,6 @@ export async function sendBillEmails(
       const mailbox = BILLING_MAILBOXES[group.company];
       signatures[group.company] ??= await firmSignature(group.company);
       const content = buildBillEmail(group, { allowReplies: settings.allowReplies, note: options.note }, signatures[group.company]!);
-      const billIds = group.docs.map((d) => d.id);
-      const emailedTo = to.join(", ").slice(0, 400);
       const messageId = newBillEmailMessageId(randomUUID(), mailbox);
       try {
         await transporterFor(mailbox).sendMail({
@@ -291,37 +332,12 @@ export async function sendBillEmails(
         // Not accepted by Gmail at all: recorded on the bills with the reason
         console.error(`Failed to email bills to ${to.join(", ")}:`, error);
         const reason = sendFailureReason(error);
-        const now = new Date();
-        await prisma.$transaction([
-          prisma.bill.updateMany({
-            where: { id: { in: billIds } },
-            data: { emailedAt: now, emailedTo, emailStatus: "failed", emailError: reason, emailStatusAt: now, emailMessageId: null },
-          }),
-          prisma.billEvent.createMany({
-            data: billIds.map((billId) => ({ billId, action: "email_failed", userId: options.userId, remark: `${reason} – ${emailedTo}` })),
-          }),
-        ]);
+        await recordBillEmail(group.docs, { to, userId: options.userId, failure: reason });
         results.push({ key: group.key, partyName: group.partyName, to, ok: false, error: reason });
         continue;
       }
 
-      const now = new Date();
-      await prisma.$transaction([
-        prisma.bill.updateMany({
-          where: { id: { in: billIds } },
-          data: { emailedAt: now, emailedTo, emailStatus: "sent", emailError: null, emailStatusAt: now, emailMessageId: messageId },
-        }),
-        prisma.billEvent.createMany({
-          data: billIds.map((billId) => ({
-            billId,
-            action: "emailed",
-            userId: options.userId,
-            remark: `Emailed to ${emailedTo}`,
-            // messageId lets a later bounce notice be matched to this email
-            details: { to, messageId, billNumbers: group.docs.map((d) => d.billNumber) } as Prisma.InputJsonValue,
-          })),
-        }),
-      ]);
+      await recordBillEmail(group.docs, { to, userId: options.userId, messageId });
       results.push({ key: group.key, partyName: group.partyName, to, ok: true });
     }
   } finally {

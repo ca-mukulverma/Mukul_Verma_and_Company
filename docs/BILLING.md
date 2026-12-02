@@ -490,7 +490,10 @@ a "Scan & Pay" UPI QR code and the bank details.
 Approved bills are emailed to the party from the **Billing List**:
 
 - one bill from its ⋮ menu (*Email to party*), or
-- several selected bills with **Email to parties** (up to 30 at a time).
+- several selected bills with **Email to parties** (up to 30 at a time), or
+- with the party's ledger, from **Debtors** (a ledger → Email → *Attach bills
+  from the Billing List*; see docs/TALLY_DEBTORS.md). Recorded on the bills the
+  same way.
 
 Each party gets **one email** with all of its selected bills attached as PDFs,
 whichever entity issued them. MVC and B Edge bills always go in separate

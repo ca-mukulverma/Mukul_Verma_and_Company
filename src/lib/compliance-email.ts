@@ -23,6 +23,11 @@ export interface OutgoingEmail {
   // The formatted version (src/lib/email-layout.ts); plain text otherwise
   html?: string;
   attachments?: { filename: string; content: Buffer; contentType: string }[];
+  // Set for emails carrying bills, so a bounce can be matched to them
+  // (newBillEmailMessageId), without the angle brackets
+  messageId?: string;
+  // A hidden copy (Billing → Bill emails → Hidden copy, for bill emails)
+  bcc?: string;
 }
 
 // Sends the emails over one connection; never throws. Returns, per email,
@@ -46,8 +51,10 @@ export async function sendComplianceEmails(
     for (const email of emails) {
       try {
         await transporter.sendMail({
+          ...(email.messageId && { messageId: `<${email.messageId}>` }),
           from: { name: senderName(mailbox, purpose), address: mailbox.address },
           to: email.to,
+          ...(email.bcc && { bcc: email.bcc }),
           subject: email.subject,
           text: email.text,
           html: email.html ?? textToHtml(email.text),
