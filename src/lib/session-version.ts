@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { encode, getToken } from "next-auth/jwt";
 import { authOptions } from "@/lib/auth";
 
-// A password change or reset raises the user's sessionVersion in the same
+// A password change or reset, and "Log out of all devices" (api/auth/logout-everywhere),
+// raise the user's sessionVersion; for a password it happens in the same
 // database update (`sessionVersion: { increment: 1 }`). Every session signed in
 // with the older value is then logged out by the JWT callback in lib/auth.ts
 // within a minute: on other phones, computers and the installed app.

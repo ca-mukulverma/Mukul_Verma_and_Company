@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { BellRing, BookOpen, Languages, PlayCircle, Shield } from "lucide-react";
+import { BellRing, BookOpen, Languages, MonitorSmartphone, PlayCircle, Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useLanguage } from "@/components/language-provider";
 import { START_TOUR_EVENT } from "@/components/onboarding/tour";
+import { LogoutEverywhereButton } from "@/components/logout-everywhere-button";
 
 export default function SettingsPage() {
   const { language, setLanguage, t } = useLanguage();
@@ -62,6 +63,22 @@ export default function SettingsPage() {
             <PlayCircle className="mr-2 h-4 w-4" />
             {t("Take the tour")}
           </Button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <MonitorSmartphone className="h-4 w-4" /> Signed-in devices
+          </CardTitle>
+          <CardDescription>
+            Lost a phone, or signed in on someone else&apos;s computer? Log out everywhere, this
+            device included, and sign in again. If someone may know your password, change it
+            instead: that keeps this device signed in and logs out all the others.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <LogoutEverywhereButton />
         </CardContent>
       </Card>
 

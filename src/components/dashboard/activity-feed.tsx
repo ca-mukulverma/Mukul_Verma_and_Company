@@ -142,6 +142,10 @@ export function ActivityFeed({
     if (type === "client" && action === "created") {
       return `created client ${target}`;
     }
+
+    if (type === "user" && action === "logged_out_everywhere") {
+      return `logged ${target} out of all devices`;
+    }
     
     // Default formatting
     return `${action} ${target}`;

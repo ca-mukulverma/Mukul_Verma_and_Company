@@ -158,13 +158,14 @@ export const authOptions: NextAuthOptions = {
           };
         }
 
-        // The password was changed or reset since this session signed in.
+        // The password was changed or reset, or "Log out of all devices" was used,
+        // since this session signed in.
         // Sessions from before sessionVersion existed count as version 1.
         if ((token.sessionVersion ?? 1) !== user.sessionVersion) {
           return {
             ...token,
             blocked: true,
-            passwordChanged: true,
+            signedOutEverywhere: true,
           };
         }
 
@@ -200,7 +201,7 @@ export const authOptions: NextAuthOptions = {
           ...session,
           blocked: true,
           roleChanged: token.roleChanged,
-          passwordChanged: token.passwordChanged,
+          signedOutEverywhere: token.signedOutEverywhere,
         };
       }
 
