@@ -172,7 +172,7 @@ export async function middleware(request: NextRequest) {
 
   // Check if user is blocked based on JWT token
   if (token.blocked) {
-    return signOutAndRedirect(request, token.passwordChanged ? "password-changed" : "role-changed");
+    return signOutAndRedirect(request, token.signedOutEverywhere ? "signed-out-everywhere" : "role-changed");
   }
 
   // Check if user is blocked based on JWT token

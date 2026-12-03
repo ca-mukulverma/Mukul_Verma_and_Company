@@ -31,8 +31,8 @@ const loginSchema = z.object({
 export default function LoginPage() {
   const router = useRouter();
   const [blocked, setBlocked] = useState(false);
-  // Signed out because the password was changed (here or on another device)
-  const [passwordChanged, setPasswordChanged] = useState(false);
+  // Signed out because the password was changed or "Log out of all devices" was used
+  const [signedOutEverywhere, setSignedOutEverywhere] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Read URL parameters using window.location
@@ -41,7 +41,8 @@ export default function LoginPage() {
       try {
         const url = new URL(window.location.href);
         setBlocked(url.searchParams.get("blocked") === "true");
-        setPasswordChanged(url.searchParams.get("reason") === "password-changed");
+        const reason = url.searchParams.get("reason");
+        setSignedOutEverywhere(reason === "signed-out-everywhere" || reason === "password-changed");
       } catch (error) {
         console.error("Error parsing URL parameters:", error);
       }
@@ -143,13 +144,13 @@ export default function LoginPage() {
               </AlertDescription>
             </Alert>
           )}
-          {passwordChanged && !blocked && (
+          {signedOutEverywhere && !blocked && (
             <Alert className="mb-4">
               <AlertCircle className="h-4 w-4" />
-              <AlertTitle>Password changed</AlertTitle>
+              <AlertTitle>Signed out</AlertTitle>
               <AlertDescription>
-                The password of this account was changed, so you were signed out. Please sign in
-                with the new password.
+                This account was logged out of all devices: its password was changed, or someone
+                used &quot;Log out of all devices&quot;. Please sign in again.
               </AlertDescription>
             </Alert>
           )}

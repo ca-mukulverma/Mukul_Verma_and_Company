@@ -38,6 +38,6 @@ declare module "next-auth/jwt" {
     checkedAt?: number
     blocked?: boolean
     roleChanged?: boolean
-    passwordChanged?: boolean
+    signedOutEverywhere?: boolean
   }
 }

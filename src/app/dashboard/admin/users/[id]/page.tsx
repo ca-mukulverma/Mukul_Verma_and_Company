@@ -49,6 +49,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { UserDetailSkeleton } from "@/components/loading/user-skeleton";
 import React from "react";
+import { LogoutEverywhereButton } from "@/components/logout-everywhere-button";
 
 interface UserParams {
   id: string;
@@ -250,6 +251,8 @@ export default function UserDetailsPage({
               <Lock className="h-4 w-4 mr-2 group-hover:text-primary transition-colors" /> Reset Password
             </Link>
           </Button>
+
+          <LogoutEverywhereButton user={{ id: userId, name: user.name }} />
 
           <AlertDialog>
             <AlertDialogTrigger asChild>
