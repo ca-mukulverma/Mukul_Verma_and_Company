@@ -46,6 +46,8 @@ import {
   tallyDate,
 } from "@/lib/tally-debtors-shared";
 import type { LoadedLedger, PartyDetails, SyncStatus } from "@/lib/tally-debtors";
+import type { LedgerBill } from "@/lib/ledger-bills";
+import { BILLS_BEFORE_ZIP } from "@/lib/billing-constants";
 import { UpdateBanner, useSyncStatus } from "./sync-status";
 
 // One debtor's ledger, as Tally shows it in Ledger Vouchers, with the party's
@@ -842,13 +844,56 @@ function EmailSend({
   const [note, setNote] = useState("");
   const [excel, setExcel] = useState(false);
   const [sending, setSending] = useState(false);
+  // Bills from the Billing List to attach: those dated in the period are ticked
+  const [bills, setBills] = useState<{ canAttach: boolean; max: number; bills: LedgerBill[] } | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [showAll, setShowAll] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    axios
+      .get<{ canAttach: boolean; max: number; bills: LedgerBill[] }>(`/api/debtors/${ledgerId}/bills`)
+      .then(({ data }) => {
+        if (cancelled) return;
+        setBills(data);
+        setPicked(new Set(data.bills.filter((b) => b.billDate >= from && b.billDate <= to).slice(0, data.max).map((b) => b.id)));
+      })
+      .catch(() => !cancelled && setBills({ canAttach: false, max: 0, bills: [] }));
+    return () => {
+      cancelled = true;
+    };
+  }, [ledgerId, from, to]);
+
+  const inPeriod = (b: LedgerBill) => b.billDate >= from && b.billDate <= to;
+  const shownBills = bills ? (showAll ? bills.bills : bills.bills.filter((b) => inPeriod(b) || picked.has(b.id))) : [];
+  const pickedBills = bills?.bills.filter((b) => picked.has(b.id)) ?? [];
+  const toggleBill = (id: string, on: boolean) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (on) {
+        if (bills && next.size >= bills.max) {
+          toast.error(`Up to ${bills.max} bills in one email`);
+          return prev;
+        }
+        next.add(id);
+      } else next.delete(id);
+      return next;
+    });
 
   const send = async () => {
     if (!recipients.trim()) return toast.error("Enter the email address");
     setSending(true);
     try {
-      const { data } = await axios.post<{ to: string[] }>(`/api/debtors/${ledgerId}/email`, { from, to, narration, recipients, note: note.trim() || null, excel });
-      toast.success(`Ledger emailed to ${data.to.join(", ")}`);
+      const { data } = await axios.post<{ to: string[]; bills: number }>(`/api/debtors/${ledgerId}/email`, {
+        from,
+        to,
+        narration,
+        recipients,
+        note: note.trim() || null,
+        excel,
+        billIds: [...picked],
+      });
+      toast.success(`Ledger${data.bills ? ` and ${data.bills} bill${data.bills === 1 ? "" : "s"}` : ""} emailed to ${data.to.join(", ")}`);
       onSent();
       onClose();
     } catch (error) {
@@ -873,9 +918,66 @@ function EmailSend({
         <Checkbox checked={excel} onCheckedChange={(v) => setExcel(v === true)} />
         Also attach the Excel
       </label>
+      {bills === null ? (
+        <Skeleton className="h-10 w-full" />
+      ) : (
+        bills.canAttach && (
+          <div className="space-y-2 rounded-md border p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-medium">Attach bills from the Billing List</p>
+              {bills.bills.length > 0 && (
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Checkbox checked={showAll} onCheckedChange={(v) => setShowAll(v === true)} />
+                  Show all {bills.bills.length} bills
+                </label>
+              )}
+            </div>
+            {shownBills.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                {bills.bills.length === 0
+                  ? "No bills for this ledger in the Billing List. Bills made before the app are not there."
+                  : `No bills dated ${longDate(from)} to ${longDate(to)}. Tick "Show all" to choose older ones.`}
+              </p>
+            ) : (
+              <div className="max-h-56 space-y-1 overflow-y-auto">
+                {shownBills.map((b) => (
+                  <label key={b.id} className="flex cursor-pointer items-start gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
+                    <Checkbox className="mt-0.5" checked={picked.has(b.id)} onCheckedChange={(v) => toggleBill(b.id, v === true)} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-baseline justify-between gap-x-2">
+                        <span className="font-medium">
+                          {b.billNumber} <span className="font-normal text-muted-foreground">· {longDate(b.billDate)}</span>
+                        </span>
+                        <span className="tabular-nums">Rs. {amount(b.total)}</span>
+                      </span>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {b.partyName !== ledger.name ? `${b.partyName} – ` : ""}
+                        {b.description}
+                      </span>
+                      {b.emailedAt && (
+                        <span className={cn("block text-xs", b.emailStatus === "failed" ? "text-destructive" : "text-amber-600")}>
+                          {b.emailStatus === "failed" ? "Email not delivered" : b.emailStatus === "delayed" ? "Delivery delayed" : "Already emailed"} {asOfText(b.emailedAt)}
+                          {b.emailedTo ? ` to ${b.emailedTo}` : ""}
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+            {pickedBills.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                {pickedBills.length} bill{pickedBills.length === 1 ? "" : "s"} attached
+                {pickedBills.length > BILLS_BEFORE_ZIP ? " together in one ZIP file" : ""}, Rs. {amount(pickedBills.reduce((sum, b) => sum + b.total, 0))}. Each is marked
+                emailed in the Billing List.
+              </p>
+            )}
+          </div>
+        )
+      )}
       <p className="text-xs text-muted-foreground">
-        Goes from {ENTITY_LABELS[ledger.entity]}&apos;s billing Gmail with the ledger PDF attached, the opening and closing balance in the email, and a request to pay
-        the balance due.
+        Goes from {ENTITY_LABELS[ledger.entity]}&apos;s billing Gmail with the ledger PDF{pickedBills.length > 0 ? " and the bills" : ""} attached, the opening and closing
+        balance in the email, and a request to pay the balance due.
       </p>
       <DialogFooter>
         <Button variant="outline" onClick={onClose}>

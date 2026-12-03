@@ -122,6 +122,11 @@ confirm before sending.
 Bills have no payment record in the app, so the statement lists the bills
 issued in the period with their totals; it doesn't show what is outstanding.
 
+Bill copies go as one PDF each, or, for more than 30 bills, together in one
+ZIP file (up to 150 at a time; see docs/BILLING.md, *Emailing bills*). The
+bills are always attached; if the other files don't fit in the email with
+them, those go as download links.
+
 ### Changing them (Admin)
 
 **Send to Client → Edit requests** (or Clients → `/dashboard/clients/requests`):

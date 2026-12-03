@@ -11,16 +11,18 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { formatRupees } from "@/lib/billing-constants";
+import { BILLS_BEFORE_ZIP, formatRupees, MAX_BILLS_PER_EMAIL } from "@/lib/billing-constants";
 import { apiErrorMessage } from "./bill-types";
 
-// Bills can be emailed this many at a time (the server's limit)
-export const MAX_EMAIL_BILLS = 30;
+// Bills can be emailed this many at a time (the server's limit); a party with
+// more than BILLS_BEFORE_ZIP gets them in one ZIP file
+export const MAX_EMAIL_BILLS = MAX_BILLS_PER_EMAIL;
 
 interface EmailPreview {
   configured: boolean;
   sender: string;
   allowReplies: boolean;
+  maxParties: number;
   skipped: number;
   groups: {
     key: string;
@@ -70,7 +72,8 @@ export function EmailBillsDialog({ billIds, onClose, onSent }: { billIds: string
   }, [billIds]);
 
   const missing = preview?.groups.filter((g) => !recipients[g.key]?.trim()) ?? [];
-  const canSend = !!preview && preview.configured && preview.groups.length > 0 && missing.length === 0 && !sending;
+  const tooManyParties = !!preview && preview.groups.length > preview.maxParties;
+  const canSend = !!preview && preview.configured && preview.groups.length > 0 && !tooManyParties && missing.length === 0 && !sending;
 
   const send = async () => {
     if (!preview) return;
@@ -116,7 +119,8 @@ export function EmailBillsDialog({ billIds, onClose, onSent }: { billIds: string
         <DialogHeader>
           <DialogTitle>Email {billIds.length === 1 ? "bill" : "bills"} to {emailCount === 1 ? "the party" : "the parties"}</DialogTitle>
           <DialogDescription>
-            Each party gets one email with its bills attached as PDFs and a covering letter.
+            Each party gets one email with its bills attached as PDFs and a covering letter. More than {BILLS_BEFORE_ZIP} bills for a party go in one
+            ZIP file.
           </DialogDescription>
         </DialogHeader>
 
@@ -139,6 +143,11 @@ export function EmailBillsDialog({ billIds, onClose, onSent }: { billIds: string
                 {preview.skipped} selected bill{preview.skipped === 1 ? " is" : "s are"} cancelled and won&apos;t be emailed.
               </p>
             )}
+            {tooManyParties && (
+              <p className="text-sm text-destructive">
+                These bills are for {preview.groups.length} parties. Email up to {preview.maxParties} parties at a time.
+              </p>
+            )}
             {preview.groups.length === 0 && (
               <p className="text-sm text-muted-foreground">None of the selected bills can be emailed. Only approved bills can.</p>
             )}
@@ -154,11 +163,14 @@ export function EmailBillsDialog({ billIds, onClose, onSent }: { billIds: string
                     </p>
                     <p className="text-sm font-medium whitespace-nowrap">{formatRupees(total)}</p>
                   </div>
-                  <div className="flex flex-wrap gap-1">
+                  <div className="flex max-h-28 flex-wrap gap-1 overflow-y-auto">
                     {group.bills.map((b) => (
                       <Badge key={b.id} variant="secondary" className="font-mono">{b.billNumber}</Badge>
                     ))}
                   </div>
+                  {group.bills.length > BILLS_BEFORE_ZIP && (
+                    <p className="text-xs text-muted-foreground">{group.bills.length} bills: attached together in one ZIP file.</p>
+                  )}
                   <div className="space-y-1">
                     <Label htmlFor={`email-${group.key}`} className="text-xs">Email to{group.connector ? " (the connector)" : ""}</Label>
                     <Input

@@ -1,7 +1,6 @@
 import {
   Briefcase,
   CalendarCheck,
-  Car,
   ClipboardList,
   Fingerprint,
   HelpCircle,
@@ -80,8 +79,6 @@ export function navGroups(role: string, flags: NavFlags = {}): NavGroup[] {
         { title: "Debtors", href: "/dashboard/debtors", icon: Landmark, roles: MANAGERS, shortcut: "r", partnerNeeds: "debtors" },
         // Sales from MVC's and B Edge's Tally, with the year before (docs/TALLY_DEBTORS.md)
         { title: "Sales", href: "/dashboard/sales", icon: TrendingUp, roles: ["ADMIN"], shortcut: "l" },
-        // City Motors (a client): salesmen's targets, sales and recovery from its Tally (docs/CITY_MOTORS.md)
-        { title: "City Motors", href: "/dashboard/city-motors", icon: Car, roles: ["ADMIN"], shortcut: "y" },
         // Everyone sees their own work; Admin and the partners allowed see everyone's
         { title: "Work done", href: "/dashboard/work-done", icon: ListChecks, roles: STAFF_ROLES, shortcut: "k" },
         { title: "Dashboard", href: roleDashboardPath(role), icon: LayoutDashboard, roles: STAFF_ROLES, shortcut: "d" },

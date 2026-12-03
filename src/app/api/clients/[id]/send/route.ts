@@ -10,7 +10,8 @@ import { addMonths, parseMonthKey } from "@/lib/compliance-periods";
 import { BILLING_COMPANIES, BILLING_MAILBOXES, billingEmailConfigured, parseEmailList, senderName } from "@/lib/bill-email";
 import { getBillingAccess } from "@/lib/billing";
 import { loadBillDocuments } from "@/lib/bill-document";
-import { renderBill } from "@/lib/bill-files";
+import { attachmentBytes, billEmailAttachments } from "@/lib/bill-files";
+import { MAX_BILLS_PER_EMAIL } from "@/lib/billing-constants";
 import { downloadUrl, r2Configured, readObject } from "@/lib/r2";
 import { DETAIL_FIELDS, DetailField, requestConfigSchema } from "@/lib/client-requests";
 import {
@@ -112,7 +113,8 @@ const sendSchema = z.object({
   to: z.string().trim().min(3, "Enter the email address"),
   note: z.string().trim().max(2000).optional().nullable(),
   documentIds: z.array(z.string().min(1)).max(80, "Send up to 80 files at a time").default([]),
-  billIds: z.array(z.string().min(1)).max(30, "Send up to 30 bills at a time").default([]),
+  // Over 30 bills go in one ZIP file
+  billIds: z.array(z.string().min(1)).max(MAX_BILLS_PER_EMAIL, `Send up to ${MAX_BILLS_PER_EMAIL} bills at a time`).default([]),
   credentialIds: z.array(z.string().min(1)).max(20).default([]),
   details: z.array(z.enum(Object.keys(DETAIL_FIELDS) as [DetailField, ...DetailField[]])).default([]),
   statement: z.object({ from: monthString, to: monthString }).nullable().optional(),
@@ -194,12 +196,16 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return badRequest(`About ${GMAIL_DAILY_LIMIT} emails have gone out today, Gmail's daily limit. Send this tomorrow`);
   }
 
-  // Attach the files, or send download links if they are too big together
+  // The bills are always attached (one PDF each, or one ZIP over 30); the
+  // files too, or download links if they don't fit in the email with them
+  const billFiles = await billEmailAttachments(billDocs, client.companyName || client.contactPerson);
+  const billBytes = attachmentBytes(billFiles.attachments);
+  if (billBytes > MAX_ATTACHMENT_BYTES) return badRequest("The bills are too large for one email. Send fewer at a time");
   const totalSize = docs.reduce((sum, d) => sum + d.size, 0);
   const attachments: { filename: string; content: Buffer; contentType: string }[] = [];
   let links = "";
   if (docs.length) {
-    if (totalSize <= MAX_ATTACHMENT_BYTES) {
+    if (totalSize + billBytes <= MAX_ATTACHMENT_BYTES) {
       try {
         attachments.push(
           ...(await Promise.all(
@@ -218,13 +224,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       links = docs.map((d, i) => `${documentLabel(d)}: ${urls[i]}`).join("\n");
     }
   }
-  for (const bill of billDocs) {
-    attachments.push({
-      filename: `Bill-${bill.billNumber.replace(/[^A-Za-z0-9-]+/g, "-")}.pdf`,
-      content: Buffer.from(await renderBill(bill, "pdf")),
-      contentType: "application/pdf",
-    });
-  }
+  attachments.push(...billFiles.attachments);
 
   const { html, text } = await composeEmail(
     input.company,
@@ -238,6 +238,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       note: input.note || null,
       attached: !links,
       links,
+      billsZip: billFiles.zipName,
     })
   );
   const subject = emailSubject(requestName, client.companyName || client.contactPerson, input.company);

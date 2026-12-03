@@ -256,7 +256,7 @@ GST bills.
 - **From the notification to the bill.** The "awaiting your amount"
   notification opens that bill's *Enter amount* window.
 - **Approve & email.** On *Final approval*, Admin can number the bills and
-  open the email window for them in one step (up to 30), or use *Email to
+  open the email window for them in one step (up to 150), or use *Email to
   parties* on the message shown after approving.
 - **Tally due.** The *Billing settings* button and its *Tally export* item
   show how many numbered bills are still to be sent (or sent again) to
@@ -490,10 +490,22 @@ a "Scan & Pay" UPI QR code and the bank details.
 Approved bills are emailed to the party from the **Billing List**:
 
 - one bill from its ⋮ menu (*Email to party*), or
-- several selected bills with **Email to parties** (up to 30 at a time).
+- several selected bills with **Email to parties** (up to 150 bills and 30
+  parties at a time), or
+- with the party's ledger, from **Debtors** (a ledger → Email → *Attach bills
+  from the Billing List*; see docs/TALLY_DEBTORS.md). Recorded on the bills the
+  same way.
 
 Each party gets **one email** with all of its selected bills attached as PDFs,
-whichever entity issued them. MVC and B Edge bills always go in separate
+whichever entity issued them. **More than 30 bills** for a party go together in
+one **ZIP file** of the PDFs (`Bills-<party>-<count>.zip`), and the email says
+so; the bills are still listed in the email. The same applies wherever bills
+are emailed: the Billing List, a ledger from Debtors and Send to Client. Up to
+150 bills go in one email: a bill PDF is about 90 KB and a ZIP hardly shrinks
+it, so this keeps the email well inside Gmail's 25 MB (code:
+`billEmailAttachments` in `src/lib/bill-files.ts`). Some company mail servers
+hold back ZIP files; if a party doesn't get one, send fewer than 31 bills at a
+time. MVC and B Edge bills always go in separate
 emails. The email uses the same plain, professional layout as every client
 email (`src/lib/email-layout.ts`): the firm's name at the top, "Dear <contact
 person>", the bills with their dates and amounts in a small table (and the

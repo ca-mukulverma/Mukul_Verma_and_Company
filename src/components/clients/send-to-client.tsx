@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { REQUEST_CATEGORIES, RequestTypeView } from "@/lib/client-requests";
 import { clientDocType } from "@/lib/client-documents";
 import { matchesSearch } from "@/lib/search-text";
+import { BILLS_BEFORE_ZIP, MAX_BILLS_PER_EMAIL } from "@/lib/billing-constants";
 
 // Send to Client: pick what the client asked for, check what it picked, send.
 // See docs/CLIENT_REQUESTS.md.
@@ -183,6 +184,7 @@ export function SendToClient({ clientId }: { clientId: string }) {
   const asLinks = totalSize > MAX_ATTACHMENT_BYTES;
   const count = chosenDocs.length + billIds.size;
   const nothing = count === 0 && loginIds.size === 0 && details.size === 0 && !statement;
+  const tooManyBills = billIds.size > MAX_BILLS_PER_EMAIL;
 
   const recipients = (to ?? "").split(/[\s,;]+/).map((a) => a.trim().toLowerCase()).filter(Boolean);
   const thirdParty = !!preview && recipients.some((a) => !preview.client.emails.includes(a));
@@ -330,6 +332,8 @@ export function SendToClient({ clientId }: { clientId: string }) {
                 {details.size > 0 && ` · ${details.size} detail${details.size === 1 ? "" : "s"}`}
                 {loginIds.size > 0 && ` · ${loginIds.size} login${loginIds.size === 1 ? "" : "s"}`}
                 {statement && " · statement of bills"}
+                {billIds.size > BILLS_BEFORE_ZIP && !tooManyBills && ` · the ${billIds.size} bills in one ZIP file`}
+                {tooManyBills && <span className="text-destructive"> · send up to {MAX_BILLS_PER_EMAIL} bills at a time</span>}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-5">

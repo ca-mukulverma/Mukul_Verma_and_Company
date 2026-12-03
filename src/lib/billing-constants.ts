@@ -168,3 +168,10 @@ export const TALLY_DEFAULT_VOUCHER_TYPES: Record<BillTypeValue, string> = {
   NON_GST_VLA: "Sales - VLA",
   BEDGE: "Sales",
 };
+
+// Emailing bills (Billing List, Debtors ledger, Send to Client): up to
+// BILLS_BEFORE_ZIP bills go as one PDF each; more go together in one ZIP
+// file. A bill PDF is about 90 KB and a ZIP hardly shrinks it, so
+// MAX_BILLS_PER_EMAIL keeps an email well inside Gmail's 25 MB.
+export const BILLS_BEFORE_ZIP = 30;
+export const MAX_BILLS_PER_EMAIL = 150;

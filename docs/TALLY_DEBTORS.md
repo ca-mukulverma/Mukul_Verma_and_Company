@@ -41,6 +41,18 @@ for the period and narration chosen on the page.
   ticked), with the opening balance, the period's debits and credits and the
   closing balance in the email, an optional note, and a request to pay the
   balance due. It counts towards the mailbox's Gmail daily limit.
+- **Email, with bills:** *Attach bills from the Billing List* lists the
+  party's numbered bills (not cancelled) of that firm: the bills whose Tally
+  ledger is this ledger, so a connector's ledger lists its clients' bills too.
+  Bills dated in the period are ticked; *Show all* lists the older ones (up to
+  150 in one email; more than 30 go together in one ZIP file). Each bill shows if it was already emailed, and to whom.
+  The ticked bills go in the same email, one PDF each, with a *Bills
+  attached* table under the balance summary, and are marked **Emailed** in
+  the Billing List (history: "with the ledger, from Debtors"), with the bill
+  emails' hidden copy and delivery check. Only the Billing Lists the user
+  sees are offered; someone with Debtors but no Billing List doesn't see the
+  section. Bills made before the app (not in the Billing List) can't be
+  attached. Code: `src/lib/ledger-bills.ts`, `/api/debtors/[id]/bills`.
 
 Every send is recorded on the ledger (**Downloaded and sent**) with the number
 or addresses, and counts in Recovery's follow-ups.
