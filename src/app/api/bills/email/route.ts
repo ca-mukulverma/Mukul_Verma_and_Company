@@ -4,6 +4,7 @@ import { z } from "zod";
 import { authOptions, getSessionUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getBillingAccess } from "@/lib/billing";
+import { MAX_BILLS_PER_EMAIL } from "@/lib/billing-constants";
 import {
   BILLING_MAILBOXES,
   billingEmailConfigured,
@@ -15,8 +16,10 @@ import {
 } from "@/lib/bill-email";
 
 // Emails are sent one after another within the request, so the number of
-// bills at once is kept well inside the time a request may take
-const MAX_BILLS = 30;
+// emails (parties) and bills at once is kept well inside the time a request
+// may take. A party with more than 30 bills gets them in one ZIP file.
+const MAX_BILLS = MAX_BILLS_PER_EMAIL;
+const MAX_PARTIES = 30;
 
 const requestSchema = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("preview"), ids: z.array(z.string().min(1)).min(1).max(MAX_BILLS) }),
@@ -62,6 +65,7 @@ export async function POST(request: NextRequest) {
     const settings = await getBillEmailSettings();
     return NextResponse.json({
       configured: unconfigured.length === 0,
+      maxParties: MAX_PARTIES,
       sender: companies.map((c) => mailboxLabel(BILLING_MAILBOXES[c])).join(" and "),
       allowReplies: settings.allowReplies,
       // Cancelled bills, and bills not found, are not emailed
@@ -77,6 +81,9 @@ export async function POST(request: NextRequest) {
     });
   }
 
+  if (groups.length > MAX_PARTIES) {
+    return NextResponse.json({ error: `The bills are for ${groups.length} parties. Email up to ${MAX_PARTIES} parties at a time` }, { status: 400 });
+  }
   if (groups.length === 0) {
     return NextResponse.json({ error: "None of the selected bills can be emailed (only approved bills can)" }, { status: 400 });
   }

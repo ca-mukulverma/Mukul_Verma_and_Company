@@ -347,6 +347,8 @@ export interface ComposeInput {
   note: string | null;
   attached: boolean;
   links: string;
+  // Over 30 bills go in one ZIP file: its name
+  billsZip?: string | null;
 }
 
 export async function loadDocs(ids: string[]) {
@@ -367,7 +369,11 @@ export async function filingLines(itemIds: string[]) {
 export async function buildEmailContent(input: ComposeInput): Promise<EmailContent> {
   const { client, docs, billDocs } = input;
   const sections: EmailSection[] = [];
-  const listed = [...docs.map(documentLabel), ...billDocs.map((b) => `Bill no. ${b.billNumber} dated ${formatIndianDate(b.billDate)}`)];
+  const listed = [
+    ...docs.map(documentLabel),
+    ...(input.billsZip ? [`${input.billsZip}: the ${billDocs.length} bills below, together in one ZIP file`] : []),
+    ...billDocs.map((b) => `Bill no. ${b.billNumber} dated ${formatIndianDate(b.billDate)}`),
+  ];
   const paragraphs = [
     listed.length
       ? `As requested, please find ${input.attached ? "attached" : "below the download links for"} the following for ${partyName(client)}.`

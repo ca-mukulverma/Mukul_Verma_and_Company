@@ -47,6 +47,7 @@ import {
 } from "@/lib/tally-debtors-shared";
 import type { LoadedLedger, PartyDetails, SyncStatus } from "@/lib/tally-debtors";
 import type { LedgerBill } from "@/lib/ledger-bills";
+import { BILLS_BEFORE_ZIP } from "@/lib/billing-constants";
 import { UpdateBanner, useSyncStatus } from "./sync-status";
 
 // One debtor's ledger, as Tally shows it in Ledger Vouchers, with the party's
@@ -966,8 +967,9 @@ function EmailSend({
             )}
             {pickedBills.length > 0 && (
               <p className="text-xs text-muted-foreground">
-                {pickedBills.length} bill{pickedBills.length === 1 ? "" : "s"} attached, Rs. {amount(pickedBills.reduce((sum, b) => sum + b.total, 0))}. Each is marked emailed in
-                the Billing List.
+                {pickedBills.length} bill{pickedBills.length === 1 ? "" : "s"} attached
+                {pickedBills.length > BILLS_BEFORE_ZIP ? " together in one ZIP file" : ""}, Rs. {amount(pickedBills.reduce((sum, b) => sum + b.total, 0))}. Each is marked
+                emailed in the Billing List.
               </p>
             )}
           </div>

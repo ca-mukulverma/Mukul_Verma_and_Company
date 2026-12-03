@@ -3,8 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { randomUUID } from "crypto";
 import { BILLING_MAILBOXES, getBillEmailSettings, newBillEmailMessageId, parseEmailList, recordBillEmail } from "@/lib/bill-email";
-import { billFileName } from "@/lib/bill-document";
-import { renderBillsPdf } from "@/lib/bill-pdf";
+import { attachmentBytes, billEmailAttachments, MAX_EMAIL_ATTACHMENT_BYTES } from "@/lib/bill-files";
 import { getBillingAccess } from "@/lib/billing";
 import { formatIndianDate, formatRupees } from "@/lib/billing-constants";
 import { ledgerBillDocuments, MAX_LEDGER_BILLS } from "@/lib/ledger-bills";
@@ -63,11 +62,19 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (excel) {
     attachments.push({ filename: `${fileName}.xlsx`, content: await ledgerExcel(input), contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   }
-  for (const doc of bills) {
-    attachments.push({ filename: billFileName(doc, "pdf"), content: renderBillsPdf([doc]), contentType: "application/pdf" });
+  // Up to 30 bills one PDF each, more in one ZIP file
+  const billFiles = await billEmailAttachments(bills, ledger.name);
+  attachments.push(...billFiles.attachments);
+  if (attachmentBytes(attachments) > MAX_EMAIL_ATTACHMENT_BYTES) {
+    return NextResponse.json({ error: "The ledger and bills are too large for one email. Attach fewer bills" }, { status: 400 });
   }
   const billsTotal = Math.round(bills.reduce((sum, d) => sum + d.total, 0) * 100) / 100;
-  const billsText = bills.length === 0 ? "" : bills.length === 1 ? ", with our bill no. " + bills[0].billNumber : `, with ${bills.length} of our bills`;
+  const billsText =
+    bills.length === 0
+      ? ""
+      : bills.length === 1
+        ? ", with our bill no. " + bills[0].billNumber
+        : `, with ${bills.length} of our bills${billFiles.zipName ? ` (together in the ZIP file ${billFiles.zipName})` : ""}`;
 
   const period = `${longDate(from)} to ${longDate(to)}`;
   const { html, text } = await composeEmail(ledger.entity, {

@@ -4,15 +4,16 @@ import { Company, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { BillingAccess } from "@/lib/billing";
-import { BillDocument, billFileName, loadBillDocuments } from "@/lib/bill-document";
-import { renderBillsPdf } from "@/lib/bill-pdf";
-import { formatIndianDate, formatRupees } from "@/lib/billing-constants";
+import { BillDocument, loadBillDocuments } from "@/lib/bill-document";
+import { attachmentBytes, billEmailAttachments, MAX_EMAIL_ATTACHMENT_BYTES } from "@/lib/bill-files";
+import { BILLS_BEFORE_ZIP, formatIndianDate, formatRupees } from "@/lib/billing-constants";
 import { FirmSignature, firmSignature, renderEmail } from "@/lib/email-layout";
 
 // Approved bills are emailed to the party from the company's billing mailbox,
 // a Gmail account signed in with an App Password (see docs/BILLING.md): MVC
 // bills from one mailbox, B Edge bills from another. Each party gets one email
-// with all of its selected bills attached as PDFs.
+// with all of its selected bills attached as PDFs (in one ZIP over
+// BILLS_BEFORE_ZIP bills).
 
 export interface BillingMailbox {
   company: Company;
@@ -195,9 +196,10 @@ export function buildBillEmail(
   const subject = single
     ? `Billing – Bill no. ${first.billNumber} for ${group.partyName}`
     : `Billing – ${docs.length} bills for ${group.partyName} (Nos. ${numberList(docs)})`;
+  const zipped = docs.length > BILLS_BEFORE_ZIP;
   const intro = single
     ? `Please find attached our bill for ${group.partyName}. Its details are given below.`
-    : `Please find attached our ${docs.length} bills for ${group.partyName}. Their details are given below.`;
+    : `Please find attached our ${docs.length} bills for ${group.partyName}${zipped ? ", together in one ZIP file" : ""}. Their details are given below.`;
   const paymentLine = `The bank details for payment are given on the ${single ? "bill" : "bills"}. Kindly mention the bill ${single ? "number" : "numbers"} while making the payment.`;
   // Replies reach the mailbox when it takes them, or when Admin allows them
   const replyLine =
@@ -308,6 +310,12 @@ export async function sendBillEmails(
       signatures[group.company] ??= await firmSignature(group.company);
       const content = buildBillEmail(group, { allowReplies: settings.allowReplies, note: options.note }, signatures[group.company]!);
       const messageId = newBillEmailMessageId(randomUUID(), mailbox);
+      const { attachments } = await billEmailAttachments(group.docs, group.partyName);
+      if (attachmentBytes(attachments) > MAX_EMAIL_ATTACHMENT_BYTES) {
+        const reason = "The bills are too large for one email. Send fewer at a time";
+        results.push({ key: group.key, partyName: group.partyName, to, ok: false, error: reason });
+        continue;
+      }
       try {
         await transporterFor(mailbox).sendMail({
           messageId: `<${messageId}>`,
@@ -322,11 +330,7 @@ export async function sendBillEmails(
           subject: content.subject,
           html: content.html,
           text: content.text,
-          attachments: group.docs.map((doc) => ({
-            filename: billFileName(doc, "pdf"),
-            content: renderBillsPdf([doc]),
-            contentType: "application/pdf",
-          })),
+          attachments,
         });
       } catch (error) {
         // Not accepted by Gmail at all: recorded on the bills with the reason

@@ -2,6 +2,7 @@ import { BillEmailStatus, BillType, Company } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { BillingAccess } from "@/lib/billing";
 import { BillDocument, loadBillDocuments } from "@/lib/bill-document";
+import { MAX_BILLS_PER_EMAIL } from "@/lib/billing-constants";
 import { clientLedger, ledgerClientSelect } from "@/lib/connectors";
 import { nameKey } from "@/lib/tally-debtors";
 
@@ -12,8 +13,9 @@ import { nameKey } from "@/lib/tally-debtors";
 // else the "Other" name. Only numbered, not cancelled bills of the ledger's
 // firm, and only the bill types whose Billing List the user sees.
 
-// Same limit as Email to parties in the Billing List
-export const MAX_LEDGER_BILLS = 30;
+// Same limit as Email to parties in the Billing List; more than
+// BILLS_BEFORE_ZIP go in one ZIP file
+export const MAX_LEDGER_BILLS = MAX_BILLS_PER_EMAIL;
 
 export interface LedgerBill {
   id: string;

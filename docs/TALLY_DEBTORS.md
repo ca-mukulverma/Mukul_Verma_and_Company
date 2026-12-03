@@ -45,7 +45,7 @@ for the period and narration chosen on the page.
   party's numbered bills (not cancelled) of that firm: the bills whose Tally
   ledger is this ledger, so a connector's ledger lists its clients' bills too.
   Bills dated in the period are ticked; *Show all* lists the older ones (up to
-  30 in one email). Each bill shows if it was already emailed, and to whom.
+  150 in one email; more than 30 go together in one ZIP file). Each bill shows if it was already emailed, and to whom.
   The ticked bills go in the same email, one PDF each, with a *Bills
   attached* table under the balance summary, and are marked **Emailed** in
   the Billing List (history: "with the ledger, from Debtors"), with the bill
