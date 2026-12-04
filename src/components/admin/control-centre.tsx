@@ -16,13 +16,14 @@ import { SupportTab, UpdatesTab } from "@/components/admin/control-centre-update
 import { DownloadLinksTab } from "@/components/admin/control-centre-links";
 
 // Admin → Control Centre (docs/CONTROL_CENTRE.md): the desktop software
-// installed at clients (Gudakesa Desk …), the rules published to them and
-// their daily reports.
+// installed at clients (Gudakesa Desk, SG Desk …), the rules published to them
+// and their daily reports.
 
 interface Desk {
   id: string;
   code: string;
   name: string;
+  app: string;
   clientId: string | null;
   keyHint: string;
   active: boolean;
@@ -33,6 +34,10 @@ interface Desk {
   appVersion: string | null;
   client: { companyName: string | null; contactPerson: string } | null;
   events: { at: string; kind: string; detail: string | null }[];
+}
+interface AppChoice {
+  id: string;
+  name: string;
 }
 interface PortalClient {
   id: string;
@@ -88,8 +93,8 @@ function KeyShown({ k, onClose }: { k: { name: string; key: string }; onClose: (
           <KeyRound className="h-4 w-4" /> Key for {k.name}: copy it now
         </CardTitle>
         <CardDescription>
-          It is shown only this once. On the client&apos;s PC: Gudakesa Desk → Settings → MVC Control Centre → paste →
-          Save &amp; test. Send it privately (not in a group).
+          It is shown only this once. On the client&apos;s PC: the Desk app (Gudakesa Desk / SG Desk) → Settings → MVC
+          Control Centre → paste → Save &amp; test. Send it privately (not in a group).
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-wrap items-center gap-2">
@@ -113,16 +118,18 @@ function KeyShown({ k, onClose }: { k: { name: string; key: string }; onClose: (
 function ClientsTab() {
   const [desks, setDesks] = useState<Desk[] | null>(null);
   const [clients, setClients] = useState<PortalClient[]>([]);
-  const [form, setForm] = useState({ code: "", name: "", clientId: "" });
+  const [apps, setApps] = useState<AppChoice[]>([]);
+  const [form, setForm] = useState({ code: "", name: "", app: "GUDAKESA_DESK", clientId: "" });
   const [shownKey, setShownKey] = useState<{ name: string; key: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
     axios
-      .get<{ desks: Desk[]; clients: PortalClient[] }>("/api/admin/desk/clients")
+      .get<{ desks: Desk[]; clients: PortalClient[]; apps: AppChoice[] }>("/api/admin/desk/clients")
       .then((r) => {
         setDesks(r.data.desks);
         setClients(r.data.clients);
+        setApps(r.data.apps ?? []);
       })
       .catch((e) => toast.error(apiErrorMessage(e, "Could not load")));
   }, []);
@@ -133,7 +140,7 @@ function ClientsTab() {
     try {
       const r = await axios.post("/api/admin/desk/clients", form);
       setShownKey({ name: form.name, key: r.data.key });
-      setForm({ code: "", name: "", clientId: "" });
+      setForm({ code: "", name: "", app: form.app, clientId: "" });
       load();
     } catch (e) {
       toast.error(apiErrorMessage(e));
@@ -192,6 +199,7 @@ function ClientsTab() {
                     )}
                     <span className="font-semibold">{d.name}</span>
                     <Badge variant="outline">{d.code}</Badge>
+                    <Badge variant="secondary">{apps.find((a) => a.id === d.app)?.name ?? d.app}</Badge>
                     {!d.active && <Badge variant="secondary">Switched off</Badge>}
                     {d.appVersion && <Badge variant="outline">v{d.appVersion}</Badge>}
                   </div>
@@ -260,14 +268,31 @@ function ClientsTab() {
             <Plus className="h-4 w-4" /> Add a client
           </CardTitle>
         </CardHeader>
-        <CardContent className="grid gap-3 sm:grid-cols-3 text-sm">
+        <CardContent className="grid gap-3 sm:grid-cols-4 text-sm">
+          <div className="space-y-1">
+            <Label>App on their PC</Label>
+            <select
+              className="h-9 w-full rounded-md border bg-background px-2"
+              value={form.app}
+              onChange={(e) => setForm({ ...form, app: e.target.value })}
+            >
+              {apps.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </div>
           <div className="space-y-1">
             <Label>Code (short, capitals)</Label>
-            <Input value={form.code} placeholder="GUDAKESA" onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} />
+            <Input value={form.code} placeholder={form.app === "SG_DESK" ? "SGIT" : "GUDAKESA"} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} />
           </div>
           <div className="space-y-1">
             <Label>Name</Label>
-            <Input value={form.name} placeholder="Gudakesa Technologies Pvt Ltd" onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <Input
+              value={form.name}
+              placeholder={form.app === "SG_DESK" ? "S.G Industrial Traders" : "Gudakesa Technologies Pvt Ltd"}
+              onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </div>
           <div className="space-y-1">
             <Label>Portal client (optional)</Label>
@@ -284,7 +309,7 @@ function ClientsTab() {
               ))}
             </select>
           </div>
-          <div className="sm:col-span-3">
+          <div className="sm:col-span-4">
             <Button onClick={add} disabled={busy || !form.code || !form.name}>
               {busy ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <KeyRound className="mr-1 h-4 w-4" />} Add and
               make key
@@ -571,12 +596,16 @@ function ReportDetail({ name, payload, onClose }: { name: string; payload: Recor
     errors?: { at: string; user: string; action: string; detail: string }[];
     pending?: Record<string, number | string[]>;
     who?: Record<string, Record<string, number>>;
+    files?: { name: string; kind: string; bills: number; checked: number; posted: number }[]; // SG Desk
   };
   const words: Record<string, string> = {
     orders_ready: "Orders ready to post", resource_days_ready: "Resource bills ready", orders_draft: "Orders in draft",
     bank_lines_to_do: "Bank lines to do", bank_splits_not_balanced: "Bank splits not balanced",
     purchases_draft: "Purchases not posted", payroll_months_draft: "Salary months not posted",
     invoices_not_shared: "Invoices not sent on WhatsApp",
+    // SG Desk
+    bills_to_check: "Bills still to check", bills_need_attention: "Bills needing attention",
+    bills_checked_not_in_tally: "Checked, not yet in Tally", cash_receipts_missing: "Cash memos without their receipt",
   };
   return (
     <Card>
@@ -620,6 +649,18 @@ function ReportDetail({ name, payload, onClose }: { name: string; payload: Recor
           ))}
           {!p.purchases?.length && !p.payroll?.length && <div className="text-muted-foreground">None</div>}
         </section>
+        {p.files && (
+          <section className="md:col-span-2">
+            <h4 className="font-semibold">Files of bills brought in</h4>
+            {p.files.map((f, i) => (
+              <div key={i}>
+                {f.kind === "cash" ? "Cash memos" : "Credit bills"} – {f.name}: {f.bills} bills, {f.checked} checked,{" "}
+                {f.posted} in Tally
+              </div>
+            ))}
+            {!p.files.length && <div className="text-muted-foreground">None</div>}
+          </section>
+        )}
         <section>
           <h4 className="font-semibold">Pending</h4>
           {Object.entries(p.pending ?? {}).map(([k, v]) => {

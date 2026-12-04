@@ -10,5 +10,5 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const who = await deskFromRequest(request);
   if (!who) return NextResponse.json({ error: "Key not accepted" }, { status: 401 });
-  return NextResponse.json(await latestFor(who.code));
+  return NextResponse.json(await latestFor(who.code, who.app));
 }

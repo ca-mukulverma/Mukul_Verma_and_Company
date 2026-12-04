@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { cacheDel, cacheGet, cacheSet, type DeskIdentity } from "@/lib/desk";
 import { createNotification } from "@/lib/notifications";
 import { deleteObject, downloadUrl, putObject, r2Configured, readObject } from "@/lib/r2";
+import { asDeskApp, DESK_APPS, type DeskApp } from "@/lib/desk-apps";
 
 /**
  * MVC Control Centre: new versions of the desktop software and support files
@@ -14,16 +15,17 @@ import { deleteObject, downloadUrl, putObject, r2Configured, readObject } from "
  *   GET  /api/desk/download?v=x.y.z – the installer, from the private GitHub release
  *   POST /api/desk/support          – a logs zip from the client's PC
  *
- * The installers are built by GitHub Actions in the private repository
- * (GITHUB_DESK_REPO, default ca-mukulverma/gudakesa-desk) as release assets
- * named GudakesaDesk_Setup_<version>.exe on tag v<version>. Only this server
- * holds the GitHub token (GITHUB_DESK_TOKEN); clients only ever use their key.
+ * Each app (src/lib/desk-apps.ts: Gudakesa Desk, SG Desk …) has its installers
+ * built by GitHub Actions in its own repository as release assets named
+ * <App>_Setup_<version>.exe on tag v<version>. A client only ever sees versions
+ * of its own app. Only this server holds the GitHub token (GITHUB_DESK_TOKEN);
+ * clients only ever use their key.
  *
  * Neon cost: the version check runs at every contact (4 a day per client), so
  * the published versions are served from Redis like the rules.
  */
 
-const RELEASES_CACHE = "desk:releases:v1";
+const RELEASES_CACHE = "desk:releases:v2"; // v2: rows carry their app
 const WEEK = 7 * 24 * 60 * 60;
 
 export const VERSION_RE = /^\d{1,4}(\.\d{1,4}){1,3}$/;
@@ -41,11 +43,12 @@ export function compareVersions(a: string, b: string) {
   return 0;
 }
 
-export const installerName = (version: string) => `GudakesaDesk_Setup_${version}.exe`;
+export const installerName = (app: DeskApp, version: string) => `${DESK_APPS[app].installer}_Setup_${version}.exe`;
 
 // ------------------------------------------------------------------ published versions
 export interface LiveRelease {
   id: number;
+  app?: string; // missing in releases cached before apps existed = Gudakesa Desk
   version: string;
   notes: string | null;
   mandatory: boolean;
@@ -62,7 +65,7 @@ async function liveReleases(): Promise<LiveRelease[]> {
   const rows = await prisma.deskRelease.findMany({
     where: { withdrawn: false },
     select: {
-      id: true, version: true, notes: true, mandatory: true, sha256: true, assetId: true, assetName: true, size: true,
+      id: true, app: true, version: true, notes: true, mandatory: true, sha256: true, assetId: true, assetName: true, size: true,
       clientCodes: true,
     },
   });
@@ -74,17 +77,19 @@ export async function releasesChanged() {
   await cacheDel(RELEASES_CACHE);
 }
 
-/** Versions this client may see: published for everybody or for it; newest first. */
-export async function releasesFor(code: string) {
+/** Versions this client may see: of its own app, published for everybody or for it; newest first. */
+export async function releasesFor(code: string, app: unknown) {
+  const a = asDeskApp(app);
   const rows = await liveReleases();
   return rows
+    .filter((r) => asDeskApp(r.app) === a)
     .filter((r) => r.clientCodes.length === 0 || r.clientCodes.includes(code))
-    .sort((a, b) => compareVersions(b.version, a.version) || b.id - a.id);
+    .sort((x, y) => compareVersions(y.version, x.version) || y.id - x.id);
 }
 
 /** The answer for GET /api/desk/version (the contract in gudakesa-desk docs/UPDATES.md §4). */
-export async function latestFor(code: string) {
-  const [r] = await releasesFor(code);
+export async function latestFor(code: string, app: unknown) {
+  const [r] = await releasesFor(code, app);
   if (!r) return {};
   return {
     version: r.version,
@@ -98,15 +103,15 @@ export async function latestFor(code: string) {
 // ------------------------------------------------------------------ GitHub (server side only)
 export class GitHubError extends Error {}
 
-const repo = () => process.env.GITHUB_DESK_REPO || "ca-mukulverma/gudakesa-desk";
+const repo = (app: DeskApp) => DESK_APPS[app].repo();
 const apiBase = () => (process.env.GITHUB_API_URL || "https://api.github.com").replace(/\/$/, "");
 
 export const githubConfigured = () => !!process.env.GITHUB_DESK_TOKEN;
 
-function gh(pathname: string, init: RequestInit = {}) {
+function gh(app: DeskApp, pathname: string, init: RequestInit = {}) {
   const token = process.env.GITHUB_DESK_TOKEN;
   if (!token) throw new GitHubError("GitHub is not connected yet: add GITHUB_DESK_TOKEN in Vercel (see docs/CONTROL_CENTRE.md)");
-  return fetch(`${apiBase()}/repos/${repo()}${pathname}`, {
+  return fetch(`${apiBase()}/repos/${repo(app)}${pathname}`, {
     ...init,
     headers: {
       Accept: "application/vnd.github+json",
@@ -138,16 +143,16 @@ interface GhRelease {
 
 const versionOfTag = (tag: string) => tag.replace(/^v/i, "");
 
-/** Releases on GitHub that carry an installer, newest first (for the Updates screen). */
-export async function githubReleases() {
-  const r = await gh("/releases?per_page=30");
-  if (!r.ok) throw new GitHubError(`GitHub answered ${r.status}: check GITHUB_DESK_TOKEN and GITHUB_DESK_REPO`);
+/** Releases of one app on GitHub that carry an installer, newest first (for the Updates screen). */
+export async function githubReleases(app: DeskApp) {
+  const r = await gh(app, "/releases?per_page=30");
+  if (!r.ok) throw new GitHubError(`GitHub answered ${r.status} for ${repo(app)}: check that GITHUB_DESK_TOKEN can read it`);
   const list = (await r.json()) as GhRelease[];
   return list
     .filter((x) => !x.draft)
     .map((x) => {
       const version = versionOfTag(x.tag_name);
-      const asset = x.assets.find((a) => a.name === installerName(version));
+      const asset = x.assets.find((a) => a.name === installerName(app, version));
       return {
         version,
         title: x.name ?? x.tag_name,
@@ -161,8 +166,8 @@ export async function githubReleases() {
 }
 
 /** A short-lived link to the installer's bytes (GitHub's own signed link; no token in it). */
-export async function assetLink(assetId: string): Promise<string> {
-  const r = await gh(`/releases/assets/${encodeURIComponent(assetId)}`, {
+export async function assetLink(app: unknown, assetId: string): Promise<string> {
+  const r = await gh(asDeskApp(app), `/releases/assets/${encodeURIComponent(assetId)}`, {
     headers: { Accept: "application/octet-stream" },
     redirect: "manual",
   });
@@ -171,8 +176,8 @@ export async function assetLink(assetId: string): Promise<string> {
   throw new GitHubError(`GitHub did not give the installer (${r.status})`);
 }
 
-async function sha256OfAsset(assetId: string) {
-  const r = await fetch(await assetLink(assetId), { cache: "no-store" });
+async function sha256OfAsset(app: DeskApp, assetId: string) {
+  const r = await fetch(await assetLink(app, assetId), { cache: "no-store" });
   if (!r.ok || !r.body) throw new GitHubError(`Could not read the installer from GitHub (${r.status})`);
   const h = crypto.createHash("sha256");
   const reader = r.body.getReader();
@@ -185,15 +190,17 @@ async function sha256OfAsset(assetId: string) {
 }
 
 /** The installer of a version on GitHub with its SHA-256 (from GitHub, or worked out here). */
-export async function findInstaller(version: string) {
-  const r = await gh(`/releases/tags/v${encodeURIComponent(version)}`);
-  if (r.status === 404) throw new GitHubError(`There is no release v${version} on GitHub. Build it first (Actions → Build installer).`);
-  if (!r.ok) throw new GitHubError(`GitHub answered ${r.status}: check GITHUB_DESK_TOKEN and GITHUB_DESK_REPO`);
+export async function findInstaller(app: DeskApp, version: string) {
+  const r = await gh(app, `/releases/tags/v${encodeURIComponent(version)}`);
+  if (r.status === 404)
+    throw new GitHubError(`There is no release v${version} of ${DESK_APPS[app].name} on GitHub. Build it first (Actions → Build installer).`);
+  if (!r.ok) throw new GitHubError(`GitHub answered ${r.status} for ${repo(app)}: check that GITHUB_DESK_TOKEN can read it`);
   const rel = (await r.json()) as GhRelease;
-  const asset = rel.assets.find((a) => a.name === installerName(version));
-  if (!asset) throw new GitHubError(`Release v${version} has no ${installerName(version)} yet (the build may still be running).`);
+  const name = installerName(app, version);
+  const asset = rel.assets.find((a) => a.name === name);
+  if (!asset) throw new GitHubError(`Release v${version} has no ${name} yet (the build may still be running).`);
   const fromGitHub = /^sha256:([0-9a-f]{64})$/i.exec(asset.digest ?? "")?.[1];
-  const sha256 = (fromGitHub ?? (await sha256OfAsset(String(asset.id)))).toLowerCase();
+  const sha256 = (fromGitHub ?? (await sha256OfAsset(app, String(asset.id)))).toLowerCase();
   return { assetId: String(asset.id), assetName: asset.name, size: asset.size, sha256 };
 }
 
@@ -258,5 +265,6 @@ export async function saveSupportFile(who: DeskIdentity, file: File, note: strin
   return { id } as const;
 }
 
-/** "GudakesaDesk/1.2.0" -> "1.2.0" */
-export const versionFromAgent = (ua: string | null) => /GudakesaDesk\/([\w.\-]{1,20})/.exec(ua ?? "")?.[1] ?? null;
+/** "GudakesaDesk/1.2.0" or "SGDesk/1.0.5" -> "1.2.0" */
+export const versionFromAgent = (ua: string | null) =>
+  /(?:GudakesaDesk|SGDesk)\/([\w.\-]{1,20})/.exec(ua ?? "")?.[1] ?? null;

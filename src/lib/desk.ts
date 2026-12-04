@@ -66,6 +66,7 @@ export interface DeskIdentity {
   code: string;
   name: string;
   active: boolean;
+  app?: string; // DeskApp (src/lib/desk-apps.ts); missing in keys cached before apps existed = Gudakesa Desk
 }
 
 /** The client a request belongs to, from "Authorization: Bearer <key>". Null = refuse. */
@@ -78,7 +79,7 @@ export async function deskFromRequest(request: Request): Promise<DeskIdentity | 
   if (!who) {
     const row = await prisma.deskClient.findUnique({
       where: { keyHash: hash },
-      select: { id: true, code: true, name: true, active: true },
+      select: { id: true, code: true, name: true, active: true, app: true },
     });
     if (!row) return null;
     who = row;
