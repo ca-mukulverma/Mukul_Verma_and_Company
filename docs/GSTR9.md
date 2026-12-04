@@ -1,0 +1,537 @@
+# GSTR 9 & 9C module: plan
+
+Status: **planned, not built** (Dec 2026). This document is the brief for the
+sessions that build the module. It records what was agreed with the partners
+and what was learnt from the firm's own GSTR-9 working and the portal's
+offline tools. Nothing here is built yet.
+
+## Contents
+
+1. [What it is for](#1-what-it-is-for)
+2. [Decisions already taken](#2-decisions-already-taken)
+3. [How it works for staff](#3-how-it-works-for-staff)
+4. [Parties and jobs](#4-parties-and-jobs)
+5. [Logins and safety](#5-logins-and-safety)
+6. [Data: months, files and where they come from](#6-data-months-files-and-where-they-come-from)
+7. [The working](#7-the-working)
+8. [GSTR-9 screen (portal layout)](#8-gstr-9-screen-portal-layout)
+9. [GSTR-9C screen](#9-gstr-9c-screen)
+10. [Excel output](#10-excel-output)
+11. [Statuses, locking and filing](#11-statuses-locking-and-filing)
+12. [Billing](#12-billing)
+13. [Later: portal JSON in and out](#13-later-portal-json-in-and-out)
+14. [Data the app keeps](#14-data-the-app-keeps)
+15. [Database cost](#15-database-cost)
+16. [Build stages](#16-build-stages)
+17. [Risks and open questions](#17-risks-and-open-questions)
+18. [Reference material](#18-reference-material)
+
+---
+
+## 1. What it is for
+
+The annual return (GSTR-9) and the reconciliation statement (GSTR-9C) are
+prepared once a year, for regular clients and for parties who come to the firm
+only for this work. Today staff fill an Excel working by hand
+(*GSTR-9 Working Format*, see §18) from the monthly returns and the books,
+then type the result into the portal.
+
+The module:
+
+- keeps a list of **GSTR-9 jobs** (one party, one GSTIN, one financial year);
+- takes the monthly returns **already saved** for regular clients, and
+  downloads the missing ones (and everything for outside parties) with the
+  **existing GST portal extension**;
+- builds the firm's working automatically from those files, with the books
+  figures typed in;
+- shows GSTR-9 and GSTR-9C **in the portal's own table layout**, so staff can
+  type them into the portal, and gives the same as **Excel**;
+- raises **one MVC bill per GSTIN** once everything is filed.
+
+First year: **FY 2025-26** (GSTR-9 / 9C due 31 Dec 2026).
+
+## 2. Decisions already taken
+
+| Topic | Decision |
+|---|---|
+| Outside parties | Kept in the module's own party list, **not** in Clients (no compliance, reminders, Tally sync or client lists). A party can be converted to a regular client later |
+| Regular clients | Picked from the existing client list; their details, logins and saved returns are used |
+| Below ₹2 crore | GSTR-9 is optional there; the firm adds such a party **only when it is filing**, so every job is a filing job |
+| GSTR-9C | **Compulsory above ₹5 crore** aggregate turnover (PAN-wide); **optional** at or below, chosen per job |
+| Financial year | FY 2025-26 only for now |
+| Access | Everyone (all staff) |
+| Downloads | GSTR-1, 1A, 2B and 3B (JSON and PDF) through the **existing** extension set-up; anything else uploaded by hand for now, automated later |
+| Books figures | **Typed** on screen |
+| GSTR-9C figures | **Typed** (books side); GSTR-9 side filled from the working |
+| HSN (table 17) | Starts from the GSTR-1 HSN summary, corrected on screen |
+| Output | On-screen **portal layout** + **Excel** in the firm's working format, with portal-layout sheets added |
+| Portal auto-filled column | **Later**, from the portal's GSTR-9 JSON (§13) |
+| Upload JSON (9 and 9C) | **Later** (§13) |
+| Billing | Normal billing cycle, company **MVC**, **one bill per GSTIN**, raised **when everything is filed** (GSTR-9, and 9C if being filed) |
+
+## 3. How it works for staff
+
+1. **GSTR 9 & 9C** (own menu item) → list of jobs for FY 2025-26 with party,
+   GSTIN, turnover, 9C (compulsory / optional filing / optional not filing),
+   status, assigned to, and what is missing.
+2. **New job** → *Regular client* (search the client list) or *Outside party*
+   (short form, §4). One job per GSTIN.
+3. The job opens on **Data**: a month grid, April 2025 to October 2026, of
+   GSTR-1, 1A, 3B and 2B files: ✓ saved, missing, not filed, or not needed.
+   **Download from GST portal** fetches the missing ones with the extension
+   (captcha and OTP typed by the person, as today). Every other file has an
+   **Upload** slot.
+4. **Books**: staff type the month-wise sales, credit/debit notes and ITC from
+   the books (§7.3).
+5. **Working**: the firm's sheets (GSTR-1 vs 3B vs books, ITC, amendments,
+   rate-wise, HSN) are calculated; differences are highlighted. Staff add
+   corrections and remarks.
+6. **GSTR-9**: tables 4 to 18 in the portal's layout and numbering. Staff
+   type these into the portal.
+7. **GSTR-9C** (if applicable): the typed books figures and the GSTR-9 figures,
+   with the unreconciled differences and reasons, in the portal's layout.
+8. **Download Excel** at any time.
+9. Mark **GSTR-9 filed** (ARN, date) and **GSTR-9C filed** (ARN, date). When
+   everything due is filed, the draft bill is raised automatically.
+
+## 4. Parties and jobs
+
+### 4.1 Outside party
+
+Fields: legal name, trade name, **GSTIN** (checked with the existing
+`lib/client-gstin.ts` rules; state taken from it), **PAN** (from the GSTIN),
+address (for the bill), contact person, phone, email, **referred by**
+(an existing Connector, or none), **Tally ledger name** (optional; defaults to
+the name), GST portal **username and password** (§5).
+
+- **Same GSTIN as a regular client:** the form says so and offers to use the
+  client instead. A GSTIN is in the party list at most once.
+- **Several GSTINs of one PAN:** each GSTIN is its own party and its own job
+  and bill. The PAN links them for the turnover rule (§4.3).
+- **Next year:** the party stays; a new job is made for the new year with its
+  details and login already there.
+- **Convert to regular client:** creates the Client (details and login copied)
+  and moves the party's jobs and files to it. Only when the firm takes the
+  party on for monthly work.
+
+### 4.2 Regular client
+
+Picked from Clients. Nothing is copied: the job points at the client, its
+GST login is the client's Credential (the same rule the extension uses), and
+its monthly files are the client's `ComplianceDocument`s. Another-state
+registrations (`Client.parentClientId`) are separate GSTINs, so separate jobs.
+
+### 4.3 Turnover and 9C
+
+- **Aggregate turnover** for the 9C limit is PAN-wide: all GSTINs of the PAN.
+  The job shows the turnover of this GSTIN (from the GSTR-1 / 3B data) and, for
+  regular clients, the total of the client and its linked registrations. Staff
+  confirm the PAN-wide figure; it is the one used.
+- **9C setting** on the job:
+  - above ₹5 crore: **Compulsory** (set automatically, cannot be switched off);
+  - otherwise **Optional: filing** or **Optional: not filing** (staff choose;
+    default *not filing*).
+- The offline tool also asks for the **AATO of the previous year**; the job
+  keeps it (typed, or from last year's job when there is one).
+
+## 5. Logins and safety
+
+1. **Encrypt passwords first.** `Credential.password` is stored in plain text
+   today (listed as a follow-up in
+   [GST_PORTAL_EXTENSION_PLAN.md](GST_PORTAL_EXTENSION_PLAN.md) §11). Before any
+   outside party's password is saved, encrypt all saved passwords at rest
+   (AES-GCM with a key from the environment, existing rows migrated once). The
+   module's party passwords use the same code.
+2. **Everyone has access**, so every *Show password* and every portal login
+   started from the module is written to the activity log (who, which party,
+   when).
+3. **After filing:** an option on the job, *Remove the GST password when
+   filed* (default on for outside parties). The username stays.
+4. **Portal safety rules** are the extension's existing ones: a person always
+   types the captcha and OTP; the extension never files, submits, resets or
+   signs. For the GSTR-9 page (when it is automated, §13) the never-click list
+   gets **Compute Liabilities, Proceed to File, File GSTR-9 / 9C, Save, Reset,
+   Initiate filing, DSC / EVC**.
+5. The firm's DSC signing tool (`wsweb.html`, emSigner) is not used by the app.
+
+## 6. Data: months, files and where they come from
+
+### 6.1 Months
+
+**April 2025 to October 2026.** The year itself plus the "specified period"
+of the next year, which ends on **30 November 2026** for FY 2025-26: items of
+FY 2025-26 declared in returns filed up to then go into tables **8C, 10, 11,
+12, 13 and 14**. October 2026's GSTR-3B (due 20 Nov) is the last return that
+counts; November 2026's is not needed. Quarterly (QRMP) filers have quarter
+returns; the grid shows them on the quarter's last month, as Compliance does.
+
+### 6.2 Files per month
+
+| File | Used for | Source |
+|---|---|---|
+| GSTR-1 JSON | Sales (B2B, B2CL, B2CS, exports, SEZ, exempt), CDNR/CDNUR, amendments, advances, HSN | Existing extension download |
+| GSTR-1 PDF | Check figures; fallback when JSON is not there | Existing extension download |
+| GSTR-1A PDF | Amendments through 1A | Existing extension download |
+| GSTR-1A JSON | Same, in detail | **Upload** (not in the extension yet) |
+| GSTR-3B PDF | Output, RCM, ITC (4A), reversals (4B), tax paid (6.1), interest and late fee | Existing extension download |
+| GSTR-3B JSON | Same, if wanted | **Upload** |
+| GSTR-2B JSON | ITC available (8A cross-check), invoice lists | Existing extension download |
+| GSTR-2B PDF / Excel | Reading only | **Upload** |
+
+Whatever the existing download set-up supports (`FileCheck` kinds in
+`src/lib/gst-read/working.ts`, states in `src/lib/gst-portal.ts`) is
+downloaded; the rest are upload slots. When the extension learns a new file
+later, the slot fills by itself.
+
+### 6.3 Regular clients: use what is saved
+
+The grid reads the client's `ComplianceDocument`s (by `gstMonth` and kind).
+Missing files are downloaded the normal way and **saved into the client's
+compliance periods** (the existing upload path), so the monthly record is
+completed too. The GSTR-9 job does not copy them.
+
+### 6.4 Outside parties: same extension, the module's storage
+
+The extension is "the hands" and the app page "the brain" (extension plan §5),
+so the extension needs **no change**: the module's page asks for the same
+files with the party's login, and saves what comes back into the module's own
+file table (§14) in R2, not into `ComplianceDocument`. The "missing / not
+filed" logic is the same function, run against the module's files. For FY
+2025-26 every month's due date has passed, so a file is either saved, missing
+or *not filed / not available*.
+
+### 6.5 Annual and other files (upload now, automate later)
+
+Upload slots on the job, each optional:
+
+- portal **GSTR-9 JSON** (Prepare Offline → Download) and system-computed
+  **GSTR-9 PDF**;
+- **Table 8A** Excel;
+- **previous year's filed GSTR-9 and GSTR-9C** PDFs (FY 2024-25): kept for
+  carry-forwards and for the this-year/last-year comparison (*Sheet1* of the
+  working). For regular clients they are also saved to the client's Documents
+  (yearly document, FY 2024);
+- anything else (notices, the client's own working).
+
+## 7. The working
+
+The page follows the firm's Excel working sheet for sheet, so it looks
+familiar and the Excel output (§10) matches it. Like the GSTR-1 workbench and
+the GST tools, the calculation runs in the browser; the job keeps the typed
+input and the final summary.
+
+### 7.1 Sheets filled from the returns
+
+| Working sheet | Filled from |
+|---|---|
+| GSTR 1 SALES / GSTR 1A SALES | GSTR-1 / 1A JSON (PDF as fallback): month-wise B2B, B2C, tax-free/exempt; rate-wise with *as per calculation* vs *difference* tax check |
+| GSTR 1 CDNR / GSTR 1A CDNR | Credit and debit notes, same layout |
+| Amendment 1 & 1A previous year | Amendments made in Apr 2025 – Mar 2026 to FY 2024-25 supplies |
+| Amendment 1 & 1A current year | Amendments made in Apr – Oct 2026 to FY 2025-26 supplies (tables 10 / 11) |
+| GSTR 3B | Output, RCM, ITC, reversals, late fee and interest, challans; ITC ledger working (opening and closing balance and DRC-03 are typed) |
+| LOB: ITC taken in next year | Bills of FY 2025-26 whose ITC was claimed in Apr – Oct 2026 (8C / 13). Regular clients: from the GST chain's purchase bills (`PurchaseBill`, *deferred* and reclaimed, [GST_CHAIN.md](GST_CHAIN.md)); otherwise from 2B JSON + typed |
+| LOB: ITC taken of previous year | Bills of FY 2024-25 claimed in FY 2025-26 (6A1). Same sources |
+| RATE WISE DETAILS OF SALES | GSTR-1 & 1A by rate vs books by rate vs HSN (portal) by rate; net adjustment to make in HSN |
+| HSN CODE SHEET | GSTR-1 table 12 (HSN), merged across months; error check, corrected tax (§8, table 17) |
+
+### 7.2 Calculated sheets
+
+- **DIFF. SALES & CDNR SEPARATE**: GSTR-1 (+1A) vs books, sales and CDNR.
+- **DIFFERENCE SALES total**: GSTR-1 vs 3B (with amendments), GSTR-1 vs books,
+  GSTR-3B vs books.
+- **DIFFERENCE ITC**: GSTR-3B vs books (ITC and RCM), with previous year's ITC
+  taken this year and this year's ITC taken next year, to the net difference.
+- **GSTR 9 BASE WORKING**: adjusted output and input (3B ± previous-year
+  adjustments) vs books.
+- **GSTR 9 SUMMARY / GSTR 9C SUMMARY**: replaced by the full portal-layout
+  screens (§8, §9); the Excel keeps the firm's summary sheets as well.
+
+Positive / negative meaning is shown on each difference, as in the working
+("positive difference means sales larger in GSTR-1").
+
+### 7.3 Books (typed)
+
+Month-wise, in the working's layout (*BOOKS - SALES*, *BOOKS - CDNR*,
+*BOOKS ITC*):
+
+- sales and CDNR: B2B, B2C, tax-free/exempt, by rate (taxable value, IGST,
+  CGST, SGST);
+- ITC: purchases, expenses, capital goods, RCM, tax-free purchases.
+
+Typing helps: SGST copies CGST unless changed; paste a block straight from
+Excel (rows × columns) into the grid; totals and the tax-at-rate check show as
+you type.
+
+### 7.4 Tax rates
+
+FY 2025-26 straddles the rate change of **22 September 2025** (new **40%**
+rate). The working's blocks (5%, 12%, 18%, 28%, 3%) are not enough. Rates used
+everywhere (rate-wise, HSN, 9C table 9 / 11, Part V) are the 9C tool's list:
+**5%, 6%, 12%, 18%, 28%, 40%, 3%, 0.25%, 0.10%, Others**, each with an RCM
+line where the form has one. A rate block with no figures is hidden.
+
+## 8. GSTR-9 screen (portal layout)
+
+Every table and row of the current form (offline tool **v2.2**, read-me for
+FY 2025-26), in the portal's order and numbering, with columns *Taxable value
+/ Central tax / State tax / Integrated tax / Cess* as the form has them. Each
+row shows **Our working**; a cell can be overridden (the override and who made
+it are kept, and the cell is marked). Later a **Portal auto-filled** and a
+**Difference** column are added (§13).
+
+| Table | Rows | Our working comes from |
+|---|---|---|
+| 4 | A B2C, B B2B, C exports with tax, D SEZ with tax, E deemed exports, F advances, G RCM inward, **G1** e-commerce 9(5), H; I credit notes, J debit notes, K / L amendments (+/−), M, N | GSTR-1 / 1A (tables 4, 5, 6, 7, 9, 11) and GSTR-3B 3.1(d) |
+| 5 | A exports without tax, B SEZ without tax, C RCM supplies, **C1** 9(5) by supplier, D exempt, E nil, F non-GST; H–K notes and amendments; L, M, N total turnover | GSTR-1 / 1A (tables 4B, 6, 8, 9, 14) |
+| 6 | A (3B total), **A1** previous year's ITC, **A2** net; B inward (inputs / capital goods / input services), C RCM unregistered, D RCM registered, E imports of goods, F imports of services, G ISD, H reclaimed; I, J; K–M transition / ITC-01/02; N, O | GSTR-3B 4A; A1 from *LOB: ITC taken of previous year*; split into inputs / capital goods / services from the books ITC |
+| 7 | A rule 37, A1 37A, A2 38, B 39, C 42, D 43, E 17(5), F / G TRAN, H1 others; I, J | GSTR-3B 4B total; the split by rule is **typed** (checked against the 3B total) |
+| 8 | A ITC as per GSTR-2B, B (= 6B), C ITC of the year taken next year, D, E not availed, F ineligible, G IGST on imports, H, **H1** import ITC taken next year, I, J, K | A from the 2B JSONs; C from *LOB: ITC taken in next year*; E / F typed (should explain D) |
+| 9 | Integrated, Central, State, Cess, Interest, Late fee, Penalty, Other: payable, paid in cash, paid through ITC | GSTR-3B 6.1, payable **net of the negative-liability ledger** (rule from FY 2024-25) |
+| 10–13 | 10 supplies added (+), 11 reduced (−), 12 ITC reversed next year, 13 ITC availed next year | Amendments Apr – Oct 2026; 3B 4B / 4A of Apr – Oct 2026 for FY 2025-26 items |
+| 14 | Differential tax and interest paid on 10 & 11 | Typed (payable calculated from 10 − 11) |
+| 15 | Refunds and demands | Typed (optional) |
+| 16 | Composition supplies, deemed supply (s. 143), goods on approval | 16A from 3B table 5; others typed |
+| 17 | HSN outward: HSN, description, UQC, quantity, taxable value, concessional rate (Y/N), rate, taxes | GSTR-1 table 12 summed over the year, corrected as in the working's HSN sheet |
+| 18 | HSN inward | Typed (optional) |
+
+Checks on screen (the same idea as the tool's *Validate*): 4N and 5N add up;
+6J and 8D explained; table 7 split equals the 3B reversal; CGST = SGST where
+the form needs it; HSN totals = taxable value of tables 4 and 5 (by rate);
+table 9 payable vs paid.
+
+Exact row labels and validations are taken from the offline tool during the
+build (the tool is in §18), not from memory.
+
+## 9. GSTR-9C screen
+
+Shown when the job's 9C setting is *Compulsory* or *Optional: filing*. Layout
+and rows of the 9C offline tool **v2.9** (FY 2025-26).
+
+| Part / table | Rows | Source |
+|---|---|---|
+| II (5) Gross turnover | A turnover as per audited statements; B–O adjustments (unbilled revenue, advances, deemed supply, credit notes after year end, trade discounts, SEZ, section 15, forex, others); P; **Q from GSTR-9**; R unreconciled | A–O **typed**; Q filled |
+| II (6) | Reasons for 5R | Typed |
+| II (7) Taxable turnover | A (= 5P); B exempt / nil / non-GST; C zero-rated; D RCM; D1 e-commerce; E; **F from GSTR-9**; G | B–D1 typed (pre-filled from the working, editable) |
+| II (8) | Reasons for 7G | Typed |
+| III (9) Tax paid, rate-wise | each rate and RCM line, interest, late fee, penalty, others; P; **Q from GSTR-9**; R | Typed, pre-filled from the rate-wise working |
+| III (10), (11) | Reasons; additional amount payable but not paid, rate-wise | Typed |
+| IV (12) Net ITC | A as per audited statements; B earlier years' ITC claimed this year; C this year's ITC to claim later; D; **E from GSTR-9**; F | Typed; B / C pre-filled from the LOB sheets |
+| IV (13) | Reasons for 12F | Typed |
+| IV (14) ITC by expense head | purchases, freight, power, imports, rent, … capital goods, others; R; **S from GSTR-9**; T | Typed |
+| IV (15), (16) | Reasons; tax payable on unreconciled ITC | Typed |
+| V | Additional liability due to non-reconciliation, rate-wise, ITC, interest, late fee, penalty, refund, demands, others; place, signatory | Calculated from the unreconciled amounts, editable |
+
+The firm's own *GSTR 9C SUMMARY* lines (e.g. *ITC extra taken in GSTR-3B: DRC
+or challan to be made*, *ITC lapsed as not taken in GSTR-3B*) are kept as a
+help panel next to tables 12 and 14.
+
+## 10. Excel output
+
+One workbook per job, **Download Excel**:
+
+1. The firm's working, sheet for sheet (§7): same sheet names and layout,
+   party name and FY on top, formulas kept where the working had them so a
+   reviewer can follow them.
+2. **GSTR-9 (portal layout)**: tables 4–18 as on screen.
+3. **GSTR-9C (portal layout)**, when applicable.
+4. **Checks**: every failed or warned check, with the figures.
+
+Built with the existing Excel code (`src/lib/gst-excel.ts`,
+`gst-working-export.ts`). File name: `GSTR9_<GSTIN>_2025-26.xlsx`.
+
+The firm's blank working is kept in the repo as the reference for the layout
+(a blank copy, never a client's filled file).
+
+## 11. Statuses, locking and filing
+
+Statuses: **Data pending → Data ready → Working → Sent to client → Approved →
+GSTR-9 filed → GSTR-9C filed** (or *Done* when 9C is not being filed).
+
+- *Data ready* is shown automatically when no needed file is missing; the
+  others are set by staff.
+- **Assigned to**: one staff member (anyone can open any job).
+- **Locking**: as the GSTR-1 workbench and GST tools: the first person to open
+  the working edits, others view; the lock belongs to the browser tab and
+  frees itself about 2 minutes after the tab stops.
+- **Filed**: ARN and date for GSTR-9 and for GSTR-9C. The filed GSTR-9 / 9C PDF
+  can be uploaded to the job (and, for regular clients, to the client's
+  Documents).
+- **Due date** 31 Dec 2026 on the list; overdue jobs in red. No reminders to
+  outside parties.
+
+## 12. Billing
+
+Through the normal billing cycle ([BILLING.md](BILLING.md)); nothing new in
+Billing except the link to the job.
+
+- **When**: once *GSTR-9 filed* and, when 9C is compulsory or *optional:
+  filing*, *GSTR-9C filed*. One draft bill per job (per GSTIN). If staff
+  record the filings in the other order, it waits for both.
+- **Company**: MVC. **Description**: "Preparation and filing of GSTR-9 and
+  GSTR-9C for FY 2025-26" (without "and GSTR-9C" when 9C is not filed).
+  **Work date**: the later filing date. The billing manager enters the amount
+  as for any bill.
+- **To whom**:
+  - regular client: a bill on the client (its connector and ledger rules apply);
+  - outside party with a connector: the connector's ledger, as for the
+    connector's clients;
+  - outside party without one: an *Other (not a saved client)* bill with
+    `billToName`, `billToAddress`, `billToGstin` from the party, and its
+    Tally ledger name.
+- `Bill.gstr9JobId` (unique) links bill and job, so a bill is never raised
+  twice; the job shows the bill's stage.
+- Created the same way as a task's bill, so the usual notifications to the
+  billing manager and Admin follow.
+
+## 13. Later: portal JSON in and out
+
+Learnt from the offline tools (§18). Both are planned after the first season's
+build.
+
+### 13.1 Portal auto-filled figures (GSTR-9 JSON download)
+
+On the GSTR-9 tile, **Prepare Offline → Download** gives the auto-drafted
+GSTR-9 as JSON, ready in about 20 minutes (the tool's read-me). This is the
+same *ask now, collect later* pattern the extension already handles for
+GSTR-1 JSON (extension plan, stage 5). Steps:
+
+1. Record the download once on the real portal (as in the extension plan's
+   discovery, §16 there) and add it to the portal settings.
+2. The app reads the JSON directly (field names below) and fills the
+   **Portal auto-filled** and **Difference** columns of §8.
+
+Until then, the JSON can be **uploaded** (§6.5) and read the same way, so the
+reading code can come first.
+
+### 13.2 Upload JSON instead of typing
+
+The tool's upload file is plain JSON:
+
+```
+{ "gstin": "...", "fp": "0326",            // 03 + YY of start + YY of end
+  "table4":  { "b2c": {txval, iamt, camt, samt, csamt}, "b2b", "exp", "sez",
+               "deemed", "at", "rchrg", "ecom", "cr_nt", "dr_nt", "amd_pos", "amd_neg" },
+  "table5":  { "zero_rtd", "sez", "rchrg", "ecom_14", "exmt", "nil", "non_gst",
+               "cr_nt", "dr_nt", "amd_pos", "amd_neg" },
+  "table6":  { "itc_3b", "supp_non_rchrg": [ {itc_typ: "ip"|"cg"|"is", ...} ],
+               "supp_rchrg_unreg", "supp_rchrg_reg", "iog", "ios", "isd",
+               "itc_clmd", "tran1", "tran2", "other" },
+  "table7":  { "rule37", "rule38", "rule39", "rule42", "rule43", "sec17",
+               "revsl_tran1", "revsl_tran2", "other": [ {desc, ...} ] },
+  "table8":  { "itc_2b", "itc_inwd_supp", "itc_nt_availd", "itc_nt_eleg",
+               "iog_taxpaid", "iog_nxt_yr" },
+  "table9":  { "iamt"|"camt"|"samt"|"csamt"|"intr"|"fee"|"pen"|"other":
+               {txpyble, txpaid_cash, tax_paid_itc_iamt, ...} },
+  "table10": { "dbn_amd", "cdn_amd", "itc_rvsl", "itc_availd", "total_turnover" },
+  "table14", "table15", "table16", "table17": { "items": [ {hsn_sc, desc, uqc,
+               qty, txval, isconcesstional, rt, iamt, camt, samt, csamt} ] },
+  "table18" }
+```
+
+(Taken from the tool's own export code; the keys of the newest rows, e.g.
+6A1 / rule 37A / 8H1 / 4G1, are to be confirmed against a real downloaded JSON
+before use.)
+
+The app would write this file from the GSTR-9 screen; staff upload it under
+**Prepare Offline**, preview and file on the portal themselves. The tool only
+lets this happen after the portal's downloaded JSON has been opened, so 13.1
+comes first. GSTR-9C has the same kind of file (`gstr9cdata`, tables 5–16,
+Part V, signatory details) and follows the same way.
+
+### 13.3 Other annual downloads
+
+Previous year's filed GSTR-9 / 9C PDFs, Table 8A Excel, system-computed PDF:
+recorded on the portal and added to the extension's portal settings one at a
+time; until then they are uploads (§6.5).
+
+## 14. Data the app keeps
+
+New tables (names indicative):
+
+- **Gstr9Party**: outside party (§4.1): names, GSTIN (unique), PAN, address,
+  contact, `connectorId?`, `tallyLedgerName?`, GST username, **encrypted**
+  password, `convertedClientId?`, created / updated by.
+- **Gstr9Job**: `financialYear` (2025 = FY 2025-26), exactly one of
+  `clientId` / `partyId` (unique per year), status, `assignedToId`,
+  turnover of this GSTIN, PAN-wide turnover (confirmed), previous year's AATO,
+  9C setting, `state` (JSON: books typed, overrides, corrections, 9C typed,
+  remarks), `summary` (JSON: final GSTR-9 / 9C tables), edit lock fields (as
+  `GstTool`), GSTR-9 / 9C ARN and dates, remove-password-when-filed flag,
+  timestamps.
+- **Gstr9File**: the job's files (outside parties' monthly files, annual and
+  previous-year files, uploads): kind, month (if monthly), name, R2 key,
+  sha256, size, figures read (JSON), uploaded flag. Regular clients' monthly
+  files stay in `ComplianceDocument` and are only read.
+- **Bill.gstr9JobId** (unique, nullable).
+- Password views and portal logins: the existing activity log.
+
+## 15. Database cost
+
+As for the GST tools ([NEON_USAGE.md](NEON_USAGE.md)): nothing runs in the
+background, no polling. The working is calculated in the browser; the job
+saves its `state` about every 30 seconds while someone edits (as the
+workbench does) and once on *Save*. Files go to R2, not the database.
+
+## 16. Build stages
+
+Each stage is usable on its own. Dates aim at the 31 Dec 2026 due date.
+
+| Stage | What | Done when |
+|---|---|---|
+| 1 | **Encrypt saved passwords** (Credential + module), password-view log | All passwords encrypted; logins still fill on the portal |
+| 2 | Parties and jobs: menu item, list, new job (regular / outside), GSTIN check, 9C setting, statuses, assignment | Jobs for FY 2025-26 can be made and tracked |
+| 3 | **Data grid** (Apr 2025 – Oct 2026) from saved files; extension downloads for outside parties into the module; upload slots | A job shows every month's files; missing ones download or upload |
+| 4 | Working: returns sheets (§7.1), books typing (§7.3), differences (§7.2), all rates (§7.4) | The working matches the firm's Excel for a test client |
+| 5 | **GSTR-9 screen** (§8) with checks, and **Excel** (§10) | Staff can type a GSTR-9 into the portal from the screen |
+| 6 | Filing and **billing** (§11, §12) | Marking filed raises one MVC bill per GSTIN |
+| 7 | **GSTR-9C screen** (§9) and its Excel sheet | 9C prepared and typed from the screen |
+| Later | 13.1 GSTR-9 JSON (upload, then download) → auto-filled column; 13.2 upload JSON for 9 and 9C; 13.3 annual downloads; convert party to client | Each on its own |
+
+Stages 1–6 are the target before the due date; stage 7 can follow, since 9C
+is filed after GSTR-9.
+
+**Testing**: the firm's working filled for one test client (figures from its
+saved returns) is the expected result: each sheet's totals must match. Unit
+tests for the calculations (rate-wise tax check, 4N / 5N, 6J, 8D, specified
+period cut-off, 9C differences); the existing extension e2e test covers
+downloads.
+
+## 17. Risks and open questions
+
+- **Time**: the season is short; stages 1–6 must stay small. If needed, the
+  first season uses the Excel output only and the screen follows.
+- **GSTR-1 JSON coverage**: months whose JSON could not be collected fall back
+  to the PDF (totals only, no rate or HSN detail); the grid says which.
+- **Portal rules move** (labels, new rows, rates): the tables are kept as data
+  (row codes, labels, sources) so a new tool version is a data change. Check
+  the portal's offline tool release notes each season.
+- **Table 7 split and 8E / 8F** are judgement calls: typed, never guessed.
+- **PAN-wide turnover** for outside parties depends on what the party tells
+  us; the confirmed figure and who confirmed it are kept.
+- **Outside parties' data**: kept like clients' data; passwords removed after
+  filing by default.
+
+## 18. Reference material
+
+Shared by the partners in Dec 2026 (not in the repo; a blank copy of the
+working is to be added when stage 4 starts):
+
+- **GSTR-9 Working Format (updated 16.12.2025)**: the firm's working. Sheets:
+  BASE FOR YEAR, GSTR 1 SALES, GSTR 1A SALES, GSTR 1 CDNR, GSTR 1A CDNR,
+  Amendment 1 & 1A previous / current year, GSTR 3B, LOB ITC taken in next
+  year / of previous year, BOOKS SALES / CDNR / ITC, DIFF. SALES & CDNR
+  SEPARATE, DIFFERENCE SALES total, Sheet1, DIFFERENCE ITC, GSTR 9 BASE
+  WORKING, GSTR 9 SUMMARY, GSTR 9C SUMMARY, RATE WISE DETAILS OF SALES, HSN
+  CODE SHEET.
+- **GSTR-9 Offline Tool v2.2** (release 14 Aug 2026) and its release notes:
+  tables 4–18; 6A1 / 6A2, 7A1 / 7A2, 8H1, new columns in 9 and 14 from v2.1;
+  8% and 40% rates from v2.0; 4G1 / 5C1 from v1.9; 8A from GSTR-2B from FY
+  2023-24.
+- **GSTR-9C Offline Utility v2.9** (release 28 Sep 2026: FY 2025-26 added,
+  table 7F logic changed) with read-me and release notes; self-certified since
+  FY 2020-21 (no auditor).
+- **wsweb.html**: the 9C tool's emSigner DSC signing page; not used by the app.
+- Related docs: [GST_PORTAL_EXTENSION_PLAN.md](GST_PORTAL_EXTENSION_PLAN.md),
+  [GST_CHAIN.md](GST_CHAIN.md), [GSTR1_WORKBENCH.md](GSTR1_WORKBENCH.md),
+  [GST_WORKING.md](GST_WORKING.md), [BILLING.md](BILLING.md),
+  [COMPLIANCE.md](COMPLIANCE.md).
