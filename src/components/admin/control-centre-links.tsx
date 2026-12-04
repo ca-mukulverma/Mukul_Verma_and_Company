@@ -26,6 +26,7 @@ interface Link {
 interface Desk {
   code: string;
   name: string;
+  appName: string; // Gudakesa Desk, SG Desk …
   latest: string | null;
 }
 
@@ -34,7 +35,7 @@ const when = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "
 const message = (l: Link, desks: Desk[]) => {
   const d = desks.find((x) => x.code === l.code);
   return (
-    `Hello ${l.person}, here is your link to download ${d ? "Gudakesa Desk" : "the Desk"}${d?.latest ? ` ${d.latest}` : ""} ` +
+    `Hello ${l.person}, here is your link to download ${d ? d.appName : "the Desk"}${d?.latest ? ` ${d.latest}` : ""} ` +
     `from MVC & Company: ${l.url}\nOpen it on the Windows PC where Tally is used. The link works until ${when(l.expiresAt)}.`
   );
 };
@@ -101,7 +102,7 @@ export function DownloadLinksTab() {
             <select className="h-9 w-full rounded-md border bg-background px-2" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })}>
               {data.desks.map((d) => (
                 <option key={d.code} value={d.code}>
-                  {d.name} {d.latest ? `(${d.latest})` : "(no version published)"}
+                  {d.name} – {d.appName} {d.latest ? `(${d.latest})` : "(no version published)"}
                 </option>
               ))}
             </select>

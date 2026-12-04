@@ -1,7 +1,8 @@
 # Control Centre (Admin)
 
 Admin → **Control Centre** looks after the desktop accounting software MVC
-installs at clients (first: **Gudakesa Desk** for Gudakesa Technologies Pvt Ltd).
+installs at clients: **Gudakesa Desk** (Gudakesa Technologies Pvt Ltd) and
+**SG Desk** (S.G Industrial Traders: sales bills and cash memos into Tally).
 Each client's copy runs on the client's own PC next to TallyPrime. This page lets
 Admin:
 
@@ -21,12 +22,45 @@ Admin:
 Only Admin sees the page and the APIs (`/dashboard/admin/control-centre`,
 `/api/admin/desk/*`).
 
+## Apps
+
+Each client runs one app; it is chosen when the client is added (Clients tab)
+and shown next to its name. Each published version belongs to one app
+(Updates tab → choose the app first). A client only ever sees versions of its
+own app, and a download link offers the client's own app.
+
+| App | Code in the database | GitHub repository | Installer |
+|---|---|---|---|
+| Gudakesa Desk | `GUDAKESA_DESK` | `ca-mukulverma/gudakesa-desk` (`GITHUB_DESK_REPO`) | `GudakesaDesk_Setup_<v>.exe` |
+| SG Desk | `SG_DESK` | `ca-mukulverma/sg-desk` (`GITHUB_SG_DESK_REPO`) | `SGDesk_Setup_<v>.exe` |
+
+The list lives in `src/lib/desk-apps.ts`. Daily reports use the same summary
+fields for every app (bills, amount, errors, pending, who); an app without
+bank / purchases / salary sends 0 there. SG Desk has no rates, so the Rules tab
+does not apply to it (it uses the rules call only to check its key). Phone
+links for suspense answers and GSTR-2B files are Gudakesa Desk only.
+
+**Putting SG Desk live (one time):**
+
+1. Merge this change. Vercel adds the `app` column to `DeskClient` and
+   `DeskRelease` by itself (existing rows stay Gudakesa Desk).
+2. GitHub → Settings → Developer settings → Fine-grained tokens → the token
+   used for `GITHUB_DESK_TOKEN` → **Repository access** → add `sg-desk`
+   (Contents: Read-only) → Save. Same token, nothing to change in Vercel.
+3. Control Centre → Clients → **Add a client**: App **SG Desk**, code `SGIT`,
+   name *S.G Industrial Traders* → copy the key.
+4. On SG's Tally PC: SG Desk 1.1.0 or newer → **Settings → MVC Control Centre**
+   → paste the key → **Save & test**.
+5. Updates tab → **SG Desk** → choose the version → Publish. From then on new
+   versions reach SG's PC as the blue Update button, and Download links offer
+   SG Desk to SG's staff.
+
 ## How a client connects
 
 1. Clients tab → **Add a client**: code (e.g. `GUDAKESA`), name. The key
    (`mvcd_…`) is shown **once**. Copy it and send it privately.
-2. On the client's PC: Gudakesa Desk → Settings → **MVC Control Centre** →
-   paste the key → **Save & test**. It shows "Connected as …".
+2. On the client's PC: the app (Gudakesa Desk / SG Desk) → Settings → **MVC
+   Control Centre** → paste the key → **Save & test**. It shows "Connected as …".
 3. The site stores only a SHA-256 hash of the key. Lost key → **New key**
    (the old one stops at once). **Switch off** blocks the client at once.
 
@@ -118,7 +152,7 @@ before it installs; a damaged download is refused.
 
 ## Support files
 
-On a client's PC: Gudakesa Desk → Settings → **Send support file to MVC**
+On a client's PC: the app (Gudakesa Desk / SG Desk) → Settings → **Send support file to MVC**
 (logs and version; no passwords, no keys). It arrives here:
 
 - A bell notification (and phone push) to every Admin: "Control Centre:
@@ -134,8 +168,9 @@ uses for compliance documents (folder `desk-support/`), not in the database.
 
 | Name | Value | Needed |
 |---|---|---|
-| `GITHUB_DESK_TOKEN` | a GitHub token that can **only read** the `gudakesa-desk` repository (steps below) | yes |
+| `GITHUB_DESK_TOKEN` | a GitHub token that can **only read** the desktop apps' repositories (`gudakesa-desk`, `sg-desk`; steps below) | yes |
 | `GITHUB_DESK_REPO` | `ca-mukulverma/gudakesa-desk` | only if the repository is renamed |
+| `GITHUB_SG_DESK_REPO` | `ca-mukulverma/sg-desk` | only if the repository is renamed |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | already there (compliance documents) | already set |
 | `DESK_DOWNLOAD_MODE` | `stream` | no – only if a client's office blocks GitHub's download address; then the website passes the file through itself (slower, limited to 60 seconds per download) |
 
@@ -146,7 +181,8 @@ Making the GitHub token (5 minutes):
    token**.
 2. Name: `MVC website – Gudakesa updates`. Expiration: 1 year (put a reminder
    in your calendar to make a new one).
-3. **Repository access** → *Only select repositories* → `gudakesa-desk`.
+3. **Repository access** → *Only select repositories* → `gudakesa-desk` and
+   `sg-desk`.
 4. **Permissions** → Repository permissions → **Contents: Read-only**.
    Nothing else.
 5. **Generate token**, copy it, paste it in Vercel as `GITHUB_DESK_TOKEN`

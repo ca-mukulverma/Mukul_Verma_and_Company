@@ -56,7 +56,10 @@ const mb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} M
 
 // ------------------------------------------------------------------ Updates
 export function UpdatesTab() {
+  const [app, setApp] = useState("GUDAKESA_DESK");
   const [data, setData] = useState<{
+    app: string;
+    apps: { id: string; name: string; repo: string }[];
     published: Published[];
     github: GithubRelease[];
     githubError: string | null;
@@ -68,19 +71,20 @@ export function UpdatesTab() {
 
   const load = useCallback(() => {
     axios
-      .get("/api/admin/desk/updates")
+      .get(`/api/admin/desk/updates?app=${app}`)
       .then((r) => setData(r.data))
       .catch((e) => toast.error(apiErrorMessage(e, "Could not load")));
-  }, []);
+  }, [app]);
   useEffect(load, [load]);
+  const appName = data?.apps.find((a) => a.id === app)?.name ?? "the app";
 
   const publish = async () => {
-    const to = form.clients.length ? form.clients.join(", ") : "ALL clients";
-    if (!window.confirm(`Publish Gudakesa Desk ${form.version} to ${to}? They see "Update – Install" at their next contact.`)) return;
+    const to = form.clients.length ? form.clients.join(", ") : `ALL ${appName} clients`;
+    if (!window.confirm(`Publish ${appName} ${form.version} to ${to}? They see "Update – Install" at their next contact.`)) return;
     setBusy(true);
     try {
       await axios.post("/api/admin/desk/updates", {
-        version: form.version, notes: form.notes, mandatory: form.mandatory, clientCodes: form.clients,
+        app, version: form.version, notes: form.notes, mandatory: form.mandatory, clientCodes: form.clients,
       });
       toast.success("Published. Clients see it at their next contact (11:30, 1, 4 or 7 PM on weekdays).");
       setForm({ version: "", notes: "", mandatory: false, clients: [] });
@@ -103,10 +107,27 @@ export function UpdatesTab() {
 
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <Label>App</Label>
+        {data.apps.map((a) => (
+          <Button
+            key={a.id}
+            size="sm"
+            variant={a.id === app ? "default" : "outline"}
+            onClick={() => {
+              setApp(a.id);
+              setForm({ version: "", notes: "", mandatory: false, clients: [] });
+            }}
+          >
+            {a.name}
+          </Button>
+        ))}
+        <span className="text-muted-foreground">Installers from GitHub: {data.apps.find((a) => a.id === app)?.repo}</span>
+      </div>
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <Rocket className="h-4 w-4" /> Publish a new version
+            <Rocket className="h-4 w-4" /> Publish a new version of {appName}
           </CardTitle>
           <CardDescription>
             Pick a version GitHub has built. Its check-sum is filled in automatically. Clients&apos; PCs show
@@ -138,7 +159,7 @@ export function UpdatesTab() {
           <div className="space-y-1">
             <Label>Send to</Label>
             <div className="flex flex-wrap gap-2 pt-1">
-              {data.codes.length === 0 && <span className="text-muted-foreground">All clients</span>}
+              {data.codes.length === 0 && <span className="text-muted-foreground">No clients use {appName} yet</span>}
               {data.codes.map((c) => (
                 <label key={c} className="flex items-center gap-1">
                   <input
@@ -152,7 +173,7 @@ export function UpdatesTab() {
                 </label>
               ))}
             </div>
-            <p className="text-xs text-muted-foreground">None ticked = all clients</p>
+            <p className="text-xs text-muted-foreground">None ticked = all {appName} clients</p>
           </div>
           <div className="space-y-1">
             <Label>Must install?</Label>
@@ -275,8 +296,9 @@ export function SupportTab() {
       <CardHeader>
         <CardTitle className="text-base">Support files from clients&apos; PCs</CardTitle>
         <CardDescription>
-          Sent from Gudakesa Desk → Settings → Send support file to MVC: logs and version, no passwords or keys. Save
-          them in a folder outside the code (e.g. Documents\ClientData\Gudakesa) and delete them here when done.
+          Sent from the Desk app (Gudakesa Desk, SG Desk) → Settings → Send support file to MVC: logs and version, no
+          passwords or keys. Save them in a folder outside the code (e.g. Documents\ClientData\&lt;client&gt;) and
+          delete them here when done.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2 text-sm">

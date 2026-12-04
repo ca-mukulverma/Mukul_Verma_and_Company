@@ -1511,6 +1511,7 @@ model DeskClient {
   id             String            @id @default(uuid()) @db.Char(36)
   code           String            @unique @db.VarChar(30) // GUDAKESA
   name           String            @db.VarChar(100)
+  app            String            @default("GUDAKESA_DESK") @db.VarChar(20) // which desktop app (src/lib/desk-apps.ts)
   clientId       String?           @db.Char(36) // the client in this portal, if linked
   client         Client?           @relation(fields: [clientId], references: [id], onDelete: SetNull)
   keyHash        String            @unique @db.Char(64) // SHA-256 of the key; the key itself is shown once
@@ -1583,6 +1584,7 @@ model DeskEvent {
 // GitHub release; clients download it through /api/desk/download with their key.
 model DeskRelease {
   id          Int      @id @default(autoincrement())
+  app         String   @default("GUDAKESA_DESK") @db.VarChar(20) // which desktop app (src/lib/desk-apps.ts)
   version     String   @db.VarChar(20) // 1.2.0
   notes       String?  @db.Text // "what is new", shown on the client's PC
   mandatory   Boolean  @default(false)

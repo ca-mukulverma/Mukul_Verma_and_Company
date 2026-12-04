@@ -18,12 +18,12 @@ export async function GET(request: NextRequest) {
   if (!who) return NextResponse.json({ error: "Key not accepted" }, { status: 401 });
   const v = request.nextUrl.searchParams.get("v") ?? "";
   if (!VERSION_RE.test(v)) return NextResponse.json({ error: "Give the version, e.g. ?v=1.2.0" }, { status: 400 });
-  const rel = (await releasesFor(who.code)).find((r) => r.version === v);
+  const rel = (await releasesFor(who.code, who.app)).find((r) => r.version === v);
   if (!rel) return NextResponse.json({ error: `Version ${v} is not published for this client` }, { status: 404 });
 
   let link: string;
   try {
-    link = await assetLink(rel.assetId);
+    link = await assetLink(rel.app, rel.assetId);
   } catch (e) {
     console.error("desk download:", e);
     const msg = e instanceof GitHubError ? e.message : "GitHub not reachable";
