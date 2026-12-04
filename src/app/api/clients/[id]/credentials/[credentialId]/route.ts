@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions, getSessionUser } from "@/lib/auth";
 import { credentialInput, credentialSelect } from "@/lib/credential-input";
+import { seal, unsealPassword } from "@/lib/secret-box";
 
 type Params = { params: Promise<{ id: string; credentialId: string }> };
 
@@ -18,8 +19,8 @@ export async function PATCH(request: NextRequest, { params }: Params) {
 
   const existing = await prisma.credential.findFirst({ where: { id: credentialId, clientId }, select: { id: true } });
   if (!existing) return NextResponse.json({ error: "Login not found" }, { status: 404 });
-  const updated = await prisma.credential.update({ where: { id: credentialId }, data: { ...parsed.data, updatedById: user.id }, select: credentialSelect });
-  return NextResponse.json(updated);
+  const updated = await prisma.credential.update({ where: { id: credentialId }, data: { ...parsed.data, password: seal(parsed.data.password), updatedById: user.id }, select: credentialSelect });
+  return NextResponse.json(unsealPassword(updated));
 }
 
 // DELETE a specific credential (Admins only)

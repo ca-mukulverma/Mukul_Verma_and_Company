@@ -159,6 +159,14 @@ export interface DownloadJob {
   rows: FetchRow[];
   state: JobState;
   note: string | null;
+  target?: DownloadTarget;
+}
+
+// A party that is not a client (GSTR 9 & 9C): its own login route, and its
+// own place to save the files fetched
+export interface DownloadTarget {
+  loginUrl: string;
+  save: (files: File[]) => Promise<PortalSaved[] | null>;
 }
 
 export const jobActive = (j: DownloadJob) => j.state !== "done" && j.state !== "failed";
@@ -169,6 +177,7 @@ interface Enqueue {
   gstin: string;
   // None: only log in, to work in the portal by hand
   files: { kind: PortalFile; month: string }[];
+  target?: DownloadTarget;
 }
 
 interface Queue {
@@ -307,7 +316,7 @@ export function GstDownloadProvider({ workTypes, children }: { workTypes: WorkTy
 
     let answer: { settings: PortalSettings; login: { username: string; password: string } | null; party?: ClientRef[] };
     try {
-      answer = (await axios.post("/api/compliance/gst-portal/login", { clientId: job.clientId })).data;
+      answer = (await axios.post(job.target?.loginUrl ?? "/api/compliance/gst-portal/login", { clientId: job.clientId })).data;
     } catch (e) {
       patchJob(runId, { state: "failed", note: apiError(e, "Could not get the GST login") });
       return;
@@ -367,7 +376,7 @@ export function GstDownloadProvider({ workTypes, children }: { workTypes: WorkTy
           const fetched = (got.files ?? []).map((x, i) => toFile(x, `${f.kind}_${job.gstin}_${period}${(got.files?.length ?? 0) > 1 ? `_${i + 1}` : ""}`));
           patchRow(runId, key, { state: "saving", message: null });
           saves.push(
-            save(job.clientId, fetched, party).then(
+            (job.target ? job.target.save(fetched) : save(job.clientId, fetched, party)).then(
               (placed) => {
                 const held = placed?.filter((p) => !p.ok) ?? [];
                 patchRow(
@@ -453,7 +462,7 @@ export function GstDownloadProvider({ workTypes, children }: { workTypes: WorkTy
     }
   };
 
-  const enqueue = async ({ clientId, clientName, gstin, files }: Enqueue) => {
+  const enqueue = async ({ clientId, clientName, gstin, files, target }: Enqueue) => {
     const installed = gstExtensionVersion();
     if (!installed) {
       setInstalling(true);
@@ -489,7 +498,7 @@ export function GstDownloadProvider({ workTypes, children }: { workTypes: WorkTy
       const merged = [...waiting.rows, ...rows.filter((r) => !have.has(fileKey(r)))].sort((a, b) => fetchOrder(a).localeCompare(fetchOrder(b)));
       patchJob(waiting.id, { rows: merged });
     } else {
-      updateJobs((list) => [...list, { id: crypto.randomUUID(), clientId, clientName, gstin, rows, state: "queued", note: null }]);
+      updateJobs((list) => [...list, { id: crypto.randomUUID(), clientId, clientName, gstin, rows, state: "queued", note: null, target }]);
     }
     const ahead = jobsRef.current.filter((j) => jobActive(j) && j.clientId !== clientId).length;
     if (ahead) toast.info(`${clientName} is in the GST download queue (${ahead} ahead)`);

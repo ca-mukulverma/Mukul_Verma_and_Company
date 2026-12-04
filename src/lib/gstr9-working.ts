@@ -1,0 +1,554 @@
+import { addHeads, Gstr2bRead, Gstr3bRead, Heads, isNil, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
+import { buildPeriod, DocRead, monthLabel, PeriodResult, RowKey, sumRows } from "@/lib/gst-read/working";
+
+// The GSTR-9 working (docs/GSTR9.md §7–§8): month-wise returns vs books, and
+// GSTR-9 tables 4–16 in the portal's layout. Everything that can come from
+// the returns is filled from them; the rest is typed. Plain functions: the
+// same result is shown on screen and written to the Excel.
+
+// ── Periods of an outside party (no compliance items): a quarter when its
+// GSTR-3B is a quarterly one, else a month (as lib/gst-working.ts does for
+// periods without items) ──
+
+const pad = (n: number) => String(n).padStart(2, "0");
+function addMonth(month: string, n: number) {
+  const [y, m] = month.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
+}
+
+export function buildPartyPeriods(docs: DocRead[], first: string, last: string): PeriodResult[] {
+  const periods: PeriodResult[] = [];
+  for (let m = first; m <= last; ) {
+    const quarterStart = ["04", "07", "10", "01"].includes(m.slice(5, 7));
+    const end = addMonth(m, 2);
+    const quarterly = quarterStart && end <= last && docs.some((d) => d.read.form === "GSTR3B" && d.read.quarterly && d.read.month === end);
+    const months = quarterly ? [m, addMonth(m, 1), end] : [m];
+    periods.push(buildPeriod({ start: m, months, quarterly, docs: docs.filter((d) => months.includes(d.read.month)), gstr1: null, gstr3b: null }));
+    m = addMonth(m, months.length);
+  }
+  return periods;
+}
+
+// ── What staff type ──
+
+// One month of the books (BOOKS - SALES / CDNR / ITC of the firm's working)
+export interface BookMonth {
+  // Taxable sales with their tax, before credit notes
+  sales?: Heads;
+  // Credit notes less debit notes
+  notes?: Heads;
+  // Exempt, nil-rated and non-GST sales (value only)
+  exempt?: number;
+  // ITC booked other than RCM
+  itc?: Heads;
+  // RCM: tax paid on reverse charge
+  rcm?: Heads;
+}
+
+export const COLS = ["taxable", "central", "state", "integrated", "cess", "payable", "cash", "itc", "paid", "interest", "penalty", "fee"] as const;
+export type Col = (typeof COLS)[number];
+export type Values = Partial<Record<Col, number>>;
+
+export interface WorkingState {
+  books: Record<string, BookMonth>;
+  // A table cell typed or changed by staff, by row code
+  overrides: Record<string, Values>;
+  // A note against a row
+  notes: Record<string, string>;
+}
+
+export const emptyState = (): WorkingState => ({ books: {}, overrides: {}, notes: {} });
+
+export function readState(raw: unknown): WorkingState {
+  const s = (raw && typeof raw === "object" ? raw : {}) as Partial<WorkingState>;
+  return { books: s.books ?? {}, overrides: s.overrides ?? {}, notes: s.notes ?? {} };
+}
+
+export const COL_LABELS: Record<Col, string> = {
+  taxable: "Taxable value",
+  central: "Central tax",
+  state: "State / UT tax",
+  integrated: "Integrated tax",
+  cess: "Cess",
+  payable: "Tax payable",
+  cash: "Paid in cash",
+  itc: "Paid through ITC",
+  paid: "Paid",
+  interest: "Interest",
+  penalty: "Penalty",
+  fee: "Late fee / others",
+};
+
+const TV: Col[] = ["taxable", "central", "state", "integrated", "cess"];
+const TAX: Col[] = ["central", "state", "integrated", "cess"];
+const PAY: Col[] = ["payable", "cash", "itc"];
+const PAID: Col[] = ["payable", "paid"];
+const DEMAND: Col[] = ["central", "state", "integrated", "cess", "interest", "penalty", "fee"];
+
+// Heads (the readers' shape) in the portal's columns
+export const toValues = (h: Heads | null | undefined, withTaxable = true): Values =>
+  h ? { ...(withTaxable && { taxable: h.taxable }), central: h.cgst, state: h.sgst, integrated: h.igst, cess: h.cess } : {};
+
+const v = (values: Values, col: Col) => values[col] ?? 0;
+const combine = (sign: number[], list: Values[], cols: Col[]): Values => {
+  const out: Values = {};
+  for (const c of cols) out[c] = round2(list.reduce((s, x, i) => s + sign[i] * v(x, c), 0));
+  return out;
+};
+const plus = (cols: Col[], ...list: Values[]) => combine(list.map(() => 1), list, cols);
+const minus = (cols: Col[], a: Values, ...rest: Values[]) => combine([1, ...rest.map(() => -1)], [a, ...rest], cols);
+const positivePart = (h: Heads): Heads => ({ taxable: Math.max(h.taxable, 0), igst: Math.max(h.igst, 0), cgst: Math.max(h.cgst, 0), sgst: Math.max(h.sgst, 0), cess: Math.max(h.cess, 0) });
+const negativePart = (h: Heads): Heads => ({ taxable: Math.max(-h.taxable, 0), igst: Math.max(-h.igst, 0), cgst: Math.max(-h.cgst, 0), sgst: Math.max(-h.sgst, 0), cess: Math.max(-h.cess, 0) });
+
+// ── The year's figures from the returns ──
+
+export interface YearReturns {
+  rows: Partial<Record<RowKey, Heads>>;
+  // GSTR-3B totals of the year, table by table
+  b3: {
+    outward: Heads;
+    zeroRated: Heads;
+    nilExempt: Heads;
+    rcmInward: Heads;
+    nonGst: Heads;
+    importGoods: Heads;
+    importServices: Heads;
+    rcm: Heads;
+    isd: Heads;
+    other: Heads;
+    reversed: Heads;
+    ineligible: Heads;
+  };
+  // Periods whose GSTR-3B / GSTR-2B is not saved
+  missing3b: string[];
+  missing2b: string[];
+}
+
+export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearReturns {
+  const byId = new Map(docs.map((d) => [d.id, d.read]));
+  const reads3b = periods
+    .map((p) => p.files.find((f) => f.kind === "GSTR3B_PDF" && f.docId))
+    .map((f) => (f?.docId ? byId.get(f.docId) : undefined))
+    .filter((r): r is Gstr3bRead => r?.form === "GSTR3B");
+  const sum = (pick: (r: Gstr3bRead) => Heads) => addHeads(...reads3b.map(pick));
+  return {
+    rows: sumRows(periods),
+    b3: {
+      outward: sum((r) => r.outward),
+      zeroRated: sum((r) => r.zeroRated),
+      nilExempt: sum((r) => r.nilExempt),
+      rcmInward: sum((r) => r.rcmInward),
+      nonGst: sum((r) => r.nonGst),
+      importGoods: sum((r) => r.itc.importGoods),
+      importServices: sum((r) => r.itc.importServices),
+      rcm: sum((r) => r.itc.rcm),
+      isd: sum((r) => r.itc.isd),
+      other: sum((r) => r.itc.other),
+      reversed: sum((r) => addHeads(r.itc.reversedRules, r.itc.reversedOthers)),
+      ineligible: sum((r) => r.itc.ineligible),
+    },
+    missing3b: periods.filter((p) => !p.files.some((f) => f.kind === "GSTR3B_PDF" && f.docId)).map((p) => p.start),
+    missing2b: periods.filter((p) => p.files.some((f) => f.kind === "GSTR2B_JSON" && !f.docId)).map((p) => p.start),
+  };
+}
+
+// 2B figures for the year, whatever the periods' completeness (8A)
+export function year2b(periods: PeriodResult[], docs: DocRead[]): Heads {
+  const byId = new Map(docs.map((d) => [d.id, d.read]));
+  const reads = periods.flatMap((p) => p.files.filter((f) => f.kind === "GSTR2B_JSON" && f.docId).map((f) => byId.get(f.docId!)));
+  return addHeads(...reads.filter((r): r is Gstr2bRead => r?.form === "GSTR2B").map((r) => r.available));
+}
+
+// ── GSTR-9 tables as data (docs/GSTR9.md §8) ──
+
+// auto: filled from the returns, can be changed · typed: staff type it ·
+// formula: the portal works it out, as here
+export type RowKind = "auto" | "typed" | "formula";
+
+export interface Ctx {
+  y: YearReturns;
+  itc2b: Heads;
+  get: (code: string) => Values;
+}
+
+export interface Row9 {
+  code: string;
+  label: string;
+  cols: Col[];
+  kind: RowKind;
+  calc?: (c: Ctx) => Values;
+  hint?: string;
+}
+
+export interface Table9 {
+  no: string;
+  title: string;
+  rows: Row9[];
+}
+
+const sumOf = (c: Ctx, cols: Col[], codes: string[]) => plus(cols, ...codes.map((x) => c.get(x)));
+const exportsTaxed = (y: YearReturns) => {
+  const e = addHeads(y.rows.g1_exp, y.rows.a_exp);
+  return totalTax(e) > 0 ? e : null;
+};
+
+export const GSTR9_TABLES: Table9[] = [
+  {
+    no: "4",
+    title: "Details of advances, inward and outward supplies on which tax is payable",
+    rows: [
+      { code: "4A", label: "Supplies made to un-registered persons (B2C)", cols: TV, kind: "auto", calc: (c) => toValues(addHeads(c.y.rows.g1_b2c, c.y.rows.a_b2c)), hint: "GSTR-1 and 1A B2C (tables 5, 7)" },
+      { code: "4B", label: "Supplies made to registered persons (B2B)", cols: TV, kind: "auto", calc: (c) => toValues(addHeads(c.y.rows.g1_b2b, c.y.rows.a_b2b)), hint: "GSTR-1 and 1A B2B (tables 4A, 4C)" },
+      { code: "4C", label: "Zero rated supply (Export) on payment of tax (except supplies to SEZs)", cols: TV, kind: "auto", calc: (c) => toValues(exportsTaxed(c.y)), hint: "GSTR-1 exports, SEZ and deemed exports with tax are shown here together: move SEZ and deemed exports to 4D / 4E" },
+      { code: "4D", label: "Supply to SEZs on payment of tax", cols: TV, kind: "typed" },
+      { code: "4E", label: "Deemed Exports", cols: TV, kind: "typed" },
+      { code: "4F", label: "Advances on which tax has been paid but invoice has not been issued", cols: TV, kind: "auto", calc: (c) => toValues(positivePart(addHeads(c.y.rows.g1_adv, c.y.rows.a_adv))) },
+      { code: "4G", label: "Inward supplies on which tax is to be paid on reverse charge basis", cols: TV, kind: "auto", calc: (c) => toValues(c.y.b3.rcmInward), hint: "GSTR-3B 3.1(d)" },
+      { code: "4G1", label: "Supplies on which e-commerce operator is required to pay tax as per section 9(5)", cols: TV, kind: "typed", hint: "For e-commerce operators only" },
+      { code: "4H", label: "Sub-total (A to G1 above)", cols: TV, kind: "formula", calc: (c) => sumOf(c, TV, ["4A", "4B", "4C", "4D", "4E", "4F", "4G", "4G1"]) },
+      { code: "4I", label: "Credit Notes issued in respect of transactions specified in (B) to (E) above (-)", cols: TV, kind: "auto", calc: (c) => toValues(addHeads(c.y.rows.g1_cn, c.y.rows.a_cn)) },
+      { code: "4J", label: "Debit Notes issued in respect of transactions specified in (B) to (E) above (+)", cols: TV, kind: "auto", calc: (c) => toValues(addHeads(c.y.rows.g1_dn, c.y.rows.a_dn)) },
+      { code: "4K", label: "Supplies / tax declared through Amendments (+)", cols: TV, kind: "auto", calc: (c) => toValues(positivePart(addHeads(c.y.rows.g1_amend, c.y.rows.a_amend))), hint: "Net effect of amendments by head, from the GSTR-1 / 1A PDFs" },
+      { code: "4L", label: "Supplies / tax reduced through Amendments (-)", cols: TV, kind: "auto", calc: (c) => toValues(negativePart(addHeads(c.y.rows.g1_amend, c.y.rows.a_amend))) },
+      { code: "4M", label: "Sub-total (I to L above)", cols: TV, kind: "formula", calc: (c) => combine([-1, 1, 1, -1], [c.get("4I"), c.get("4J"), c.get("4K"), c.get("4L")], TV) },
+      { code: "4N", label: "Supplies and advances on which tax is to be paid (H + M) above", cols: TV, kind: "formula", calc: (c) => sumOf(c, TV, ["4H", "4M"]) },
+    ],
+  },
+  {
+    no: "5",
+    title: "Details of outward supplies made during the financial year on which tax is not payable",
+    rows: [
+      { code: "5A", label: "Zero rated supply (Export) without payment of tax", cols: TV, kind: "auto", calc: (c) => (exportsTaxed(c.y) ? {} : { taxable: addHeads(c.y.rows.g1_exp, c.y.rows.a_exp).taxable }), hint: "GSTR-1 exports without tax (SEZ ones go to 5B)" },
+      { code: "5B", label: "Supply to SEZs without payment of tax", cols: TV, kind: "typed" },
+      { code: "5C", label: "Supplies on which tax is to be paid by the recipient on reverse charge basis", cols: TV, kind: "typed" },
+      { code: "5C1", label: "Supplies on which tax is to be paid by e-commerce operators as per section 9(5)", cols: TV, kind: "typed" },
+      { code: "5D", label: "Exempted", cols: TV, kind: "auto", calc: (c) => ({ taxable: addHeads(c.y.rows.g1_free, c.y.rows.a_free).taxable }), hint: "GSTR-1 table 8 (nil, exempt and non-GST together): move nil-rated to 5E and non-GST to 5F" },
+      { code: "5E", label: "Nil Rated", cols: TV, kind: "typed" },
+      { code: "5F", label: "Non-GST supply (includes 'no supply')", cols: TV, kind: "typed" },
+      { code: "5G", label: "Sub-total (A to F above)", cols: TV, kind: "formula", calc: (c) => sumOf(c, TV, ["5A", "5B", "5C", "5C1", "5D", "5E", "5F"]) },
+      { code: "5H", label: "Credit Notes issued in respect of transactions specified in A to F above (-)", cols: TV, kind: "typed" },
+      { code: "5I", label: "Debit Notes issued in respect of transactions specified in A to F above (+)", cols: TV, kind: "typed" },
+      { code: "5J", label: "Supplies declared through Amendments (+)", cols: TV, kind: "typed" },
+      { code: "5K", label: "Supplies reduced through Amendments (-)", cols: TV, kind: "typed" },
+      { code: "5L", label: "Sub-Total (H to K above)", cols: TV, kind: "formula", calc: (c) => combine([-1, 1, 1, -1], [c.get("5H"), c.get("5I"), c.get("5J"), c.get("5K")], TV) },
+      { code: "5M", label: "Turnover on which tax is not to be paid (G + L) above", cols: TV, kind: "formula", calc: (c) => sumOf(c, TV, ["5G", "5L"]) },
+      { code: "5N", label: "Total Turnover (including advances) (4N + 5M - 4G - 4G1) above", cols: TV, kind: "formula", calc: (c) => combine([1, 1, -1, -1], [c.get("4N"), c.get("5M"), c.get("4G"), c.get("4G1")], TV) },
+    ],
+  },
+  {
+    no: "6",
+    title: "Details of ITC availed during the financial year",
+    rows: [
+      { code: "6A", label: "Total amount of input tax credit availed through FORM GSTR-3B (sum total of Table 4A of FORM GSTR-3B)", cols: TAX, kind: "auto", calc: (c) => toValues(addHeads(c.y.b3.importGoods, c.y.b3.importServices, c.y.b3.rcm, c.y.b3.isd, c.y.b3.other), false) },
+      { code: "6A1", label: "ITC of preceding financial year availed in the financial year (included in 6A above)", cols: TAX, kind: "typed", hint: "Bills of the previous year whose ITC was claimed this year" },
+      { code: "6A2", label: "Net ITC of the financial year (A - A1)", cols: TAX, kind: "formula", calc: (c) => minus(TAX, c.get("6A"), c.get("6A1")) },
+      { code: "6B-IP", label: "6B Inward supplies (other than imports and RCM): Inputs", cols: TAX, kind: "auto", calc: (c) => minus(TAX, toValues(c.y.b3.other, false), c.get("6B-CG"), c.get("6B-IS")), hint: "GSTR-3B 4A(5) less what is typed for capital goods and input services" },
+      { code: "6B-CG", label: "6B Inward supplies: Capital Goods", cols: TAX, kind: "typed" },
+      { code: "6B-IS", label: "6B Inward supplies: Input Services", cols: TAX, kind: "typed" },
+      { code: "6C", label: "Inward supplies received from unregistered persons liable to reverse charge on which tax is paid & ITC availed", cols: TAX, kind: "typed" },
+      { code: "6D", label: "Inward supplies received from registered persons liable to reverse charge on which tax is paid & ITC availed", cols: TAX, kind: "auto", calc: (c) => minus(TAX, toValues(c.y.b3.rcm, false), c.get("6C")), hint: "GSTR-3B 4A(3) less 6C" },
+      { code: "6E-IP", label: "6E Import of goods (including supplies from SEZs): Inputs", cols: TAX, kind: "auto", calc: (c) => minus(TAX, toValues(c.y.b3.importGoods, false), c.get("6E-CG")), hint: "GSTR-3B 4A(1) less 6E capital goods" },
+      { code: "6E-CG", label: "6E Import of goods: Capital Goods", cols: TAX, kind: "typed" },
+      { code: "6F", label: "Import of services (excluding inward supplies from SEZs)", cols: TAX, kind: "auto", calc: (c) => toValues(c.y.b3.importServices, false), hint: "GSTR-3B 4A(2)" },
+      { code: "6G", label: "Input Tax credit received from ISD", cols: TAX, kind: "auto", calc: (c) => toValues(c.y.b3.isd, false), hint: "GSTR-3B 4A(4)" },
+      { code: "6H", label: "Amount of ITC reclaimed under the provisions of the Act", cols: TAX, kind: "typed" },
+      { code: "6I", label: "Sub-total (B to H above)", cols: TAX, kind: "formula", calc: (c) => sumOf(c, TAX, ["6B-IP", "6B-CG", "6B-IS", "6C", "6D", "6E-IP", "6E-CG", "6F", "6G", "6H"]) },
+      { code: "6J", label: "Difference (I - A2 above)", cols: TAX, kind: "formula", calc: (c) => minus(TAX, c.get("6I"), c.get("6A2")) },
+      { code: "6K", label: "Transition Credit through TRAN-I (including revisions if any)", cols: TAX, kind: "typed" },
+      { code: "6L", label: "Transition Credit through TRAN-II", cols: TAX, kind: "typed" },
+      { code: "6M", label: "ITC availed through ITC-01, ITC-02 and ITC-02A (other than B above)", cols: TAX, kind: "typed" },
+      { code: "6N", label: "Sub-total (K to M above)", cols: TAX, kind: "formula", calc: (c) => sumOf(c, TAX, ["6K", "6L", "6M"]) },
+      { code: "6O", label: "Total ITC availed (I + N above)", cols: TAX, kind: "formula", calc: (c) => sumOf(c, TAX, ["6I", "6N"]) },
+    ],
+  },
+  {
+    no: "7",
+    title: "Details of ITC Reversed and Ineligible ITC for the financial year",
+    rows: [
+      { code: "7A", label: "As per Rule 37", cols: TAX, kind: "typed" },
+      { code: "7A1", label: "As per Rule 37A", cols: TAX, kind: "typed" },
+      { code: "7A2", label: "As per Rule 38", cols: TAX, kind: "typed" },
+      { code: "7B", label: "As per Rule 39", cols: TAX, kind: "typed" },
+      { code: "7C", label: "As per Rule 42", cols: TAX, kind: "typed" },
+      { code: "7D", label: "As per Rule 43", cols: TAX, kind: "typed" },
+      { code: "7E", label: "As per section 17(5)", cols: TAX, kind: "typed" },
+      { code: "7F", label: "Reversal of TRAN-I credit", cols: TAX, kind: "typed" },
+      { code: "7G", label: "Reversal of TRAN-II credit", cols: TAX, kind: "typed" },
+      {
+        code: "7H1",
+        label: "Other reversals (specify)",
+        cols: TAX,
+        kind: "auto",
+        calc: (c) => minus(TAX, toValues(c.y.b3.reversed, false), ...["7A", "7A1", "7A2", "7B", "7C", "7D", "7E", "7F", "7G"].map((x) => c.get(x))),
+        hint: "GSTR-3B 4B total less the reversals typed by rule above: type each rule's share",
+      },
+      { code: "7I", label: "Total ITC Reversed (Sum of A to H above)", cols: TAX, kind: "formula", calc: (c) => sumOf(c, TAX, ["7A", "7A1", "7A2", "7B", "7C", "7D", "7E", "7F", "7G", "7H1"]) },
+      { code: "7J", label: "Net ITC Available for Utilization (6O - 7I)", cols: TAX, kind: "formula", calc: (c) => minus(TAX, c.get("6O"), c.get("7I")) },
+    ],
+  },
+  {
+    no: "8",
+    title: "Other ITC related information",
+    rows: [
+      { code: "8A", label: "ITC as per GSTR-2B [Table 3(I) thereof]", cols: TAX, kind: "auto", calc: (c) => toValues(c.itc2b, false), hint: "ITC available in the year's GSTR-2Bs (other than RCM)" },
+      { code: "8B", label: "ITC as per sum total of 6(B) above", cols: TAX, kind: "formula", calc: (c) => sumOf(c, TAX, ["6B-IP", "6B-CG", "6B-IS"]) },
+      { code: "8C", label: "ITC on inward supplies received during the financial year but availed in the next financial year upto specified period", cols: TAX, kind: "typed", hint: "This year's bills claimed in April – October next year" },
+      { code: "8D", label: "Difference [A-(B+C)]", cols: TAX, kind: "formula", calc: (c) => minus(TAX, c.get("8A"), c.get("8B"), c.get("8C")) },
+      { code: "8E", label: "ITC available but not availed", cols: TAX, kind: "typed" },
+      { code: "8F", label: "ITC available but ineligible", cols: TAX, kind: "typed" },
+      { code: "8G", label: "IGST paid on import of goods (including supplies from SEZ)", cols: TAX, kind: "typed" },
+      { code: "8H", label: "IGST credit availed on import of goods (as per 6(E) above)", cols: TAX, kind: "formula", calc: (c) => sumOf(c, TAX, ["6E-IP", "6E-CG"]) },
+      { code: "8H1", label: "IGST credit availed on import of goods in next financial year", cols: TAX, kind: "typed" },
+      { code: "8I", label: "Difference (G-H-H1)", cols: TAX, kind: "formula", calc: (c) => minus(TAX, c.get("8G"), c.get("8H"), c.get("8H1")) },
+      { code: "8J", label: "ITC available but not availed on import of goods (Equal to I)", cols: TAX, kind: "formula", calc: (c) => c.get("8I") },
+      { code: "8K", label: "Total ITC to be lapsed in current financial year (E + F + J)", cols: TAX, kind: "formula", calc: (c) => sumOf(c, TAX, ["8E", "8F", "8J"]) },
+    ],
+  },
+  {
+    no: "9",
+    title: "Details of tax paid as declared in returns filed during the financial year",
+    rows: [
+      { code: "9-IGST", label: "Integrated Tax", cols: PAY, kind: "auto", calc: (c) => ({ payable: round2(c.y.b3.outward.igst + c.y.b3.zeroRated.igst + c.y.b3.rcmInward.igst) }), hint: "Payable from GSTR-3B 3.1; type what was paid in cash and through ITC (6.1)" },
+      { code: "9-CGST", label: "Central Tax", cols: PAY, kind: "auto", calc: (c) => ({ payable: round2(c.y.b3.outward.cgst + c.y.b3.zeroRated.cgst + c.y.b3.rcmInward.cgst) }) },
+      { code: "9-SGST", label: "State / UT Tax", cols: PAY, kind: "auto", calc: (c) => ({ payable: round2(c.y.b3.outward.sgst + c.y.b3.zeroRated.sgst + c.y.b3.rcmInward.sgst) }) },
+      { code: "9-CESS", label: "Cess", cols: PAY, kind: "auto", calc: (c) => ({ payable: round2(c.y.b3.outward.cess + c.y.b3.zeroRated.cess + c.y.b3.rcmInward.cess) }) },
+      { code: "9-INT", label: "Interest", cols: PAY, kind: "typed" },
+      { code: "9-FEE", label: "Late fee", cols: PAY, kind: "typed" },
+      { code: "9-PEN", label: "Penalty", cols: PAY, kind: "typed" },
+      { code: "9-OTH", label: "Other", cols: PAY, kind: "typed" },
+    ],
+  },
+  {
+    no: "10–13",
+    title: "Transactions for the year declared in returns of the next financial year (April to October)",
+    rows: [
+      { code: "10", label: "Supplies / tax declared through Invoices / Debit Notes / Amendments (+)", cols: TV, kind: "typed", hint: "This year's supplies declared in GSTR-1 / 1A of April – October next year" },
+      { code: "11", label: "Supplies / tax reduced through Amendments / Credit Notes (-)", cols: TV, kind: "typed" },
+      { code: "12", label: "Reversal of ITC availed during the financial year", cols: TAX, kind: "typed", hint: "Reversed in GSTR-3B of April – October next year" },
+      { code: "13", label: "ITC of the financial year availed in the next financial year", cols: TAX, kind: "typed", hint: "Usually equal to 8C" },
+      { code: "TT", label: "Total turnover (5N + 10 - 11)", cols: ["taxable"], kind: "formula", calc: (c) => ({ taxable: round2(v(c.get("5N"), "taxable") + v(c.get("10"), "taxable") - v(c.get("11"), "taxable")) }) },
+    ],
+  },
+  {
+    no: "14",
+    title: "Differential tax paid on account of declaration in 10 & 11 above",
+    rows: [
+      { code: "14A", label: "Integrated Tax", cols: PAID, kind: "auto", calc: (c) => ({ payable: round2(v(c.get("10"), "integrated") - v(c.get("11"), "integrated")) }) },
+      { code: "14B", label: "Central Tax", cols: PAID, kind: "auto", calc: (c) => ({ payable: round2(v(c.get("10"), "central") - v(c.get("11"), "central")) }) },
+      { code: "14C", label: "State / UT Tax", cols: PAID, kind: "auto", calc: (c) => ({ payable: round2(v(c.get("10"), "state") - v(c.get("11"), "state")) }) },
+      { code: "14D", label: "Cess", cols: PAID, kind: "auto", calc: (c) => ({ payable: round2(v(c.get("10"), "cess") - v(c.get("11"), "cess")) }) },
+      { code: "14E", label: "Interest", cols: PAID, kind: "typed" },
+    ],
+  },
+  {
+    no: "15",
+    title: "Particulars of Demands and Refunds (optional)",
+    rows: [
+      { code: "15A", label: "Total Refund claimed", cols: DEMAND, kind: "typed" },
+      { code: "15B", label: "Total Refund sanctioned", cols: DEMAND, kind: "typed" },
+      { code: "15C", label: "Total Refund Rejected", cols: DEMAND, kind: "typed" },
+      { code: "15D", label: "Total Refund Pending", cols: DEMAND, kind: "typed" },
+      { code: "15E", label: "Total demand of taxes", cols: DEMAND, kind: "typed" },
+      { code: "15F", label: "Total taxes paid in respect of E above", cols: DEMAND, kind: "typed" },
+      { code: "15G", label: "Total demands pending out of E above", cols: DEMAND, kind: "typed" },
+    ],
+  },
+  {
+    no: "16",
+    title: "Supplies received from composition taxpayers, deemed supply under section 143 and goods sent on approval basis",
+    rows: [
+      { code: "16A", label: "Supplies received from Composition taxpayers", cols: TV, kind: "typed", hint: "GSTR-3B table 5" },
+      { code: "16B", label: "Deemed supply under section 143", cols: TV, kind: "typed" },
+      { code: "16C", label: "Goods sent on approval basis but not returned", cols: TV, kind: "typed" },
+    ],
+  },
+];
+
+export const ALL_ROWS = GSTR9_TABLES.flatMap((t) => t.rows);
+const ROW_BY_CODE = new Map(ALL_ROWS.map((r) => [r.code, r]));
+
+export interface RowResult {
+  auto: Values;
+  value: Values;
+  // Cells changed by staff
+  changed: Col[];
+}
+
+// Every row's figures: the override where typed, else the returns' figure
+export function gstr9Values(y: YearReturns, itc2b: Heads, state: WorkingState): Map<string, RowResult> {
+  const out = new Map<string, RowResult>();
+  const busy = new Set<string>();
+  const get = (code: string): Values => {
+    const done = out.get(code);
+    if (done) return done.value;
+    const row = ROW_BY_CODE.get(code);
+    if (!row) return {};
+    if (busy.has(code)) throw new Error(`GSTR-9 row ${code} depends on itself`);
+    busy.add(code);
+    const auto = row.calc ? row.calc(ctx) : {};
+    busy.delete(code);
+    const typed = row.kind === "formula" ? {} : state.overrides[code] ?? {};
+    const value: Values = {};
+    const changed: Col[] = [];
+    for (const col of row.cols) {
+      const t = typed[col];
+      if (t != null && Number.isFinite(t)) {
+        value[col] = round2(t);
+        if (row.kind === "typed" ? t !== 0 : round2(t) !== round2(auto[col] ?? 0)) changed.push(col);
+      } else value[col] = round2(auto[col] ?? 0);
+    }
+    out.set(code, { auto, value, changed });
+    return value;
+  };
+  const ctx: Ctx = { y, itc2b, get };
+  for (const row of ALL_ROWS) get(row.code);
+  return out;
+}
+
+// ── Checks (the tool's Validate, and the firm's own) ──
+
+export interface Check {
+  level: "ok" | "warn" | "error";
+  text: string;
+}
+
+const rupees = (n: number) => `₹${round2(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const taxOf = (x: Values) => round2(v(x, "central") + v(x, "state") + v(x, "integrated") + v(x, "cess"));
+
+export function gstr9Checks(values: Map<string, RowResult>, y: YearReturns, books: BooksYear | null): Check[] {
+  const g = (code: string) => values.get(code)?.value ?? {};
+  const checks: Check[] = [];
+  if (y.missing3b.length) checks.push({ level: "error", text: `GSTR-3B not saved for ${y.missing3b.map(monthLabel).join(", ")}: tables 4G, 6, 7 and 9 are incomplete` });
+  if (y.missing2b.length) checks.push({ level: "warn", text: `GSTR-2B not saved for ${y.missing2b.map(monthLabel).join(", ")}: 8A is incomplete` });
+  const sales = y.rows.diff_sales;
+  if (sales && !isNil(sales)) checks.push({ level: "warn", text: `GSTR-3B sales differ from GSTR-1 (+1A) for the year: taxable ${rupees(sales.taxable)}, tax ${rupees(totalTax(sales))}` });
+  const j6 = g("6J");
+  if (Math.abs(taxOf(j6)) >= 1) checks.push({ level: "error", text: `6J should be nil: it is ${rupees(taxOf(j6))}. 6B to 6H must add up to 6A2` });
+  const d8 = taxOf(g("8D"));
+  const ef8 = taxOf(g("8E")) + taxOf(g("8F"));
+  if (d8 >= 1 && Math.abs(d8 - ef8) >= 1) checks.push({ level: "warn", text: `8D is ${rupees(d8)} but 8E + 8F is ${rupees(ef8)}: explain the ITC in 2B not claimed` });
+  if (d8 <= -1) checks.push({ level: "warn", text: `8D is negative (${rupees(d8)}): more ITC claimed than in GSTR-2B` });
+  const reversed = toValues(y.b3.reversed, false);
+  const typedRules = ["7A", "7A1", "7A2", "7B", "7C", "7D", "7E", "7F", "7G"].some((x) => Math.abs(taxOf(g(x))) >= 1);
+  if (Math.abs(taxOf(reversed)) >= 1 && !typedRules) checks.push({ level: "warn", text: `GSTR-3B 4B reversals of ${rupees(taxOf(reversed))} are all in 7H1: split them by rule` });
+  for (const head of ["CGST", "SGST", "IGST", "CESS"] as const) {
+    const row = g(`9-${head}`);
+    const paid = round2(v(row, "cash") + v(row, "itc"));
+    if (v(row, "payable") >= 1 && paid === 0) {
+      checks.push({ level: "warn", text: `Table 9 ${head === "CESS" ? "Cess" : head}: type the tax paid in cash and through ITC (GSTR-3B 6.1)` });
+      break;
+    }
+  }
+  if (Math.abs(v(g("4A"), "central") - v(g("4A"), "state")) >= 1 || Math.abs(v(g("4B"), "central") - v(g("4B"), "state")) >= 1) {
+    checks.push({ level: "error", text: "Central and State tax differ in 4A or 4B: they must be equal" });
+  }
+  if (books) {
+    const bookTurnover = round2(books.total.sales.taxable - books.total.notes.taxable + books.total.exempt);
+    const turnover = v(g("5N"), "taxable");
+    if (books.months > 0 && Math.abs(turnover - bookTurnover) >= 1) {
+      checks.push({ level: "warn", text: `Total turnover (5N) ${rupees(turnover)} differs from the books ${rupees(bookTurnover)} by ${rupees(turnover - bookTurnover)}` });
+    }
+  }
+  if (!checks.some((c) => c.level !== "ok")) checks.push({ level: "ok", text: "No problems found" });
+  return checks;
+}
+
+// ── Returns vs books (the DIFFERENCE sheets of the firm's working) ──
+
+export interface BooksYear {
+  months: number;
+  total: { sales: Heads; notes: Heads; exempt: number; itc: Heads; rcm: Heads };
+}
+
+export function booksYear(state: WorkingState, months: string[]): BooksYear {
+  let count = 0;
+  const total = { sales: { ...ZERO }, notes: { ...ZERO }, exempt: 0, itc: { ...ZERO }, rcm: { ...ZERO } };
+  for (const m of months) {
+    const b = state.books[m];
+    if (!b) continue;
+    if (b.sales || b.notes || b.exempt || b.itc || b.rcm) count++;
+    total.sales = addHeads(total.sales, b.sales);
+    total.notes = addHeads(total.notes, b.notes);
+    total.exempt = round2(total.exempt + (b.exempt ?? 0));
+    total.itc = addHeads(total.itc, b.itc);
+    total.rcm = addHeads(total.rcm, b.rcm);
+  }
+  return { months: count, total };
+}
+
+// One line of a comparison: per period, returns vs books
+export interface CompareLine {
+  key: string;
+  label: string;
+  // Per period start; null: not known (file missing)
+  values: (Heads | null)[];
+  total: Heads | null;
+  difference?: boolean;
+}
+
+export interface Comparison {
+  title: string;
+  note: string;
+  lines: CompareLine[];
+}
+
+const bookNet = (b: BookMonth | undefined): Heads | null =>
+  b && (b.sales || b.notes || b.exempt) ? addHeads(subHeads(b.sales ?? ZERO, b.notes ?? ZERO), { ...ZERO, taxable: b.exempt ?? 0 }) : null;
+
+function periodBooks(state: WorkingState, p: PeriodResult, pick: (b: BookMonth | undefined) => Heads | null): Heads | null {
+  const list = p.months.map((m) => pick(state.books[m]));
+  return list.every((x) => x === null) ? null : addHeads(...list);
+}
+
+function line(key: string, label: string, values: (Heads | null)[], difference = false): CompareLine {
+  const known = values.filter((x): x is Heads => x !== null);
+  return { key, label, values, total: known.length ? addHeads(...known) : null, difference };
+}
+
+function diffLine(key: string, label: string, a: (Heads | null)[], b: (Heads | null)[]): CompareLine {
+  return line(key, label, a.map((x, i) => (x && b[i] ? subHeads(x, b[i]!) : null)), true);
+}
+
+export function comparisons(periods: PeriodResult[], state: WorkingState): Comparison[] {
+  const g1 = periods.map((p) => p.rows.net_after_1a ?? null);
+  const g3 = periods.map((p) => p.rows.g3_sales ?? null);
+  const books = periods.map((p) => periodBooks(state, p, bookNet));
+  const itc3b = periods.map((p) => p.rows.itc_net ?? null);
+  const itc2b = periods.map((p) => p.rows.itc_2b ?? null);
+  const itcBooks = periods.map((p) => periodBooks(state, p, (b) => b?.itc ?? null));
+  const rcm3b = periods.map((p) => p.rows.rcm_out ?? null);
+  const rcmBooks = periods.map((p) => periodBooks(state, p, (b) => b?.rcm ?? null));
+  return [
+    {
+      title: "Sales: GSTR-1 (with 1A), GSTR-3B and books",
+      note: "Positive difference: more in the first one named",
+      lines: [
+        line("g1", "GSTR-1 + 1A net of credit notes", g1),
+        line("g3", "GSTR-3B sales (3.1 a, b, c, e)", g3),
+        line("books", "Books: sales less credit notes, with exempt", books),
+        diffLine("g1_g3", "GSTR-1 – GSTR-3B", g1, g3),
+        diffLine("g1_books", "GSTR-1 – books", g1, books),
+        diffLine("g3_books", "GSTR-3B – books", g3, books),
+      ],
+    },
+    {
+      title: "ITC other than RCM: GSTR-3B, GSTR-2B and books",
+      note: "Positive difference: more ITC claimed in GSTR-3B",
+      lines: [
+        line("itc3b", "GSTR-3B net ITC (4A less 4B, other than RCM)", itc3b),
+        line("itc2b", "GSTR-2B ITC available", itc2b),
+        line("itcBooks", "Books ITC", itcBooks),
+        diffLine("itc3b_2b", "GSTR-3B – GSTR-2B", itc3b, itc2b),
+        diffLine("itc3b_books", "GSTR-3B – books", itc3b, itcBooks),
+      ],
+    },
+    {
+      title: "RCM: GSTR-3B and books",
+      note: "Tax paid on reverse charge",
+      lines: [line("rcm3b", "GSTR-3B 3.1(d)", rcm3b), line("rcmBooks", "Books RCM", rcmBooks), diffLine("rcm_diff", "GSTR-3B – books", rcm3b, rcmBooks)],
+    },
+  ];
+}
+
+export { monthLabel };

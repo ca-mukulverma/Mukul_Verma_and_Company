@@ -85,16 +85,31 @@ export function billShowsGstin(bill: { showGstin: boolean; connectorId: string |
 export async function ledgersAtApproval(billIds: string[]) {
   const bills = await prisma.bill.findMany({
     where: { id: { in: billIds } },
-    select: { id: true, billToName: true, client: { select: ledgerClientSelect } },
+    select: {
+      id: true,
+      billToName: true,
+      client: { select: ledgerClientSelect },
+      // GSTR 9 & 9C of an outside party: its connector or own Tally ledger
+      gstr9Job: { select: { party: { select: { legalName: true, tallyLedgerName: true, connector: { select: { id: true, name: true, tallyLedgerName: true } } } } } },
+    },
   });
   return new Map(
-    bills.map((b) => [
-      b.id,
-      {
-        tallyLedgerName: b.client ? clientLedger(b.client) : b.billToName || null,
-        connectorId: b.client?.connector?.id ?? null,
-      },
-    ])
+    bills.map((b) => {
+      const party = b.gstr9Job?.party;
+      return [
+        b.id,
+        {
+          tallyLedgerName: b.client
+            ? clientLedger(b.client)
+            : party
+              ? party.connector
+                ? connectorLedger(party.connector)
+                : party.tallyLedgerName || b.billToName || party.legalName
+              : b.billToName || null,
+          connectorId: b.client?.connector?.id ?? party?.connector?.id ?? null,
+        },
+      ];
+    })
   );
 }
 

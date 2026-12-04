@@ -1,4 +1,5 @@
 import ExcelJS from "exceljs";
+import { unseal } from "@/lib/secret-box";
 import { prisma } from "@/lib/prisma";
 import { clientPhones } from "@/lib/client-contacts";
 import { formatIndianDate } from "@/lib/billing-constants";
@@ -156,7 +157,7 @@ export async function buildClientExport(
     const logins = addSheet(workbook, SHEETS.logins, LOGIN_COLUMNS, ["username", "password"]);
     for (const client of clients) {
       for (const login of client.credentials ?? []) {
-        logins.addRow({ ...clientCells(client), title: login.title, username: login.username, password: login.password });
+        logins.addRow({ ...clientCells(client), title: login.title, username: login.username, password: unseal(login.password) });
       }
     }
   }

@@ -1,0 +1,152 @@
+import type { Heads } from "@/lib/gst-read/types";
+import { monthLabel, type PeriodResult, type RowKey } from "@/lib/gst-read/working";
+import type { Column, SheetData } from "@/lib/gst-excel";
+import { fyLabel } from "@/lib/gstr9";
+import { COL_LABELS, GSTR9_TABLES, type BookMonth, type Check, type Comparison, type RowResult, type WorkingState } from "@/lib/gstr9-working";
+
+// The GSTR-9 working as an Excel workbook (docs/GSTR9.md §10): the firm's
+// working sheets (returns month-wise, books, differences) and GSTR-9 in the
+// portal's layout, table by table. Laid out here, written in the browser.
+
+type Cell = string | number | null;
+
+const HEAD_COLS: Column[] = [
+  { header: "Taxable value", key: "taxable", type: "amount" },
+  { header: "IGST", key: "igst", type: "amount" },
+  { header: "CGST", key: "cgst", type: "amount" },
+  { header: "SGST", key: "sgst", type: "amount" },
+  { header: "Cess", key: "cess", type: "amount" },
+];
+
+const headCells = (h: Heads | null | undefined): Record<string, Cell> =>
+  h ? { taxable: h.taxable, igst: h.igst, cgst: h.cgst, sgst: h.sgst, cess: h.cess } : {};
+
+const periodName = (p: Pick<PeriodResult, "start" | "months" | "quarterly">) =>
+  p.quarterly ? `${monthLabel(p.months[0])} – ${monthLabel(p.months[p.months.length - 1])}` : monthLabel(p.start);
+
+const RETURN_LINES: [RowKey, string][] = [
+  ["g1_b2b", "GSTR-1 B2B"],
+  ["g1_b2c", "GSTR-1 B2C"],
+  ["g1_exp", "GSTR-1 exports / SEZ"],
+  ["g1_free", "GSTR-1 nil / exempt / non-GST"],
+  ["g1_cn", "GSTR-1 credit notes"],
+  ["g1_dn", "GSTR-1 debit notes"],
+  ["g1_amend", "GSTR-1 amendments (net)"],
+  ["g1_adv", "GSTR-1 advances (net)"],
+  ["a_net", "GSTR-1A (net)"],
+  ["net_after_1a", "Sales as per GSTR-1 + 1A"],
+  ["g3_sales", "Sales as per GSTR-3B"],
+  ["diff_sales", "Difference GSTR-1 – GSTR-3B"],
+  ["rcm_out", "RCM paid (3B 3.1 d)"],
+  ["rcm_in", "RCM ITC (3B 4A 3)"],
+  ["itc_in", "ITC availed (3B 4A, other than RCM)"],
+  ["itc_rev", "ITC reversed (3B 4B)"],
+  ["itc_net", "Net ITC (3B)"],
+  ["itc_2b", "ITC as per GSTR-2B"],
+];
+
+export interface Gstr9ExcelInput {
+  name: string;
+  gstin: string;
+  fy: number;
+  periods: PeriodResult[];
+  state: WorkingState;
+  values: Map<string, RowResult>;
+  comparisons: Comparison[];
+  checks: Check[];
+}
+
+export function gstr9Sheets(input: Gstr9ExcelInput): SheetData[] {
+  const { periods, state, values } = input;
+
+  const summary: SheetData = {
+    name: "Summary",
+    columns: [
+      { header: "Item", key: "item" },
+      { header: "Value", key: "value" },
+    ],
+    rows: [
+      { item: "Party", value: input.name },
+      { item: "GSTIN", value: input.gstin },
+      { item: "Financial year", value: fyLabel(input.fy) },
+      { item: "Total turnover (5N)", value: values.get("5N")?.value.taxable ?? 0 },
+      { item: "Total turnover with 10 and 11", value: values.get("TT")?.value.taxable ?? 0 },
+      ...input.checks.map((c) => ({ item: c.level === "ok" ? "Check" : c.level === "error" ? "Problem" : "To look at", value: c.text })),
+    ],
+  };
+
+  // Returns month-wise: one row per period and line
+  const returns: SheetData = {
+    name: "Returns month-wise",
+    columns: [{ header: "Period", key: "period" }, { header: "Line", key: "line" }, ...HEAD_COLS],
+    rows: periods.flatMap((p) =>
+      RETURN_LINES.filter(([key]) => p.rows[key]).map(([key, label]) => ({ period: periodName(p), line: label, ...headCells(p.rows[key]) }))
+    ),
+  };
+
+  const bookLines: [keyof BookMonth, string][] = [
+    ["sales", "Sales"],
+    ["notes", "Credit notes less debit notes"],
+    ["itc", "ITC (other than RCM)"],
+    ["rcm", "RCM paid"],
+  ];
+  const months = periods.flatMap((p) => p.months);
+  const books: SheetData = {
+    name: "Books",
+    columns: [{ header: "Month", key: "month" }, { header: "Line", key: "line" }, ...HEAD_COLS],
+    rows: months.flatMap((m) => {
+      const b = state.books[m];
+      if (!b) return [];
+      const rows: Record<string, Cell>[] = bookLines
+        .filter(([key]) => b[key])
+        .map(([key, label]) => ({ month: monthLabel(m), line: label, ...headCells(b[key] as Heads) }));
+      if (b.exempt) rows.push({ month: monthLabel(m), line: "Exempt, nil-rated and non-GST", taxable: b.exempt });
+      return rows;
+    }),
+  };
+
+  // Differences: each comparison, per period
+  const differences: SheetData = {
+    name: "Differences",
+    columns: [{ header: "Comparison", key: "comparison" }, { header: "Line", key: "line" }, { header: "Period", key: "period" }, ...HEAD_COLS],
+    rows: input.comparisons.flatMap((c) =>
+      c.lines.flatMap((l) => [
+        ...l.values.map((v, i) => (v ? { comparison: c.title, line: l.label, period: periodName(periods[i]), ...headCells(v) } : null)).filter((r): r is NonNullable<typeof r> => r !== null),
+        ...(l.total ? [{ comparison: c.title, line: l.label, period: "Year", ...headCells(l.total) }] : []),
+      ])
+    ),
+  };
+
+  // GSTR-9 as on the portal: every column any table uses
+  const cols = [...new Set(GSTR9_TABLES.flatMap((t) => t.rows.flatMap((r) => r.cols)))];
+  const gstr9: SheetData = {
+    name: "GSTR-9",
+    columns: [
+      { header: "Table", key: "table" },
+      { header: "Row", key: "code" },
+      { header: "Details", key: "label" },
+      ...cols.map((c) => ({ header: COL_LABELS[c], key: c, type: "amount" as const })),
+      { header: "Source", key: "source" },
+      { header: "Note", key: "note" },
+    ],
+    rows: GSTR9_TABLES.flatMap((t) => [
+      { table: t.no, label: t.title },
+      ...t.rows.map((r) => {
+        const result = values.get(r.code);
+        const row: Record<string, Cell> = {
+          table: t.no,
+          code: r.code,
+          label: r.label,
+          source: r.kind === "formula" ? "Worked out" : r.kind === "typed" ? "Typed" : result?.changed.length ? "From returns, changed" : "From returns",
+          note: state.notes[r.code] ?? null,
+        };
+        for (const c of r.cols) row[c] = result?.value[c] ?? 0;
+        return row;
+      }),
+    ]),
+  };
+
+  return [summary, gstr9, returns, books, differences];
+}
+
+export const gstr9ExcelName = (name: string, gstin: string, fy: number) => `GSTR-9 ${fyLabel(fy)} ${name} ${gstin}.xlsx`;

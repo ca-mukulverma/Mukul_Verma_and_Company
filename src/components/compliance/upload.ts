@@ -9,7 +9,7 @@ import type { GstRead } from "@/lib/gst-read";
 // is sent as is. A GST return added to a period is read for its figures
 // first (see gst-file.ts); the server may then mark the period filed.
 
-const CONTENT_TYPES: Record<string, string> = {
+export const CONTENT_TYPES: Record<string, string> = {
   pdf: "application/pdf",
   json: "application/json",
   zip: "application/zip",
@@ -21,19 +21,19 @@ const CONTENT_TYPES: Record<string, string> = {
   png: "image/png",
 };
 
-const COMPRESSIBLE = ["application/json", "text/csv"];
+export const COMPRESSIBLE = ["application/json", "text/csv"];
 
 // Whether a file of this name can be kept (the server takes these types only)
 export function canStore(fileName: string) {
   return (fileName.split(".").pop()?.toLowerCase() ?? "") in CONTENT_TYPES;
 }
 
-async function sha256Hex(data: ArrayBuffer) {
+export async function sha256Hex(data: ArrayBuffer) {
   const hash = await crypto.subtle.digest("SHA-256", data);
   return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function gzip(data: ArrayBuffer): Promise<ArrayBuffer> {
+export async function gzip(data: ArrayBuffer): Promise<ArrayBuffer> {
   const stream = new Blob([data]).stream().pipeThrough(new CompressionStream("gzip"));
   return new Response(stream).arrayBuffer();
 }

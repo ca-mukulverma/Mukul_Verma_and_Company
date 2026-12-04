@@ -1,0 +1,246 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
+import axios from "axios";
+import { toast } from "sonner";
+import { ArrowLeft, FileSpreadsheet, Loader2, Save, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { apiError } from "@/components/compliance/types";
+import { GstDownloadProvider, useOnGstSaved } from "@/components/compliance/gst-download-queue";
+import type { WorkType } from "@/components/compliance/setup";
+import { BooksTab, DifferencesTab } from "@/components/gstr9/books-tab";
+import { DetailsTab } from "@/components/gstr9/details-tab";
+import { periodName, ReturnsTab } from "@/components/gstr9/returns-tab";
+import { ChecksList, TablesTab } from "@/components/gstr9/tables-tab";
+import { STAGE_STYLE } from "@/components/gstr9/stage";
+import { monthLabel } from "@/lib/gst-read/working";
+import { R9C_LABELS, STAGE_LABELS, fyText } from "@/lib/gstr9";
+import { booksYear, comparisons, gstr9Checks, gstr9Values, readState, type WorkingState } from "@/lib/gstr9-working";
+import type { Gstr9JobDetail } from "@/lib/gstr9-server";
+import { cn } from "@/lib/utils";
+
+// One GSTR-9 (docs/GSTR9.md): the year's returns, the books typed, the
+// differences, GSTR-9 in the portal's layout, filing and the Excel.
+
+type Tab = "returns" | "books" | "differences" | "gstr9" | "details";
+
+export default function Gstr9JobPage() {
+  const [workTypes, setWorkTypes] = useState<WorkType[] | null>(null);
+  useEffect(() => {
+    axios
+      .get("/api/compliance/work-types")
+      .then(({ data }) => setWorkTypes(data.workTypes))
+      .catch(() => setWorkTypes([]));
+  }, []);
+  if (!workTypes) return <Loader2 className="mx-auto mt-10 h-6 w-6 animate-spin" />;
+  return (
+    // The GST portal download runs here as on the Compliance page
+    <GstDownloadProvider workTypes={workTypes}>
+      <JobPage />
+    </GstDownloadProvider>
+  );
+}
+
+function JobPage() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const { data: session } = useSession();
+  const isManager = session?.user?.role === "ADMIN" || session?.user?.role === "PARTNER";
+  const [job, setJob] = useState<Gstr9JobDetail | null>(null);
+  const [lists, setLists] = useState<{ users: { id: string; name: string }[]; connectors: { id: string; name: string }[] }>({ users: [], connectors: [] });
+  const [state, setState] = useState<WorkingState>(readState(null));
+  const [version, setVersion] = useState(0);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [tab, setTab] = useState<Tab>("returns");
+
+  const load = useCallback(
+    async (keepState = false) => {
+      try {
+        const { data } = await axios.get<Gstr9JobDetail>(`/api/gstr9/jobs/${id}`);
+        setJob(data);
+        if (!keepState) {
+          setState(readState(data.state));
+          setVersion(data.version);
+          setDirty(false);
+        }
+      } catch (e) {
+        toast.error(apiError(e, "Could not load the GSTR-9"));
+      }
+    },
+    [id]
+  );
+  useEffect(() => {
+    load();
+    axios
+      .get("/api/gstr9/jobs")
+      .then(({ data }) => setLists({ users: data.users, connectors: data.connectors }))
+      .catch(() => undefined);
+  }, [load]);
+
+  // Files saved from the GST portal: the returns change, the typing stays
+  useOnGstSaved(() => load(true));
+
+  // Leaving with unsaved typing: the browser asks first
+  useEffect(() => {
+    if (!dirty) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [dirty]);
+
+  const change = (next: WorkingState) => {
+    setState(next);
+    setDirty(true);
+  };
+
+  const save = useCallback(async () => {
+    setSaving(true);
+    try {
+      const { data } = await axios.put(`/api/gstr9/jobs/${id}/state`, { version, state });
+      setVersion(data.version);
+      setDirty(false);
+      setJob((j) => (j ? { ...j, savedAt: data.savedAt, savedBy: data.savedBy, status: j.status === "pending" ? "working" : j.status } : j));
+      toast.success("Working saved");
+    } catch (e) {
+      if (axios.isAxiosError(e) && e.response?.status === 409) {
+        toast.error(apiError(e), { duration: 10_000 });
+        setState(readState(e.response.data.state));
+        setVersion(e.response.data.version);
+        setDirty(false);
+      } else toast.error(apiError(e, "Could not save the working"));
+    } finally {
+      setSaving(false);
+    }
+  }, [id, version, state]);
+
+  // Ctrl+S saves
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (dirty && !saving) save();
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [dirty, saving, save]);
+
+  const months = useMemo(() => job?.periods.flatMap((p) => p.months) ?? [], [job]);
+  const values = useMemo(() => (job ? gstr9Values(job.year, job.itc2b, state) : null), [job, state]);
+  const books = useMemo(() => booksYear(state, months), [state, months]);
+  const checks = useMemo(() => (job && values ? gstr9Checks(values, job.year, books) : []), [job, values, books]);
+  const cmp = useMemo(() => (job ? comparisons(job.periods, state) : []), [job, state]);
+
+  const exportExcel = async () => {
+    if (!job || !values) return;
+    try {
+      const [{ gstr9Sheets, gstr9ExcelName }, { workbook }] = await Promise.all([import("@/lib/gstr9-excel"), import("@/components/compliance/gst-excel-file")]);
+      const sheets = gstr9Sheets({ name: job.name, gstin: job.gstin, fy: job.financialYear, periods: job.periods, state, values, comparisons: cmp, checks });
+      const data = await workbook(sheets, [`GSTR-9 working · ${fyText(job.financialYear)}`, `${job.name} · ${job.gstin}`, `Made ${new Date().toLocaleString("en-IN")}`]);
+      const url = URL.createObjectURL(new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = gstr9ExcelName(job.name, job.gstin, job.financialYear).replace(/[\\/:*?"<>|]+/g, " ");
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not make the Excel");
+    }
+  };
+
+  const remove = async () => {
+    if (!job || !confirm(`Remove the GSTR-9 of ${job.name}? Its files and working are deleted.`)) return;
+    try {
+      await axios.delete(`/api/gstr9/jobs/${job.id}`);
+      router.push("/dashboard/gstr9");
+    } catch (e) {
+      toast.error(apiError(e, "Could not remove it"));
+    }
+  };
+
+  if (!job || !values) return <Loader2 className="mx-auto mt-10 h-6 w-6 animate-spin" />;
+  const readOnly = !!job.bill;
+  const problems = checks.filter((c) => c.level === "error").length;
+
+  return (
+    <div className="space-y-4 p-1 [contain:inline-size] md:p-2">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <Link href="/dashboard/gstr9" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:underline">
+            <ArrowLeft className="h-3 w-3" /> GSTR 9 &amp; 9C
+          </Link>
+          <h1 className="text-2xl font-bold">{job.name}</h1>
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <span className="font-mono">{job.gstin}</span>
+            <span>· {fyText(job.financialYear)}</span>
+            <span>· {job.regular ? "Regular client" : "Outside party"}</span>
+            <span className={cn("rounded px-2 py-0.5 text-xs font-medium", STAGE_STYLE[job.stage])}>{STAGE_LABELS[job.stage]}</span>
+            <span className="text-xs">{R9C_LABELS[job.gstr9cMode]}</span>
+          </div>
+          {job.savedAt && (
+            <p className="text-xs text-muted-foreground">
+              Saved {new Date(job.savedAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
+              {job.savedBy ? ` by ${job.savedBy}` : ""}
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" onClick={exportExcel}>
+            <FileSpreadsheet className="mr-1 h-4 w-4" /> Excel
+          </Button>
+          {!readOnly && (
+            <Button onClick={save} disabled={!dirty || saving}>
+              {saving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Save className="mr-1 h-4 w-4" />}
+              {dirty ? "Save working" : "Saved"}
+            </Button>
+          )}
+          {isManager && !job.bill && (
+            <Button variant="ghost" size="icon" onClick={remove} title="Remove this GSTR-9">
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
+      </div>
+      {readOnly && <p className="rounded-md border border-emerald-300 bg-emerald-50 p-2 text-sm dark:bg-emerald-950/30">Filed and billed: the working can be seen and exported, not changed.</p>}
+
+      <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
+        <TabsList className="flex h-auto flex-wrap justify-start">
+          <TabsTrigger value="returns">Returns</TabsTrigger>
+          <TabsTrigger value="books">Books</TabsTrigger>
+          <TabsTrigger value="differences">Differences</TabsTrigger>
+          <TabsTrigger value="gstr9">
+            GSTR-9
+            {problems > 0 && <span className="ml-1.5 rounded-full bg-destructive px-1.5 text-[10px] font-semibold leading-4 text-white">{problems}</span>}
+          </TabsTrigger>
+          <TabsTrigger value="details">Details &amp; filing</TabsTrigger>
+        </TabsList>
+        <TabsContent value="returns" className="space-y-3">
+          <div className="rounded-md border p-3">
+            <ChecksList checks={checks.filter((c) => /not saved|differ/.test(c.text)).length ? checks.filter((c) => /not saved|differ/.test(c.text)) : [{ level: "ok", text: "Every return of the year is saved" }]} />
+          </div>
+          <ReturnsTab job={job} onChanged={() => load(true)} label={monthLabel} />
+        </TabsContent>
+        <TabsContent value="books">
+          <BooksTab months={months} state={state} onChange={change} books={books} readOnly={readOnly} />
+        </TabsContent>
+        <TabsContent value="differences">
+          <DifferencesTab comparisons={cmp} periodNames={job.periods.map((p) => periodName(p, monthLabel))} />
+        </TabsContent>
+        <TabsContent value="gstr9">
+          <TablesTab values={values} state={state} onChange={change} checks={checks} readOnly={readOnly} />
+        </TabsContent>
+        <TabsContent value="details">
+          <DetailsTab key={`${job.id}-${job.bill?.id ?? ""}-${job.party?.hasPassword}`} job={job} users={lists.users} connectors={lists.connectors} onSaved={(j) => setJob({ ...j })} />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
