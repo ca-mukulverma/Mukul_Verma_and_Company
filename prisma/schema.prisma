@@ -184,6 +184,12 @@ model User {
   canViewDebtors              Boolean                    @default(false)
   tallyLedgerEvents           TallyLedgerEvent[]
   credentialsUpdated          Credential[]               @relation("CredentialUpdatedBy")
+  gstr9PartiesCreated         Gstr9Party[]               @relation("Gstr9PartyCreatedBy")
+  gstr9JobsCreated            Gstr9Job[]                 @relation("Gstr9JobCreatedBy")
+  gstr9JobsAssigned           Gstr9Job[]                 @relation("Gstr9JobAssignedTo")
+  gstr9JobsSaved              Gstr9Job[]                 @relation("Gstr9JobSavedBy")
+  gstr9FilesUploaded          Gstr9File[]                @relation("Gstr9FileUploadedBy")
+  gstr9Events                 Gstr9Event[]               @relation("Gstr9EventBy")
   taskDeletionsRequested      TaskDeletionRequest[]      @relation("TaskDeletionRequestedBy")
   taskDeletionsDecided        TaskDeletionRequest[]      @relation("TaskDeletionDecidedBy")
   replyRequestsOwed           TaskReplyRequest[]         @relation("TaskReplyOwedBy")
@@ -252,6 +258,7 @@ model Client {
   gstTools                GstTool[]
   purchaseBills           PurchaseBill[]
   supplierContacts        SupplierContact[]
+  gstr9Jobs               Gstr9Job[]
 
   @@index([managerId])
   @@index([contactPerson]) // Index for searching by contact person name
@@ -271,8 +278,9 @@ model Connector {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  clients Client[]
-  bills   Bill[]
+  clients      Client[]
+  bills        Bill[]
+  gstr9Parties Gstr9Party[]
 }
 
 model Task {
@@ -539,7 +547,8 @@ model Credential {
   kind        CredentialKind @default(OTHER)
   title       String         @db.VarChar(75) // Reduced from 100
   username    String         @db.VarChar(75) // Reduced from 100
-  password    String         @db.VarChar(100) // Keep 100 for secure hashes
+  // Encrypted at rest when CREDENTIALS_KEY is set (lib/secret-box.ts): longer than the 100 typed
+  password    String         @db.VarChar(255)
   clientId    String         @db.Char(36)
   client      Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
   // Who last added or changed the login (any staff member can)
@@ -657,6 +666,8 @@ model Bill {
   corrections    WorkCorrection[]
   // Set when the bill comes from a completed compliance item
   complianceItem ComplianceItem?
+  // Set when the bill comes from a filed GSTR-9 job (docs/GSTR9.md §12)
+  gstr9Job       Gstr9Job?
   createdAt      DateTime            @default(now())
   updatedAt      DateTime            @updatedAt
 
@@ -1747,3 +1758,144 @@ model WaMessage {
   @@index([clientId])
 }
 
+// ─── GSTR 9 & 9C (docs/GSTR9.md) ─────────────────────────────────────────────
+
+// Where a job stands; "done" is not a status: a job is done once GSTR-9 (and
+// GSTR-9C when it is being filed) has an ARN
+enum Gstr9Status {
+  pending // data still being collected
+  working
+  sent_to_client
+  approved
+}
+
+// GSTR-9C: compulsory above ₹5 crore aggregate (PAN-wide) turnover, else optional
+enum Gstr9cMode {
+  compulsory
+  optional_filing
+  optional_not_filing
+}
+
+// A party that comes to the firm only for GSTR-9 / 9C, kept out of Clients
+// (no compliance, reminders, Tally sync or client lists). One GSTIN each;
+// several GSTINs of one PAN are several parties.
+model Gstr9Party {
+  id              String       @id @default(uuid()) @db.Char(36)
+  legalName       String       @db.VarChar(150)
+  tradeName       String?      @db.VarChar(150)
+  gstin           String       @unique @db.VarChar(15)
+  pan             String?      @db.VarChar(10)
+  address         String?      @db.Text
+  contactPerson   String?      @db.VarChar(75)
+  phone           String?      @db.VarChar(15)
+  email           String?      @db.VarChar(75)
+  // Who referred the party: its bills go to the connector's ledger
+  connectorId     String?      @db.Char(36)
+  connector       Connector?   @relation(fields: [connectorId], references: [id], onDelete: SetNull)
+  // Party ledger in Tally, if not the name
+  tallyLedgerName String?      @db.VarChar(100)
+  // GST portal login; the password is encrypted at rest (lib/secret-box.ts)
+  gstUsername     String?      @db.VarChar(75)
+  gstPassword     String?      @db.VarChar(255)
+  createdById     String       @db.Char(36)
+  createdBy       User         @relation("Gstr9PartyCreatedBy", fields: [createdById], references: [id])
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  jobs            Gstr9Job[]
+  events          Gstr9Event[]
+
+  @@index([legalName])
+}
+
+// One GSTR-9 (and 9C) for one GSTIN and financial year: a regular client's
+// or an outside party's (exactly one of clientId / partyId)
+model Gstr9Job {
+  id             String       @id @default(uuid()) @db.Char(36)
+  financialYear  Int // 2025 = FY 2025-26
+  gstin          String       @db.VarChar(15)
+  clientId       String?      @db.Char(36)
+  client         Client?      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  partyId        String?      @db.Char(36)
+  party          Gstr9Party?  @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  status         Gstr9Status  @default(pending)
+  assignedToId   String?      @db.Char(36)
+  assignedTo     User?        @relation("Gstr9JobAssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
+  // Aggregate turnover of the whole PAN as confirmed by staff (decides 9C),
+  // and the previous year's AATO (asked by the offline tool)
+  panTurnover    Decimal?     @db.Decimal(15, 2)
+  prevYearAato   Decimal?     @db.Decimal(15, 2)
+  gstr9cMode     Gstr9cMode   @default(optional_not_filing)
+  // The working: books typed, overrides, remarks (lib/gstr9-working.ts).
+  // version goes up on every save; a save on an older version is refused.
+  state          Json?
+  version        Int          @default(0)
+  savedAt        DateTime?
+  savedById      String?      @db.Char(36)
+  savedBy        User?        @relation("Gstr9JobSavedBy", fields: [savedById], references: [id], onDelete: SetNull)
+  remarks        String?      @db.Text
+  // Filing on the portal
+  gstr9Arn       String?      @db.VarChar(20)
+  gstr9FiledOn   DateTime?    @db.Date
+  gstr9cArn      String?      @db.VarChar(20)
+  gstr9cFiledOn  DateTime?    @db.Date
+  // Outside party: its GST password is removed once everything is filed
+  removePassword Boolean      @default(true)
+  // The draft bill raised once everything due is filed
+  billId         String?      @unique @db.Char(36)
+  bill           Bill?        @relation(fields: [billId], references: [id], onDelete: SetNull)
+  createdById    String       @db.Char(36)
+  createdBy      User         @relation("Gstr9JobCreatedBy", fields: [createdById], references: [id])
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  files          Gstr9File[]
+  events         Gstr9Event[]
+
+  @@unique([financialYear, gstin])
+  @@index([clientId])
+  @@index([partyId])
+  @@index([assignedToId])
+}
+
+// A file kept on a job: an outside party's monthly returns, and any job's
+// annual and previous-year files (lib/gstr9.ts FILE_KINDS). A regular
+// client's monthly returns stay in ComplianceDocument and are only read.
+model Gstr9File {
+  id           String    @id @default(uuid()) @db.Char(36)
+  jobId        String    @db.Char(36)
+  job          Gstr9Job  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  kind         String    @db.VarChar(20)
+  // Monthly files: the month (a quarter's last month for quarterly returns)
+  month        DateTime? @db.Date
+  fileName     String    @db.VarChar(150)
+  contentType  String    @db.VarChar(80)
+  storageKey   String    @db.VarChar(200)
+  sha256       String    @db.Char(64)
+  size         Int
+  gzipped      Boolean   @default(false)
+  // Figures read from a return file in the browser (lib/gst-read)
+  gst          Json?
+  uploadedById String?   @db.Char(36)
+  uploadedBy   User?     @relation("Gstr9FileUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime  @default(now())
+
+  @@index([jobId, kind])
+  @@index([storageKey])
+}
+
+// What happened on a job or party, kept for good: every GST password shown,
+// portal login started, status change, filing and bill (docs/GSTR9.md §5)
+model Gstr9Event {
+  id        String      @id @default(uuid()) @db.Char(36)
+  jobId     String?     @db.Char(36)
+  job       Gstr9Job?   @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  partyId   String?     @db.Char(36)
+  party     Gstr9Party? @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  action    String      @db.VarChar(30)
+  note      String?     @db.VarChar(500)
+  userId    String?     @db.Char(36)
+  user      User?       @relation("Gstr9EventBy", fields: [userId], references: [id], onDelete: SetNull)
+  createdAt DateTime    @default(now())
+
+  @@index([jobId, createdAt])
+  @@index([partyId, createdAt])
+}

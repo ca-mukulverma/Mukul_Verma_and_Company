@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { unseal } from "@/lib/secret-box";
 import { gunzipSync } from "zlib";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -189,7 +190,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     }
     const credentials = await prisma.credential.findMany({ where: { id: { in: input.credentialIds }, clientId: client.id }, orderBy: { title: "asc" } });
     if (credentials.length !== new Set(input.credentialIds).size) return notFound("Some logins were not found");
-    logins = credentials.map((c) => ({ title: c.title, username: c.username, password: c.password }));
+    logins = credentials.map((c) => ({ title: c.title, username: c.username, password: unseal(c.password) }));
   }
 
   if ((await emailsSentToday()) >= GMAIL_DAILY_LIMIT) {

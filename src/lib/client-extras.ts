@@ -1,4 +1,5 @@
 import ExcelJS from "exceljs";
+import { seal } from "@/lib/secret-box";
 import { ComplianceFrequency, ObligationKind } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ensureItems, subscriptionInclude, SubscriptionWithRefs, appearsOn, addLinesToOpenItems } from "@/lib/compliance";
@@ -321,7 +322,7 @@ export function extrasWrites(extras: ClientExtras, clientIds: Map<number, string
   const id = (row: number) => clientIds.get(row)!;
   return [
     // The portal section from the login's title (as the app names them on export)
-    prisma.credential.createMany({ data: extras.logins.map((l) => ({ clientId: id(l.clientRow), kind: guessKind(l.value.title), ...l.value })) }),
+    prisma.credential.createMany({ data: extras.logins.map((l) => ({ clientId: id(l.clientRow), kind: guessKind(l.value.title), ...l.value, password: seal(l.value.password) })) }),
     prisma.clientCompliance.createMany({
       data: extras.setups.map((s) => ({ clientId: id(s.clientRow), ...s.value, active: true })),
       skipDuplicates: true,

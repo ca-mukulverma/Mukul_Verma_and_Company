@@ -6,6 +6,7 @@ import { isGstLogin } from "@/lib/gst-portal";
 import { activePortalSettings } from "@/lib/gst-portal-settings";
 import { partyName } from "@/lib/compliance";
 import { gstState } from "@/lib/gst-states";
+import { unseal } from "@/lib/secret-box";
 
 // POST /api/compliance/gst-portal/login { clientId } – what the GST extension
 // needs to open the portal for a client: the active portal settings and the
@@ -47,7 +48,7 @@ export async function POST(request: NextRequest) {
   return NextResponse.json(
     {
       settings: activePortalSettings(),
-      login: login ? { username: login.username, password: login.password } : null,
+      login: login ? { username: login.username, password: unseal(login.password) } : null,
       party: party
         .sort((a, b) => (a.id === mainId ? -1 : b.id === mainId ? 1 : 0))
         .map((r) => ({

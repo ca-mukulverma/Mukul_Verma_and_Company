@@ -2,6 +2,7 @@ import {
   Briefcase,
   CalendarCheck,
   ClipboardList,
+  FileSpreadsheet,
   Fingerprint,
   HelpCircle,
   Landmark,
@@ -63,6 +64,8 @@ export function navGroups(role: string, flags: NavFlags = {}): NavGroup[] {
         { title: "Today", href: "/dashboard/my-work", icon: ListTodo, roles: STAFF_ROLES, shortcut: "m" },
         { title: "Tasks", href: "/dashboard/tasks", icon: ClipboardList, roles: STAFF_ROLES, shortcut: "t" },
         { title: "Compliance", href: "/dashboard/compliance", icon: CalendarCheck, roles: STAFF_ROLES, shortcut: "p" },
+        // Annual GST returns, also for outside parties (docs/GSTR9.md)
+        { title: "GSTR 9 & 9C", href: "/dashboard/gstr9", icon: FileSpreadsheet, roles: STAFF_ROLES, shortcut: "9" },
         // Client WhatsApp groups (docs/WHATSAPP_INTAKE.md)
         { title: "WhatsApp", href: "/dashboard/whatsapp", icon: MessageCircle, roles: STAFF_ROLES, shortcut: "h" },
       ],

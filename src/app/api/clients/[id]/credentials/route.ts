@@ -4,6 +4,7 @@ import { getServerSession } from "next-auth";
 import { authOptions, getSessionUser } from "@/lib/auth";
 import { credentialInput, credentialSelect } from "@/lib/credential-input";
 import { PORTAL_KINDS } from "@/lib/credential-kinds";
+import { seal, unsealPassword } from "@/lib/secret-box";
 
 // GET /api/clients/[id]/credentials – the client's logins, portals first in
 // their order, then other logins by name
@@ -16,7 +17,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   if (!clientId) return NextResponse.json({ error: "Client ID is required" }, { status: 400 });
 
   try {
-    const credentials = await prisma.credential.findMany({ where: { clientId }, select: credentialSelect, orderBy: [{ title: "asc" }, { createdAt: "asc" }] });
+    const credentials = (await prisma.credential.findMany({ where: { clientId }, select: credentialSelect, orderBy: [{ title: "asc" }, { createdAt: "asc" }] })).map(unsealPassword);
     const order = (kind: string) => {
       const i = (PORTAL_KINDS as readonly string[]).indexOf(kind);
       return i < 0 ? PORTAL_KINDS.length : i;
@@ -42,8 +43,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   try {
     const client = await prisma.client.findUnique({ where: { id: clientId }, select: { id: true } });
     if (!client) return NextResponse.json({ error: "Client not found" }, { status: 404 });
-    const created = await prisma.credential.create({ data: { ...parsed.data, clientId, updatedById: user.id }, select: credentialSelect });
-    return NextResponse.json(created);
+    const created = await prisma.credential.create({ data: { ...parsed.data, password: seal(parsed.data.password), clientId, updatedById: user.id }, select: credentialSelect });
+    return NextResponse.json(unsealPassword(created));
   } catch (error) {
     console.error("Error adding credential:", error instanceof Error ? error.message : error);
     return NextResponse.json({ error: "Failed to add credential" }, { status: 500 });

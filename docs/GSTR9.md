@@ -496,6 +496,42 @@ tests for the calculations (rate-wise tax check, 4N / 5N, 6J, 8D, specified
 period cut-off, 9C differences); the existing extension e2e test covers
 downloads.
 
+### Progress (first pull request)
+
+Built: stages 1, 2, 5 and 6, and most of 3 and 4.
+
+- **Stage 1**: `src/lib/secret-box.ts` (AES-256-GCM, key in `CREDENTIALS_KEY`);
+  client logins and party passwords are saved encrypted; old plain passwords
+  still work and are encrypted by `scripts/encrypt-credentials.mjs` (run once
+  after the key is set on the server). Party password views and portal logins
+  are logged (`Gstr9Event`).
+- **Stage 2**: menu item *GSTR 9 & 9C* (shortcut G 9), `/dashboard/gstr9`
+  list with stages, *New GSTR-9* (regular client, saved party, new party;
+  a client's GSTIN can't be added again as a party), assignment, status,
+  turnover and the 9C setting (compulsory above ₹5 crore).
+- **Stage 3**: the year's periods with their files and figures. Regular
+  clients use their Compliance files; outside parties' files are kept on the
+  job (`Gstr9File`), uploaded (each read and placed in its month) or fetched
+  by the extension through the same download queue (its own login route and
+  save). Annual files: upload slots. *Not yet*: the months April – October of
+  the next year in the grid (tables 10–14 and 8C are typed for now); the
+  GSTR-1 JSON for parties (asked for and collected later on the portal: the
+  PDF is used, so the JSON shows as missing).
+- **Stage 4**: books typed month by month; differences GSTR-1 / 3B / books,
+  ITC 3B / 2B / books, RCM. *Not yet*: rate-wise sheets (§7.4) and the HSN
+  summary.
+- **Stage 5**: tables 4–16 in the portal's layout (`src/lib/gstr9-working.ts`,
+  rows as data): returns' figures can be changed (marked, with a reset),
+  typed rows, worked-out totals, checks (6J nil, 8D, 4B CGST = SGST, missing
+  returns, turnover vs books). Excel: Summary, GSTR-9, returns month-wise,
+  books, differences. Saving checks the version, so two people can't
+  overwrite each other silently.
+- **Stage 6**: ARN and date; once everything due is filed one draft MVC bill
+  goes to billing (to the client, or "Other" to the party), the billing
+  managers are told, the party's password is removed if ticked. A party's
+  connector or own Tally ledger is used at final approval.
+- **Tests**: `node --test tests/gstr9/*.test.mjs`.
+
 ## 17. Risks and open questions
 
 - **Time**: the season is short; stages 1–6 must stay small. If needed, the
