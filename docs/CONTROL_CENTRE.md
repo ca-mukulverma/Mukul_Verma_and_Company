@@ -76,11 +76,22 @@ two endpoints with its key (`Authorization: Bearer mvcd_…`):
 | `POST /api/desk/support` | Settings → Send support file to MVC | a logs zip (≤ 10 MB) + a note |
 | `POST /api/desk/suspense` | Desk 1.4.1+: each day a suspense message is made, and at the contacts if the list changed | the bank entries waiting for the client + the client's ledgers by kind; answers the phone link |
 | `GET /api/desk/suspense/answers`, `POST /api/desk/suspense/ack` | at every contact, and Suspense → Get phone answers now | what the client answered on the phone link; the Desk confirms what it saved |
+| `POST /api/desk/login` | SG Desk 1.3.1+: at every start / sign-in | `{ login, password }` → `{ ok, name, role: staff\|admin }`; wrong → `{ ok: false, error }` (8 wrong tries per ID → 15 minutes wait) |
 | `GET /api/desk/gst2b` (`?id=`) | GST working → Get 2B from MV Company app | the GSTR-2B JSON files kept for the linked portal client (Compliance), and one file |
 
 If the PC is off or offline at a time, it does not retry until the next time;
 missed days' reports go at the next time (up to 7 days back). Saturday/Sunday
 are reported only if something was done.
+
+## Sign-in IDs (SG Desk 1.3.1)
+
+SG Desk asks for an ID and password before it opens. Admin makes them under **Clients → (an SG Desk client) →
+Sign-in IDs**: ID, name, password, **Staff** or **Admin** (an Admin ID can also "Clean the app fully" on that PC).
+New password / make staff or admin / switch off are on the same row; every change is in the client's events.
+An MVC **Admin** of this website can sign in on any desk with their own email and password (as admin).
+Passwords are stored as bcrypt hashes (table `DeskUser`). The PC keeps the last password that worked (as a hash) so
+staff can still sign in when the internet is down; a password changed or switched off here stops working at the next
+sign-in that reaches the website.
 
 ## Neon cost
 

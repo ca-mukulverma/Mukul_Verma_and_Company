@@ -14,6 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiErrorMessage } from "@/components/billing/bill-types";
 import { SupportTab, UpdatesTab } from "@/components/admin/control-centre-updates";
 import { DownloadLinksTab } from "@/components/admin/control-centre-links";
+import { DeskLogins } from "@/components/admin/control-centre-logins";
 
 // Admin → Control Centre (docs/CONTROL_CENTRE.md): the desktop software
 // installed at clients (Gudakesa Desk, SG Desk …), the rules published to them
@@ -246,6 +247,7 @@ function ClientsTab() {
                     >
                       <Power className="mr-1 h-4 w-4" /> {d.active ? "Switch off" : "Switch on"}
                     </Button>
+                    {d.app === "SG_DESK" && <DeskLogins deskId={d.id} name={d.name} />}
                   </div>
                   {d.events.length > 0 && (
                     <div className="text-xs text-muted-foreground">

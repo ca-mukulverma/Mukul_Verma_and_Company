@@ -1539,8 +1539,28 @@ model DeskClient {
   reports        DeskDailyReport[]
   events         DeskEvent[]
   supportFiles   DeskSupportFile[]
+  users          DeskUser[]
 
   @@index([clientId])
+}
+
+// A person at a Desk client who signs in to the desktop software (SG Desk) with an ID and password made here.
+// MVC Admin users of this website can also sign in on any desk with their own email and password (as admin).
+model DeskUser {
+  id           String     @id @default(uuid()) @db.Char(36)
+  deskClientId String     @db.Char(36)
+  deskClient   DeskClient @relation(fields: [deskClientId], references: [id], onDelete: Cascade)
+  login        String     @db.VarChar(30) // lower case, e.g. "ramesh"
+  name         String     @db.VarChar(60)
+  password     String     @db.VarChar(100) // bcrypt hash
+  role         String     @default("STAFF") @db.VarChar(10) // STAFF | ADMIN (admin: may clean the app fully)
+  active       Boolean    @default(true)
+  lastLoginAt  DateTime?
+  createdBy    String?    @db.VarChar(60)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@unique([deskClientId, login])
 }
 
 // A rate / limit / slab with the date it applies from
