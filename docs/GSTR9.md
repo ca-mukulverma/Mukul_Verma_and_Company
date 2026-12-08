@@ -251,8 +251,9 @@ Positive / negative meaning is shown on each difference, as in the working
 
 ### 7.3 Books (typed)
 
-Month-wise, in the working's layout (*BOOKS - SALES*, *BOOKS - CDNR*,
-*BOOKS ITC*):
+Month-wise (default) or **once for the year** (a toggle on the Books tab; it
+asks before switching), in the working's layout (*BOOKS - SALES*,
+*BOOKS - CDNR*, *BOOKS ITC*):
 
 - sales and CDNR: B2B, B2C, tax-free/exempt, by rate (taxable value, IGST,
   CGST, SGST);
@@ -262,6 +263,12 @@ Typing helps: SGST copies CGST unless changed; paste a block straight from
 Excel (rows × columns) into the grid; totals and the tax-at-rate check show as
 you type.
 
+**Books by rate** (needed for 9C table 9): per month (or for the year) either
+tick **Same as GSTR-1** (not the default: only where the turnover fully
+matches, to save typing twice; a check warns if the totals then differ) or
+type the rates (start from GSTR-1's and change). Filled from Tally (§7.5)
+they come in by rate already.
+
 ### 7.4 Tax rates
 
 FY 2025-26 straddles the rate change of **22 September 2025** (new **40%**
@@ -269,6 +276,59 @@ rate). The working's blocks (5%, 12%, 18%, 28%, 3%) are not enough. Rates used
 everywhere (rate-wise, HSN, 9C table 9 / 11, Part V) are the 9C tool's list:
 **5%, 6%, 12%, 18%, 28%, 40%, 3%, 0.25%, 0.10%, Others**, each with an RCM
 line where the form has one. A rate block with no figures is hidden.
+
+### 7.5 Books from Tally, rate-wise, HSN and next year
+
+**Read the JSONs** (Rate-wise & HSN tab, a button): the server reads every
+stored GSTR-1 / 1A / 2B JSON of the year and of the next year up to the
+October return (`src/lib/gstr9-detail-server.ts`, `src/lib/gst-read/detail.ts`)
+into a register of documents: a later return or amendment replaces the
+earlier one. Kept on the job (`Gstr9Job.detail`; the documents themselves in
+storage, `gstr9/{job}/detail-docs.json.gz`). From it:
+
+- **Rate-wise** GSTR-1 as filed in the year and as corrected up to October;
+  books by rate beside it; tax-at-rate check; differences of ₹10 or less are
+  round off.
+- **Table 17 (HSN)** from GSTR-1's table 12, corrected by staff (adjust to
+  the books' rate figures, add a line, reset); checks: 6 digits above ₹5 crore
+  AATO else 4, UQC, tax at rate, CGST = SGST. Copy as TSV for the offline tool.
+- **9C table 9** by rate from the books (P, Q, R).
+- **Next year** tab: tables 10 / 11 from the changes in Apr–Oct GSTR-1;
+  2B documents of the year in next year's 2B, ticked when claimed (8C / 13);
+  earlier years' documents in this year's 2B, ticked (6A1); later-dated
+  documents listed. Missing Apr–Oct files are shown with a download (2B;
+  parties' GSTR-1 JSON is uploaded by hand).
+
+**Books from Tally** tab (`src/lib/gstr9-books.ts`, `src/components/gstr9/tally-*.tsx`):
+
+1. **Read a Tally company**: on the PC where TallyPrime has it open, with the
+   Tally extension **1.4.0** or later (masters, then vouchers month by month;
+   can be stopped), or an XML exported by hand (Day Book + All Masters).
+   Saved as one file on the job (kind *Books from Tally*). One line per Tally
+   company: several Tallys for one GSTIN are several lines; a company with
+   several GSTINs takes *only this GSTIN's* vouchers or chosen voucher types.
+   Reading again replaces the company's file and keeps its mapping.
+2. **Mapping** (per company): what each ledger is for GST (sales by rate,
+   export, exempt / nil / non-GST, output CGST / SGST / IGST / cess with the
+   whole GST rate if kept rate-wise, input tax, RCM, purchases of goods /
+   services, capital goods, blocked 17(5), branch transfer, not for GST).
+   Claude proposes it without an API: **download the file for Claude**, give
+   it to Claude with the **prompt** shown, bring back Claude's
+   `mapping.json` (upload or paste); staff check and change it, then save.
+   No fixed rules. The client's name goes in the file for Claude only.
+3. **Worked out**: month by month (sales, notes, exempt, ITC, RCM), by rate,
+   ITC by type (6B), HSN from stock items where stock is kept; unmapped
+   ledgers and vouchers to look at (tax matching no rate, tax with no sale,
+   ITC on blocked items). Each month opens to its vouchers, each voucher to
+   its ledger lines with their mapping. The rate per voucher comes from the
+   sales ledger's rate, else from rate-wise tax ledgers, else from tax ÷ value.
+4. **Fill the Books tab with these** (asks before replacing typed books):
+   the months and their rates; the Books tab says it was filled from Tally.
+5. **Match** invoice by invoice: B2B sales and notes with GSTR-1 as
+   corrected (party GSTIN + number); ITC with the year's 2B (supplier GSTIN +
+   bill number). Each difference gets a reason, a note, the person it is
+   given to and done; kept with the working.
+
 
 ## 8. GSTR-9 screen (portal layout)
 
@@ -531,6 +591,17 @@ Built: stages 1, 2, 5 and 6, and most of 3 and 4.
   managers are told, the party's password is removed if ticked. A party's
   connector or own Tally ledger is used at final approval.
 - **Tests**: `node --test tests/gstr9/*.test.mjs`.
+
+### Progress (books, rate-wise and HSN)
+
+- Books once for the year or month by month; books by rate with *Same as
+  GSTR-1* per period; full JSON read (year + next year to October): rate-wise,
+  table 17, 9C table 9, tables 6A1 / 8C / 10 / 11 / 13 worked out; books from
+  Tally (extension 1.4.0 or XML) with Claude's mapping by file, drill-down
+  and invoice matching with reasons and assignment (§7.5). Migration
+  `20261208100000_gstr9_detail_books` (detail, books on the job).
+- *Not yet*: Excel sheets for rate-wise / HSN / next year; audited figures
+  are checked by hand.
 
 ## 17. Risks and open questions
 

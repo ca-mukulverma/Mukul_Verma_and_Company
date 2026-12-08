@@ -164,7 +164,7 @@ to refresh first, or to confirm.
 ## How the data gets here
 
 Each firm's Tally PC sends that firm's data. The **MV Company Tally** Chrome
-extension (`public/tally-extension`, **version 1.3.1** or later, the same one
+extension (`public/tally-extension`, **version 1.3.1** or later (1.4.0 also reads books for GSTR-9), the same one
 used to send bills into Tally) does this:
 
 - **at 11:30 am, 1:00 pm, 4:00 pm and 7:00 pm IST**. If the PC was off at

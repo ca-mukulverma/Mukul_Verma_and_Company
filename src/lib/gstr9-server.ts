@@ -10,6 +10,8 @@ import type { DocRead, PeriodResult } from "@/lib/gst-read/working";
 import { buildPartyPeriods, year2b, yearReturns } from "@/lib/gstr9-working";
 import { allFiled, allMonths, billDescription, FILE_KINDS, files9c, fyLabel, isMonthlyKind, stageOf, type Gstr9FileKind } from "@/lib/gstr9";
 import { defaultBillType, getBillingManagerIds, notifyBillingUsers } from "@/lib/billing";
+import { readDetail } from "@/lib/gstr9-detail";
+import { readJobBooks } from "@/lib/gstr9-books";
 
 // GSTR 9 & 9C on the server (docs/GSTR9.md): loading jobs and the returns
 // their working is built from. Regular clients' returns come from their
@@ -123,6 +125,8 @@ export async function loadJob(id: string) {
       ...jobListSelect,
       prevYearAato: true,
       state: true,
+      detail: true,
+      books: true,
       version: true,
       savedBy: { select: { name: true } },
       removePassword: true,
@@ -169,6 +173,8 @@ export async function loadJob(id: string) {
     prevYearAato: num(job.prevYearAato),
     state: job.state,
     version: job.version,
+    detail: readDetail(job.detail),
+    books: readJobBooks(job.books),
     savedBy: job.savedBy?.name ?? null,
     removePassword: job.removePassword,
     createdAt: job.createdAt.toISOString(),
@@ -294,12 +300,14 @@ export const gstr9FileSchema = z
       .nullable(),
     fileName: z.string().trim().min(1).max(150),
     contentType: z.enum(ALLOWED_TYPES as [string, ...string[]], { errorMap: () => ({ message: "Upload a PDF, JSON, Excel, CSV, ZIP or image file" }) }),
-    size: z.number().int().positive().max(MAX_DOCUMENT_BYTES, "The file is larger than 15 MB"),
+    // Books from Tally may be larger (checked below)
+    size: z.number().int().positive().max(80 * 1024 * 1024, "The file is larger than 80 MB"),
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
     gzipped: z.boolean(),
     gst: gstReadSchema.optional().nullable(),
   })
-  .refine((f) => !isMonthlyKind(f.kind) || !!f.month || !!f.gst, "Choose the month of the return");
+  .refine((f) => !isMonthlyKind(f.kind) || !!f.month || !!f.gst, "Choose the month of the return")
+  .refine((f) => f.kind === "TALLY_BOOKS" || f.size <= MAX_DOCUMENT_BYTES, "The file is larger than 15 MB");
 
 // Whether a file may go on this job; null when it may
 export async function gstr9FileProblem(

@@ -20,6 +20,10 @@ interface Answer {
 
 let counter = 0;
 
+export function askTallyExtension<T extends object = Answer>(message: Record<string, unknown>, timeoutMs: number): Promise<T & Answer> {
+  return ask(message, timeoutMs) as Promise<T & Answer>;
+}
+
 function ask(message: Record<string, unknown>, timeoutMs: number): Promise<Answer> {
   const id = `${Date.now()}-${++counter}`;
   return new Promise((resolve) => {
@@ -75,12 +79,17 @@ export const tallyStatus = () => ask({ type: "tally-status" }, 20_000);
 // sales ledgers' lines (Sales page) from 1.3.0, and checks in once a minute
 // for all its firms in one request from 1.3.1
 export const SYNC_EXTENSION_VERSION = "1.3.1";
-export function extensionCanSync(version: string | null) {
+// Reading a company's books for GSTR-9 from 1.4.0; the latest version
+export const BOOKS_EXTENSION_VERSION = "1.4.0";
+export const LATEST_EXTENSION_VERSION = BOOKS_EXTENSION_VERSION;
+function atLeast(version: string | null, wanted: string) {
   if (!version) return false;
-  const [a = 0, b = 0] = version.split(".").map(Number);
-  const [x, y] = SYNC_EXTENSION_VERSION.split(".").map(Number);
-  return a > x || (a === x && b >= y);
+  const [a = 0, b = 0, c = 0] = version.split(".").map(Number);
+  const [x, y, z] = wanted.split(".").map(Number);
+  return a !== x ? a > x : b !== y ? b > y : c >= z;
 }
+export const extensionCanSync = (version: string | null) => atLeast(version, SYNC_EXTENSION_VERSION);
+export const extensionCanReadBooks = (version: string | null) => atLeast(version, BOOKS_EXTENSION_VERSION);
 
 export interface SyncFirmInfo {
   company: string;

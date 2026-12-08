@@ -103,7 +103,9 @@ export function billDescription(fy: number, with9c: boolean) {
 export const MONTHLY_KINDS = ["GSTR1_JSON", "GSTR1_PDF", "GSTR1A_PDF", "GSTR1A_JSON", "GSTR3B_PDF", "GSTR3B_JSON", "GSTR2B_JSON", "GSTR2B_OTHER"] as const;
 // Files for the year (§6.5)
 export const ANNUAL_KINDS = ["R9_PORTAL_JSON", "R9_SYSTEM_PDF", "TABLE_8A", "PREV_R9_PDF", "PREV_R9C_PDF", "FILED_R9_PDF", "FILED_R9C_PDF", "OTHER"] as const;
-export const FILE_KINDS = [...MONTHLY_KINDS, ...ANNUAL_KINDS] as const;
+// The books read from a Tally company (lib/gstr9-books.ts), one file each
+export const BOOKS_KIND = "TALLY_BOOKS" as const;
+export const FILE_KINDS = [...MONTHLY_KINDS, ...ANNUAL_KINDS, BOOKS_KIND] as const;
 export type Gstr9FileKind = (typeof FILE_KINDS)[number];
 
 export const FILE_KIND_LABELS: Record<Gstr9FileKind, string> = {
@@ -123,6 +125,7 @@ export const FILE_KIND_LABELS: Record<Gstr9FileKind, string> = {
   FILED_R9_PDF: "Filed GSTR-9 (this year)",
   FILED_R9C_PDF: "Filed GSTR-9C (this year)",
   OTHER: "Other file",
+  TALLY_BOOKS: "Books from Tally",
 };
 
 export const isMonthlyKind = (kind: string) => (MONTHLY_KINDS as readonly string[]).includes(kind);

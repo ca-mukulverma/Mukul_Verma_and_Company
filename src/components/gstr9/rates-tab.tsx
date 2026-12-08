@@ -1,0 +1,399 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { toast } from "sonner";
+import { ClipboardCopy, Loader2, Plus, RefreshCw, RotateCcw, Trash2, Wand2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { addHeads, Heads, totalTax } from "@/lib/gst-read/types";
+import { monthLabel } from "@/lib/gst-read/working";
+import { adjustHsn, hsnChecks, hsnToTsv, r9cTable9, rateRows, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
+import { netOf, rateLabel, ROUND_OFF, sortRateKeys } from "@/lib/gstr9-rates";
+import type { BooksYear, RowResult, WorkingState } from "@/lib/gstr9-working";
+import type { RateTable } from "@/lib/gstr9-rates";
+import { cn } from "@/lib/utils";
+import { AmountInput, money } from "./cells";
+
+// Rate-wise sales and HSN (docs/GSTR9.md §7.1, §7.4, §8 table 17, §9 table
+// 9): GSTR-1 read invoice by invoice against the books and the HSN summary.
+
+const tax = (h: Heads | null | undefined) => (h ? totalTax(h) : null);
+const big = (n: number | null | undefined) => n != null && Math.abs(n) > ROUND_OFF;
+
+function Pair({ h, diff }: { h: Heads | null | undefined; diff?: boolean }) {
+  if (!h) return <td colSpan={2} className="border-l px-2 py-0.5 text-center text-muted-foreground">—</td>;
+  return (
+    <>
+      <td className={cn("border-l px-2 py-0.5 text-right tabular-nums", diff && big(h.taxable) && "font-semibold text-red-700 dark:text-red-400")}>{money(h.taxable)}</td>
+      <td className={cn("px-2 py-0.5 text-right tabular-nums", diff && big(tax(h)) && "font-semibold text-red-700 dark:text-red-400")}>{money(tax(h))}</td>
+    </>
+  );
+}
+
+export function RatesTab({
+  detail,
+  months,
+  state,
+  onChange,
+  booksRates,
+  books,
+  values,
+  aato,
+  readOnly,
+  onRead,
+  reading,
+}: {
+  detail: JobDetail | null;
+  months: string[];
+  state: WorkingState;
+  onChange: (next: WorkingState) => void;
+  booksRates: RateTable | null;
+  books: BooksYear;
+  values: Map<string, RowResult>;
+  aato: number | null;
+  readOnly: boolean;
+  onRead: () => void;
+  reading: boolean;
+}) {
+  const hsnLines: Hsn17Line[] = useMemo(() => state.hsn ?? detail?.gstr1.hsn ?? [], [state.hsn, detail]);
+  const rows = useMemo(() => rateRows(detail, booksRates, hsnLines), [detail, booksRates, hsnLines]);
+  const checks = useMemo(() => hsnChecks(hsnLines, aato, rows), [hsnLines, aato, rows]);
+  const [rate, setRate] = useState<string>("");
+  const monthKeys = sortRateKeys(months.flatMap((m) => Object.keys(detail?.gstr1.ratesByMonth[m] ?? {})));
+  const shownRate = rate || monthKeys[0] || "";
+
+  const setHsn = (next: Hsn17Line[] | null) => onChange({ ...state, hsn: next });
+  const editLine = (i: number, patch: Partial<Hsn17Line>) => setHsn(hsnLines.map((l, n) => (n === i ? { ...l, ...patch } : l)));
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(hsnToTsv(hsnLines));
+      toast.success("Table 17 copied: paste it into the offline tool's HSN sheet (first cell of the first row)");
+    } catch {
+      toast.error("The browser didn't allow copying");
+    }
+  };
+
+  const totalRow = (pick: (r: (typeof rows)[number]) => Heads | null) => {
+    const list = rows.map(pick);
+    return list.every((x) => x === null) ? null : addHeads(...list);
+  };
+
+  const t9 = r9cTable9(booksRates, books.total.rcm);
+  const p = addHeads(...t9.map((r) => r.books));
+  const paid = (code: string) => {
+    const v = values.get(code)?.value ?? {};
+    const sum = (v.cash ?? 0) + (v.itc ?? 0);
+    return sum || v.payable || 0;
+  };
+  const q: Heads = { taxable: 0, igst: paid("9-IGST"), cgst: paid("9-CGST"), sgst: paid("9-SGST"), cess: paid("9-CESS") };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3 rounded-md border p-3">
+        <div className="space-y-1 text-sm">
+          <div className="font-semibold">GSTR-1 and GSTR-2B read invoice by invoice</div>
+          {detail ? (
+            <div className="space-y-0.5 text-xs text-muted-foreground">
+              <div>
+                Read {new Date(detail.builtAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} by {detail.builtBy}: {detail.files.sales} GSTR-1 / 1A and {detail.files.twoB} GSTR-2B JSON files (the year and April – October next year).
+              </div>
+              {detail.gstr1.missing.length > 0 && <div className="text-amber-700 dark:text-amber-400">No GSTR-1 JSON for {detail.gstr1.missing.map(monthLabel).join(", ")}: download them (Returns tab) and read again.</div>}
+              {detail.errors.map((e) => (
+                <div key={e} className="text-red-700 dark:text-red-400">
+                  {e}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">Not read yet. Every GSTR-1 / 1A and 2B JSON saved for the year and April – October next year is read: rate-wise sales, HSN, and the next year&apos;s items (tables 10, 11, 8C).</p>
+          )}
+        </div>
+        <Button onClick={onRead} disabled={reading}>
+          {reading ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-1 h-4 w-4" />}
+          {detail ? "Read the JSONs again" : "Read the JSONs"}
+        </Button>
+      </div>
+
+      {/* Rate-wise (RATE WISE DETAILS OF SALES) */}
+      <div className="overflow-x-auto rounded-md border">
+        <div className="border-b bg-muted/50 px-3 py-2">
+          <div className="text-sm font-semibold">Sales by rate: GSTR-1, books and HSN</div>
+          <div className="text-xs text-muted-foreground">
+            Net of credit and debit notes. GSTR-1 with next year: invoices of the year as corrected in April – October next year (compare with the books). HSN is compared with GSTR-1 as filed in the year. Red: more than ₹{ROUND_OFF} apart.
+          </div>
+        </div>
+        <table className="text-xs">
+          <thead>
+            <tr className="border-b text-muted-foreground">
+              <th rowSpan={2} className="px-2 py-1 text-left font-medium">Rate</th>
+              {["GSTR-1 as filed", "GSTR-1 with next year", "Books", "Books – GSTR-1", "HSN (table 17)", "HSN – GSTR-1 as filed"].map((h) => (
+                <th key={h} colSpan={2} className="border-l px-2 py-1 text-center font-medium">
+                  {h}
+                </th>
+              ))}
+              <th rowSpan={2} className="border-l px-2 py-1 text-right font-medium" title="Tax at the rate on GSTR-1's taxable value, less the tax charged">
+                Tax at rate – charged
+              </th>
+              {!readOnly && <th rowSpan={2} />}
+            </tr>
+            <tr className="border-b text-muted-foreground">
+              {Array.from({ length: 6 }).flatMap((_, i) => [
+                <th key={`t${i}`} className="border-l px-2 py-0.5 text-right font-normal">
+                  Taxable
+                </th>,
+                <th key={`x${i}`} className="px-2 py-0.5 text-right font-normal">
+                  Tax
+                </th>,
+              ])}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key} className="border-b">
+                <td className="whitespace-nowrap px-2 py-0.5 font-medium">{rateLabel(r.key)}</td>
+                <Pair h={r.asFiled} />
+                <Pair h={r.corrected} />
+                <Pair h={r.books} />
+                <Pair h={r.booksDiff} diff />
+                <Pair h={r.hsn} />
+                <Pair h={r.hsnDiff} diff />
+                <td className={cn("border-l px-2 py-0.5 text-right tabular-nums", big(r.taxCheck) && "font-semibold text-red-700 dark:text-red-400")}>{r.taxCheck == null ? "" : money(r.taxCheck)}</td>
+                {!readOnly && (
+                  <td className="px-1">
+                    {r.hsnDiff && (Math.abs(r.hsnDiff.taxable) >= 1 || Math.abs(totalTax(r.hsnDiff)) >= 1) && (
+                      <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setHsn(adjustHsn(hsnLines, r.key, r.hsnDiff!))} title="Put the difference into the largest HSN of this rate">
+                        <Wand2 className="mr-1 h-3 w-3" /> Adjust HSN
+                      </Button>
+                    )}
+                  </td>
+                )}
+              </tr>
+            ))}
+            <tr className="bg-muted/40 font-semibold">
+              <td className="px-2 py-1">Total</td>
+              <Pair h={totalRow((r) => r.asFiled)} />
+              <Pair h={totalRow((r) => r.corrected)} />
+              <Pair h={totalRow((r) => r.books)} />
+              <Pair h={totalRow((r) => r.booksDiff)} diff />
+              <Pair h={totalRow((r) => r.hsn)} />
+              <Pair h={totalRow((r) => r.hsnDiff)} diff />
+              <td className="border-l" />
+              {!readOnly && <td />}
+            </tr>
+          </tbody>
+        </table>
+        {!booksRates && <p className="px-3 py-2 text-xs text-muted-foreground">Books by rate are not given yet: Books tab → &quot;By rate&quot; (same as GSTR-1, or typed), or the books from Tally.</p>}
+      </div>
+
+      {/* One rate, month by month */}
+      {detail && monthKeys.length > 0 && (
+        <div className="overflow-x-auto rounded-md border">
+          <div className="flex flex-wrap items-center gap-2 border-b bg-muted/50 px-3 py-2">
+            <span className="text-sm font-semibold">Month by month at</span>
+            <Select value={shownRate} onValueChange={setRate}>
+              <SelectTrigger className="h-7 w-56 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {monthKeys.map((k) => (
+                  <SelectItem key={k} value={k}>
+                    {rateLabel(k)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <span className="text-xs text-muted-foreground">by the month of the invoice; books where given by month</span>
+          </div>
+          <table className="text-xs">
+            <thead>
+              <tr className="border-b text-muted-foreground">
+                <th className="px-2 py-1 text-left font-medium">Month</th>
+                {["GSTR-1 with next year", "Books", "Books – GSTR-1"].map((h) => (
+                  <th key={h} colSpan={2} className="border-l px-2 py-1 text-center font-medium">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {months.map((m) => {
+                const g = netOf(detail.gstr1.ratesByMonth[m]?.[shownRate]);
+                const bRates = state.booksMode === "yearly" ? null : state.bookRates?.[m];
+                const b = bRates ? (bRates.same ? g : bRates.rates ? netOf(bRates.rates[shownRate]) : null) : null;
+                return (
+                  <tr key={m} className="border-b">
+                    <td className="px-2 py-0.5 font-medium">{monthLabel(m)}</td>
+                    <Pair h={g} />
+                    <Pair h={b} />
+                    <Pair h={b ? { taxable: b.taxable - g.taxable, igst: b.igst - g.igst, cgst: b.cgst - g.cgst, sgst: b.sgst - g.sgst, cess: b.cess - g.cess } : null} diff />
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Table 17 */}
+      <div className="space-y-2 rounded-md border">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/50 px-3 py-2">
+          <div>
+            <div className="text-sm font-semibold">GSTR-9 table 17: HSN summary of outward supplies</div>
+            <div className="text-xs text-muted-foreground">
+              {state.hsn ? "Corrected by staff (the GSTR-1 HSN summary was the start)." : "GSTR-1 table 12 of the year (with 1A), merged by HSN, rate and UQC."} {hsnLines.length} line{hsnLines.length === 1 ? "" : "s"}.
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={copy} disabled={!hsnLines.length}>
+              <ClipboardCopy className="mr-1 h-3.5 w-3.5" /> Copy for the offline tool
+            </Button>
+            {!readOnly && (
+              <>
+                <Button size="sm" variant="outline" onClick={() => setHsn([...hsnLines, { hsn: "", desc: "", uqc: "NA", qty: 0, rate: "18", taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 }])}>
+                  <Plus className="mr-1 h-3.5 w-3.5" /> Line
+                </Button>
+                {state.hsn && (
+                  <Button size="sm" variant="ghost" onClick={() => confirm("Go back to GSTR-1's HSN summary? The corrections are lost.") && setHsn(null)}>
+                    <RotateCcw className="mr-1 h-3.5 w-3.5" /> GSTR-1&apos;s
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+        {checks.length > 0 && (
+          <ul className="space-y-0.5 px-3 text-xs">
+            {checks.slice(0, 30).map((c, i) => (
+              <li key={i} className={c.level === "error" ? "text-red-700 dark:text-red-400" : "text-amber-700 dark:text-amber-400"}>
+                {c.text}
+              </li>
+            ))}
+            {checks.length > 30 && <li className="text-muted-foreground">…and {checks.length - 30} more</li>}
+          </ul>
+        )}
+        <div className="max-h-[32rem] overflow-auto">
+          <table className="text-xs">
+            <thead className="sticky top-0 z-10 bg-background">
+              <tr className="border-b text-muted-foreground">
+                {["HSN", "Description", "UQC", "Quantity", "Taxable value", "Conc.", "Rate %", "IGST", "CGST", "SGST", "Cess", ""].map((h) => (
+                  <th key={h} className="px-1 py-1 text-left font-medium">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {hsnLines.map((l, i) => {
+                const flagged = checks.some((c) => c.index === i);
+                const text = (k: "hsn" | "desc" | "uqc" | "rate", w: string) => (
+                  <input
+                    disabled={readOnly}
+                    defaultValue={l[k]}
+                    key={`${k}-${i}-${l[k]}`}
+                    onBlur={(e) => e.target.value.trim() !== l[k] && editLine(i, { [k]: k === "uqc" ? e.target.value.trim().toUpperCase() : e.target.value.trim() })}
+                    className={cn("h-7 rounded border border-input bg-background px-1.5 text-xs", w)}
+                  />
+                );
+                const amt = (k: "qty" | "taxable" | "igst" | "cgst" | "sgst" | "cess") => (
+                  <AmountInput value={l[k]} disabled={readOnly} onCommit={(n) => editLine(i, { [k]: n ?? 0 })} className="min-w-[6rem]" />
+                );
+                return (
+                  <tr key={i} className={cn("border-b", flagged && "bg-amber-50/60 dark:bg-amber-950/20")}>
+                    <td className="px-1 py-0.5">{text("hsn", "w-24")}</td>
+                    <td className="px-1 py-0.5">{text("desc", "w-48")}</td>
+                    <td className="px-1 py-0.5">{text("uqc", "w-16")}</td>
+                    <td className="px-1 py-0.5">{amt("qty")}</td>
+                    <td className="px-1 py-0.5">{amt("taxable")}</td>
+                    <td className="px-1 py-0.5 text-center">
+                      <input type="checkbox" disabled={readOnly} checked={!!l.conc} onChange={(e) => editLine(i, { conc: e.target.checked })} />
+                    </td>
+                    <td className="px-1 py-0.5">{text("rate", "w-14")}</td>
+                    <td className="px-1 py-0.5">{amt("igst")}</td>
+                    <td className="px-1 py-0.5">{amt("cgst")}</td>
+                    <td className="px-1 py-0.5">{amt("sgst")}</td>
+                    <td className="px-1 py-0.5">{amt("cess")}</td>
+                    <td className="px-1">
+                      {!readOnly && (
+                        <button className="text-muted-foreground hover:text-red-600" onClick={() => setHsn(hsnLines.filter((_, n) => n !== i))} title="Remove the line">
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              {hsnLines.length > 0 && (
+                <tr className="bg-muted/40 font-semibold">
+                  <td colSpan={4} className="px-2 py-1">
+                    Total
+                  </td>
+                  <td className="px-2 py-1 text-right tabular-nums">{money(hsnLines.reduce((s, l) => s + l.taxable, 0))}</td>
+                  <td colSpan={2} />
+                  <td className="px-2 py-1 text-right tabular-nums">{money(hsnLines.reduce((s, l) => s + l.igst, 0))}</td>
+                  <td className="px-2 py-1 text-right tabular-nums">{money(hsnLines.reduce((s, l) => s + l.cgst, 0))}</td>
+                  <td className="px-2 py-1 text-right tabular-nums">{money(hsnLines.reduce((s, l) => s + l.sgst, 0))}</td>
+                  <td className="px-2 py-1 text-right tabular-nums">{money(hsnLines.reduce((s, l) => s + l.cess, 0))}</td>
+                  <td />
+                </tr>
+              )}
+            </tbody>
+          </table>
+          {!hsnLines.length && <p className="px-3 py-3 text-xs text-muted-foreground">No HSN yet: read the JSONs, or add the lines.</p>}
+        </div>
+      </div>
+
+      {/* 9C table 9 */}
+      <div className="overflow-x-auto rounded-md border">
+        <div className="border-b bg-muted/50 px-3 py-2">
+          <div className="text-sm font-semibold">GSTR-9C table 9: tax payable rate-wise as per the books</div>
+          <div className="text-xs text-muted-foreground">From the books by rate (net of notes). Q is the tax paid as declared in GSTR-9 table 9 (cash + ITC, or payable where not typed). R = P – Q goes to table 10 / 11 with its reasons.</div>
+        </div>
+        <table className="text-xs">
+          <thead>
+            <tr className="border-b text-muted-foreground">
+              {["", "Rate", "Taxable value", "Central tax", "State / UT tax", "Integrated tax", "Cess"].map((h) => (
+                <th key={h} className="px-2 py-1 text-right font-medium first:text-left">
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {t9.map((r, i) => (
+              <tr key={r.key} className="border-b">
+                <td className="px-2 py-0.5 text-muted-foreground">{String.fromCharCode(65 + i)}</td>
+                <td className="px-2 py-0.5 text-right font-medium">{r.label}</td>
+                <td className="px-2 py-0.5 text-right tabular-nums">{r.key === "rcm" ? "" : money(r.books.taxable)}</td>
+                <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.cgst)}</td>
+                <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.sgst)}</td>
+                <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.igst)}</td>
+                <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.cess)}</td>
+              </tr>
+            ))}
+            {[
+              ["P", "Total tax payable as per books", p],
+              ["Q", "Tax paid as declared in GSTR-9", q],
+              ["R", "Unreconciled payment of tax (P – Q)", { taxable: 0, igst: p.igst - q.igst, cgst: p.cgst - q.cgst, sgst: p.sgst - q.sgst, cess: p.cess - q.cess }],
+            ].map(([code, label, h]) => {
+              const x = h as Heads;
+              const diff = code === "R";
+              return (
+                <tr key={code as string} className={cn("border-b font-semibold", diff && "bg-muted/40")}>
+                  <td className="px-2 py-0.5">{code as string}</td>
+                  <td className="px-2 py-0.5 text-right">{label as string}</td>
+                  <td />
+                  {(["cgst", "sgst", "igst", "cess"] as const).map((k) => (
+                    <td key={k} className={cn("px-2 py-0.5 text-right tabular-nums", diff && Math.abs(x[k]) >= 1 && "text-red-700 dark:text-red-400")}>
+                      {money(x[k])}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {!booksRates && <p className="px-3 py-2 text-xs text-muted-foreground">Give the books by rate to fill this table.</p>}
+      </div>
+    </div>
+  );
+}

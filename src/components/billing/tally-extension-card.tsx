@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Download, Puzzle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { downloadTallyExtension, extensionCanSync, SYNC_EXTENSION_VERSION, tallyExtensionVersion } from "./tally-extension";
+import { downloadTallyExtension, extensionCanReadBooks, LATEST_EXTENSION_VERSION, tallyExtensionVersion } from "./tally-extension";
 
 // The MV Company Tally extension for a Tally PC, downloadable by every manager
 // from their own login (Billing → Tally, Debtors): it sends bills into
@@ -33,7 +33,7 @@ export function TallyExtensionCard() {
     }
   };
 
-  const current = extensionCanSync(version);
+  const current = extensionCanReadBooks(version);
   return (
     <Card>
       <CardHeader className="pb-2">
@@ -41,7 +41,7 @@ export function TallyExtensionCard() {
           <Puzzle className="h-4 w-4" /> MV Company Tally extension
         </CardTitle>
         <CardDescription>
-          For the Chrome on the PC where TallyPrime runs. Latest version: {SYNC_EXTENSION_VERSION}. On this computer:{" "}
+          For the Chrome on the PC where TallyPrime runs. Latest version: {LATEST_EXTENSION_VERSION}. On this computer:{" "}
           {version ? `version ${version}${current ? " (up to date)" : " – please update"}` : "not installed"}.
         </CardDescription>
       </CardHeader>

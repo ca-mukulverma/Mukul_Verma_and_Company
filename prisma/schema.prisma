@@ -1833,6 +1833,13 @@ model Gstr9Job {
   savedById      String?      @db.Char(36)
   savedBy        User?        @relation("Gstr9JobSavedBy", fields: [savedById], references: [id], onDelete: SetNull)
   remarks        String?      @db.Text
+  // The year's GSTR-1 / 2B JSONs read invoice by invoice (rate-wise, HSN,
+  // next and previous year's items: lib/gst-read/detail.ts), when read
+  detail         Json?
+  detailAt       DateTime?
+  // Books from Tally: the companies pulled, the ledger mapping and what
+  // came of it (lib/gstr9-books.ts)
+  books          Json?
   // Filing on the portal
   gstr9Arn       String?      @db.VarChar(20)
   gstr9FiledOn   DateTime?    @db.Date

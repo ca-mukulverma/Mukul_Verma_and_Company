@@ -1,0 +1,750 @@
+import { z } from "zod";
+import { addHeads, Heads, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
+import { docNo, type PurchaseDoc, type SalesDoc } from "@/lib/gst-read/detail";
+import { isTaxedKey, RateTable, rateKey, rateOf, TAX_RATES } from "@/lib/gstr9-rates";
+import { amount, attr, blocks, field, objects, tallyDate, withoutLists } from "@/lib/tally-xml";
+import type { BookMonth } from "@/lib/gstr9-working";
+
+// Books from Tally for GSTR-9 (docs/GSTR9.md §7.5): every voucher of the
+// year read from TallyPrime (the Tally extension, or a Day Book exported
+// as XML), the ledgers mapped once per company to what they are for GST
+// (by Claude from a file the app makes, or by staff), and the books worked
+// out from them month by month and by rate. Each client keeps its books
+// its own way (one CGST ledger or one per rate, ITC through expenses,
+// branches), so nothing is assumed from names: only the mapping counts.
+
+// ── The books file (stored on the job, one per Tally company) ──
+
+// One voucher: lines [ledger, amount] (negative is debit, as in Tally),
+// stock lines [item, amount, quantity]
+export interface TallyVoucher {
+  id: string;
+  d: string;
+  vt: string;
+  no: string;
+  ref?: string;
+  party?: string;
+  pg?: string;
+  pos?: string;
+  // The company's GSTIN on the voucher (a company with several registrations)
+  cg?: string;
+  nar?: string;
+  l: [string, number][];
+  i?: [string, number, number][];
+}
+
+export interface TallyLedger {
+  name: string;
+  group: string;
+  gstin?: string;
+  // GST details as Tally has them (tax type, duty head, rate, type of supply)
+  gst?: Record<string, string>;
+}
+
+export interface TallyBooksFile {
+  format: "mvc-tally-books";
+  version: 1;
+  company: string;
+  readAt: string;
+  from: string;
+  to: string;
+  groups: { name: string; parent: string }[];
+  ledgers: TallyLedger[];
+  voucherTypes: { name: string; base: string }[];
+  stockItems: { name: string; hsn?: string; rate?: number }[];
+  vouchers: TallyVoucher[];
+}
+
+// ── Reading Tally's XML ──
+
+const BASE_TYPES = ["Sales", "Purchase", "Credit Note", "Debit Note", "Journal", "Payment", "Receipt", "Contra", "Delivery Note", "Receipt Note", "Rejections In", "Rejections Out", "Stock Journal", "Physical Stock", "Memorandum", "Reversing Journal", "Payroll", "Attendance", "Material In", "Material Out", "Job Work In Order", "Job Work Out Order", "Sales Order", "Purchase Order"];
+
+export function parseGroups(xml: string) {
+  return objects(xml, "GROUP")
+    .map((g) => ({ name: g.name, parent: field(g.own, "PARENT") }))
+    .filter((g) => g.name);
+}
+
+export function parseLedgers(xml: string): TallyLedger[] {
+  return objects(xml, "LEDGER")
+    .filter((l) => l.name)
+    .map((l) => {
+      const gst: Record<string, string> = {};
+      for (const tag of ["TAXTYPE", "GSTDUTYHEAD", "RATEOFTAXCALCULATION", "GSTTYPEOFSUPPLY", "GSTAPPLICABLE", "TYPEOFTAXATION", "GSTRATE", "ISREVCHARGEAPPLICABLE", "GSTREGISTRATIONTYPE", "LEDGERSTATENAME", "PRIORSTATENAME"]) {
+        // Some are nested in lists in newer releases: search the whole body
+        const v = field(l.body, tag);
+        if (v && !/^not applicable$/i.test(v)) gst[tag.toLowerCase()] = v.slice(0, 60);
+      }
+      const gstin = field(l.own, "PARTYGSTIN") || field(l.body, "GSTIN");
+      return { name: l.name.slice(0, 150), group: field(l.own, "PARENT").slice(0, 150), ...(gstin && { gstin: gstin.toUpperCase().slice(0, 15) }), ...(Object.keys(gst).length && { gst }) };
+    });
+}
+
+export function parseVoucherTypes(xml: string) {
+  const list = objects(xml, "VOUCHERTYPE").map((v) => ({ name: v.name, parent: field(v.own, "PARENT"), reserved: attr(v.attrs, "RESERVEDNAME") || field(v.own, "RESERVEDNAME") }));
+  const byName = new Map(list.map((v) => [v.name.toLowerCase(), v]));
+  const baseOf = (name: string): string => {
+    let cur = byName.get(name.toLowerCase());
+    for (let i = 0; cur && i < 10; i++) {
+      if (cur.reserved) return cur.reserved;
+      if (BASE_TYPES.some((b) => b.toLowerCase() === cur!.name.toLowerCase())) return cur.name;
+      cur = byName.get(cur.parent.toLowerCase());
+    }
+    return BASE_TYPES.find((b) => b.toLowerCase() === name.toLowerCase()) ?? "";
+  };
+  return list.filter((v) => v.name).map((v) => ({ name: v.name, base: baseOf(v.name) }));
+}
+
+export function parseStockItems(xml: string) {
+  return objects(xml, "STOCKITEM")
+    .filter((s) => s.name)
+    .map((s) => {
+      const hsn = field(s.body, "HSNCODE") || field(s.body, "HSN");
+      const rate = Number(field(s.body, "GSTRATE")) || undefined;
+      return { name: s.name.slice(0, 150), ...(hsn && { hsn: hsn.slice(0, 12) }), ...(rate && { rate }) };
+    });
+}
+
+const qtyOf = (text: string) => {
+  const n = parseFloat(String(text).replace(/[^0-9.\-]/g, ""));
+  return Number.isFinite(n) ? n : 0;
+};
+
+// Vouchers of an Export answer or a Day Book XML; cancelled, optional and
+// deleted ones are left out
+export function parseVouchers(xml: string): TallyVoucher[] {
+  const out: TallyVoucher[] = [];
+  for (const v of objects(xml, "VOUCHER")) {
+    const own = v.own;
+    const date = tallyDate(field(own, "DATE"));
+    if (!date) continue;
+    if (/^yes$/i.test(field(own, "ISCANCELLED")) || /^yes$/i.test(field(own, "ISOPTIONAL")) || /^yes$/i.test(field(own, "ISDELETED"))) continue;
+    const lines: [string, number][] = [];
+    const ledgerLine = (b: string) => {
+      const o = withoutLists(b);
+      const name = field(o, "LEDGERNAME");
+      if (name) lines.push([name, amount(field(o, "AMOUNT"))]);
+    };
+    for (const tag of ["ALLLEDGERENTRIES\\.LIST", "LEDGERENTRIES\\.LIST"]) {
+      const found = blocks(v.body, tag);
+      if (found.length) {
+        found.forEach(ledgerLine);
+        break;
+      }
+    }
+    const items: [string, number, number][] = [];
+    // The sales / purchase ledger of an item invoice is in its stock lines'
+    // accounting allocations; taken unless the voucher's own lines already
+    // carry that ledger for the same amount (a release that lists both)
+    const allocations: [string, number][] = [];
+    for (const tag of ["ALLINVENTORYENTRIES\\.LIST", "INVENTORYENTRIES\\.LIST", "INVENTORYENTRIESIN\\.LIST", "INVENTORYENTRIESOUT\\.LIST"]) {
+      for (const b of blocks(v.body, tag)) {
+        const o = withoutLists(b);
+        const item = field(o, "STOCKITEMNAME");
+        if (item) items.push([item, amount(field(o, "AMOUNT")), qtyOf(field(o, "BILLEDQTY") || field(o, "ACTUALQTY"))]);
+        for (const a of blocks(b, "ACCOUNTINGALLOCATIONS\\.LIST")) {
+          const ao = withoutLists(a);
+          const name = field(ao, "LEDGERNAME");
+          if (name) allocations.push([name, amount(field(ao, "AMOUNT"))]);
+        }
+      }
+    }
+    const sumBy = (list: [string, number][]) => {
+      const m = new Map<string, number>();
+      for (const [n, a] of list) m.set(n.toLowerCase(), Math.round(((m.get(n.toLowerCase()) ?? 0) + a) * 100) / 100);
+      return m;
+    };
+    const ownSum = sumBy(lines);
+    const alloc = sumBy(allocations);
+    for (const [n, a] of allocations) {
+      const k = n.toLowerCase();
+      if (ownSum.has(k) && Math.abs((ownSum.get(k) ?? 0) - (alloc.get(k) ?? 0)) < 0.01) continue;
+      lines.push([n, a]);
+    }
+    if (!lines.length) continue;
+    const type = field(own, "VOUCHERTYPENAME") || attr(v.attrs, "VCHTYPE");
+    const no = field(own, "VOUCHERNUMBER");
+    const id = field(own, "GUID") || field(own, "MASTERID") || attr(v.attrs, "REMOTEID") || attr(v.attrs, "VCHKEY") || `${date}|${type}|${no}|${lines.map((e) => e.join(":")).join(",")}`;
+    const t = (s: string, n: number) => s.slice(0, n) || undefined;
+    out.push({
+      id: id.slice(0, 120),
+      d: date,
+      vt: type.slice(0, 60),
+      no: no.slice(0, 60),
+      ref: t(field(own, "REFERENCE"), 60),
+      party: t(field(own, "PARTYLEDGERNAME") || field(own, "PARTYNAME"), 150),
+      pg: t(field(own, "PARTYGSTIN").toUpperCase(), 15),
+      pos: t(field(own, "PLACEOFSUPPLY") || field(own, "STATENAME"), 40),
+      cg: t((field(own, "CMPGSTIN") || field(own, "CMPGSTREGISTRATIONNUMBER")).toUpperCase(), 15),
+      nar: t(field(own, "NARRATION").replace(/\s+/g, " "), 200),
+      l: lines,
+      ...(items.length && { i: items }),
+    });
+  }
+  return out;
+}
+
+// Ledgers seen in vouchers but not in the masters (a Day Book alone)
+export function ledgersFromVouchers(file: TallyBooksFile): TallyLedger[] {
+  const known = new Set(file.ledgers.map((l) => l.name.toLowerCase()));
+  const extra = new Map<string, TallyLedger>();
+  for (const v of file.vouchers) for (const [name] of v.l) if (!known.has(name.toLowerCase()) && !extra.has(name.toLowerCase())) extra.set(name.toLowerCase(), { name, group: "" });
+  return [...extra.values()];
+}
+
+// ── The mapping: what each ledger is for GST ──
+
+export const ROLES = {
+  sales: "Sales / income on which GST is charged. Give the rate when the ledger is for one rate only (e.g. Sales @ 18%)",
+  sales_export: "Exports and supplies to SEZ (with tax, or without tax under LUT)",
+  sales_exempt: "Exempt sales",
+  sales_nil: "Nil-rated sales",
+  sales_nongst: "Non-GST supplies (petrol, liquor, sale of land, 'no supply')",
+  out_igst: "Output IGST (tax charged on sales). Give the rate when the ledger is for one rate only",
+  out_cgst: "Output CGST. Give the full GST rate (18 for a 'CGST 9%' ledger) when for one rate only",
+  out_sgst: "Output SGST / UTGST. Give the full GST rate (18 for an 'SGST 9%' ledger) when for one rate only",
+  out_cess: "Output cess",
+  in_igst: "Input IGST (ITC)",
+  in_cgst: "Input CGST (ITC)",
+  in_sgst: "Input SGST / UTGST (ITC)",
+  in_cess: "Input cess (ITC)",
+  rcm_igst: "IGST payable on reverse charge (liability)",
+  rcm_cgst: "CGST payable on reverse charge (liability)",
+  rcm_sgst: "SGST payable on reverse charge (liability)",
+  rcm_cess: "Cess payable on reverse charge (liability)",
+  purchase_goods: "Purchases of goods / inputs",
+  purchase_services: "Expenses and services on which ITC is taken (input services)",
+  capital_goods: "Fixed assets bought (capital goods)",
+  blocked: "Expenses whose ITC is blocked under section 17(5) (motor car, food, club, personal use…)",
+  transfer: "Transfers between branches of the SAME GSTIN (not a supply: left out)",
+  ignore: "Everything else: parties, bank, cash, capital, loans, salary, TDS, round off, …",
+} as const;
+export type Role = keyof typeof ROLES;
+export const ROLE_KEYS = Object.keys(ROLES) as Role[];
+
+export const ROLE_LABELS: Record<Role, string> = {
+  sales: "Sales (taxable)",
+  sales_export: "Exports / SEZ",
+  sales_exempt: "Exempt sales",
+  sales_nil: "Nil-rated sales",
+  sales_nongst: "Non-GST sales",
+  out_igst: "Output IGST",
+  out_cgst: "Output CGST",
+  out_sgst: "Output SGST",
+  out_cess: "Output cess",
+  in_igst: "Input IGST",
+  in_cgst: "Input CGST",
+  in_sgst: "Input SGST",
+  in_cess: "Input cess",
+  rcm_igst: "RCM IGST payable",
+  rcm_cgst: "RCM CGST payable",
+  rcm_sgst: "RCM SGST payable",
+  rcm_cess: "RCM cess payable",
+  purchase_goods: "Purchases (goods)",
+  purchase_services: "Expenses (services, ITC)",
+  capital_goods: "Capital goods",
+  blocked: "Blocked 17(5)",
+  transfer: "Branch transfer (same GSTIN)",
+  ignore: "Not for GST",
+};
+
+export interface LedgerMap {
+  role: Role;
+  // Sales and output tax ledgers kept rate by rate. For CGST / SGST: the
+  // whole GST rate (18 for a "CGST 9%" ledger) once read
+  rate?: number;
+}
+
+// Which vouchers of a company belong to this GSTIN (a company with several
+// registrations, or one used for several GSTINs)
+export type VoucherFilter = { kind: "all" } | { kind: "gstin" } | { kind: "voucherTypes"; list: string[] };
+
+export interface Mapping {
+  ledgers: Record<string, LedgerMap>;
+  by: string;
+  at: string;
+  // "claude": from Claude's file (then checked by staff), "staff"
+  source: "claude" | "staff";
+  notes?: string;
+}
+
+// The books part of a job (Gstr9Job.books)
+export interface BooksSource {
+  id: string;
+  company: string;
+  fileId: string;
+  from: string;
+  to: string;
+  vouchers: number;
+  readAt: string;
+  pulledBy: string;
+  pulledAt: string;
+  // "tally": read by the extension, "xml": an XML exported from Tally
+  how: "tally" | "xml";
+  filter: VoucherFilter;
+  mapping: Mapping | null;
+}
+export interface JobBooks {
+  sources: BooksSource[];
+}
+export const readJobBooks = (raw: unknown): JobBooks => {
+  const b = raw as JobBooks | null;
+  return { sources: Array.isArray(b?.sources) ? b!.sources : [] };
+};
+
+// ── Asking Claude for the mapping ──
+
+export const CLAUDE_PROMPT = `You are helping a firm of Chartered Accountants in India prepare the GST annual return (GSTR-9 / 9C) from a client's Tally books.
+
+The attached JSON file (format "mvc-gstr9-claude-request") lists every ledger of one Tally company with its group, the GST details Tally holds, how many vouchers touch it, its total debits and credits for the year, and up to three example vouchers each. Clients keep their books differently: one CGST/SGST/IGST ledger or one per rate; ITC booked through expense entries or journals; RCM through journals; exports; several branches. Work from the evidence in the file, not from the names alone.
+
+For EVERY ledger in the file decide its "role" from the list in the file's "roles" (sales, sales_export, sales_exempt, sales_nil, sales_nongst, out_igst, out_cgst, out_sgst, out_cess, in_igst, in_cgst, in_sgst, in_cess, rcm_igst, rcm_cgst, rcm_sgst, rcm_cess, purchase_goods, purchase_services, capital_goods, blocked, transfer, ignore). Rules:
+- Party ledgers (debtors, creditors), bank, cash, capital, loans, salary, TDS, round off and the like are "ignore".
+- Give "rate" (the full GST rate, e.g. 18) only for a sales or output-tax ledger that is clearly for one rate (its name, Tally's GST rate, or the examples show it). For a CGST or SGST ledger of 9% the rate is 18.
+- A tax ledger under Duties & Taxes that is credited on sales is output tax; one debited on purchases or expenses is input tax (ITC). A tax ledger credited in journals together with an input ledger debited for the same amount, for services from unregistered persons, imports of services, legal fees, GTA and the like, is RCM payable (rcm_*).
+- "transfer" only for stock or branch transfers between units of the same GSTIN. Transfers to another GSTIN are sales.
+- When unsure, choose the most likely role and say why in "notes".
+
+Answer with ONE JSON file named mapping.json and nothing else, exactly in this format:
+{"format":"mvc-gstr9-mapping","version":1,"company":"<company from the file>","gstin":"<gstin from the file>","ledgers":{"<exact ledger name>":{"role":"<role>","rate":18},"<exact ledger name>":{"role":"ignore"}},"notes":"<what staff should check, in plain English>"}
+Use the ledger names exactly as in the file (same spelling and case). Every ledger must be in "ledgers".`;
+
+const fmt = (n: number) => `${n < 0 ? "Dr" : "Cr"} ${Math.abs(n).toFixed(2)}`;
+
+export function claudeRequest(file: TallyBooksFile, job: { name: string; gstin: string; fy: string }, current: Mapping | null) {
+  const ledgers = [...file.ledgers, ...ledgersFromVouchers(file)];
+  const groupParent = new Map(file.groups.map((g) => [g.name.toLowerCase(), g.parent]));
+  const path = (group: string) => {
+    const out: string[] = [];
+    let g = group;
+    for (let i = 0; g && i < 12; i++) {
+      out.push(g);
+      g = groupParent.get(g.toLowerCase()) ?? "";
+      if (/^primary$/i.test(g)) break;
+    }
+    return out.join(" < ");
+  };
+  const stats = new Map<string, { n: number; dr: number; cr: number; ex: string[] }>();
+  const typeCount = new Map<string, number>();
+  for (const v of file.vouchers) {
+    typeCount.set(v.vt, (typeCount.get(v.vt) ?? 0) + 1);
+    const seen = new Set<string>();
+    for (const [name, amt] of v.l) {
+      const k = name.toLowerCase();
+      const s = stats.get(k) ?? { n: 0, dr: 0, cr: 0, ex: [] };
+      if (amt < 0) s.dr = round2(s.dr - amt);
+      else s.cr = round2(s.cr + amt);
+      if (!seen.has(k)) {
+        s.n++;
+        seen.add(k);
+        if (s.ex.length < 3) s.ex.push(`${v.d} ${v.vt} ${v.no}${v.pg ? ` (party GSTIN ${v.pg})` : ""}: ${v.l.map(([l, a]) => `${l} ${fmt(a)}`).join("; ")}`.slice(0, 600));
+      }
+      stats.set(k, s);
+    }
+  }
+  return {
+    format: "mvc-gstr9-claude-request",
+    version: 1,
+    instructions: CLAUDE_PROMPT,
+    client: job.name,
+    gstin: job.gstin,
+    financialYear: job.fy,
+    company: file.company,
+    period: { from: file.from, to: file.to },
+    roles: ROLES,
+    voucherTypes: file.voucherTypes.filter((t) => typeCount.has(t.name)).map((t) => ({ name: t.name, base: t.base, vouchers: typeCount.get(t.name) ?? 0 })),
+    ledgers: ledgers.map((l) => {
+      const s = stats.get(l.name.toLowerCase());
+      return {
+        name: l.name,
+        group: path(l.group),
+        ...(l.gstin && { gstin: l.gstin }),
+        ...(l.gst && { tallyGst: l.gst }),
+        vouchers: s?.n ?? 0,
+        totalDebit: s?.dr ?? 0,
+        totalCredit: s?.cr ?? 0,
+        examples: s?.ex ?? [],
+        ...(current?.ledgers[l.name] && { currentRole: current.ledgers[l.name] }),
+      };
+    }),
+  };
+}
+
+const answerSchema = z.object({
+  format: z.literal("mvc-gstr9-mapping").optional(),
+  ledgers: z.record(z.string(), z.object({ role: z.string(), rate: z.union([z.number(), z.string()]).optional().nullable() })),
+  notes: z.string().optional().nullable(),
+});
+
+// Claude's answer (a file, or text pasted with or without ``` fences) →
+// a mapping for the ledgers of this company, and what didn't fit
+export function readClaudeAnswer(text: string, file: TallyBooksFile, by: string): { mapping: Mapping; warnings: string[] } {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end < start) throw new Error("No JSON found in Claude's answer");
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text.slice(start, end + 1));
+  } catch {
+    throw new Error("Claude's answer is not valid JSON: ask Claude to send the mapping.json file only");
+  }
+  const parsed = answerSchema.safeParse(raw);
+  if (!parsed.success) throw new Error("Claude's answer is not in the mapping format: ask again with the prompt");
+  const names = new Map([...file.ledgers, ...ledgersFromVouchers(file)].map((l) => [l.name.toLowerCase(), l.name]));
+  const warnings: string[] = [];
+  const ledgers: Record<string, LedgerMap> = {};
+  for (const [name, m] of Object.entries(parsed.data.ledgers)) {
+    const real = names.get(name.trim().toLowerCase());
+    if (!real) {
+      warnings.push(`"${name}" is not a ledger of ${file.company}: left out`);
+      continue;
+    }
+    if (!(ROLE_KEYS as string[]).includes(m.role)) {
+      warnings.push(`${real}: role "${m.role}" is not known: left unmapped`);
+      continue;
+    }
+    const rate = m.rate == null || m.rate === "" ? undefined : Number(m.rate);
+    ledgers[real] = { role: m.role as Role, ...(rate && Number.isFinite(rate) && rate > 0 && { rate: round2(rate) }) };
+  }
+  const missing = [...names.values()].filter((n) => !ledgers[n]);
+  if (missing.length) warnings.push(`${missing.length} ledger(s) not in Claude's answer, left unmapped: ${missing.slice(0, 10).join(", ")}${missing.length > 10 ? "…" : ""}`);
+  return { mapping: { ledgers, by, at: new Date().toISOString(), source: "claude", notes: parsed.data.notes ?? undefined }, warnings };
+}
+
+// ── Working out the books ──
+
+export type VoucherKind = "sales" | "note" | "purchase" | "rcm" | "transfer" | "other";
+
+export interface ClassifiedVoucher {
+  // Which source (company) and which voucher in its file
+  src: number;
+  idx: number;
+  d: string;
+  m: string;
+  vt: string;
+  base: string;
+  no: string;
+  ref?: string;
+  party?: string;
+  gstin?: string;
+  kind: VoucherKind;
+  // Sales or notes by rate (a credit note is positive here)
+  rates?: Record<string, Heads>;
+  itc?: Heads;
+  itcType?: "ip" | "is" | "cg" | "blocked";
+  rcm?: Heads;
+  flags: string[];
+}
+
+export interface BooksResult {
+  vouchers: ClassifiedVoucher[];
+  months: Record<string, BookMonth>;
+  rates: Record<string, RateTable>;
+  // ITC by type for the year (6B inputs / input services / capital goods)
+  itcByType: Record<"ip" | "is" | "cg" | "blocked", Heads>;
+  unmapped: { ledger: string; vouchers: number; amount: number }[];
+  // Vouchers left out: another GSTIN, outside the year, transfers
+  leftOut: { otherGstin: number; outsideYear: number; transfers: number };
+  // HSN from the stock items sold (when the books keep stock)
+  hsn: { hsn: string; rate: string; taxable: number; qty: number }[];
+}
+
+const HEADS_OF: Record<string, keyof Heads> = { igst: "igst", cgst: "cgst", sgst: "sgst", cess: "cess" };
+const scale = (h: Heads, f: number): Heads => ({ taxable: round2(h.taxable * f), igst: round2(h.igst * f), cgst: round2(h.cgst * f), sgst: round2(h.sgst * f), cess: round2(h.cess * f) });
+const neg = (h: Heads) => subHeads(ZERO, h);
+
+function inFilter(v: TallyVoucher, filter: VoucherFilter, gstin: string) {
+  if (filter.kind === "gstin") return !v.cg || v.cg === gstin;
+  if (filter.kind === "voucherTypes") return filter.list.some((t) => t.toLowerCase() === v.vt.toLowerCase());
+  return true;
+}
+
+// Sales lines of one voucher split by rate, with the tax
+function splitByRate(lines: { role: Role; rate?: number; amt: number }[], tax: Heads, taxRates: Map<number, number>): { rates: Record<string, Heads>; flags: string[] } {
+  const flags: string[] = [];
+  const rates: Record<string, Heads> = {};
+  const add = (key: string, h: Heads) => (rates[key] = addHeads(rates[key], h));
+  const plain: { rate?: number; amt: number }[] = [];
+  for (const l of lines) {
+    if (l.role === "sales_exempt") add("exempt", { ...ZERO, taxable: l.amt });
+    else if (l.role === "sales_nil") add("nil", { ...ZERO, taxable: l.amt });
+    else if (l.role === "sales_nongst") add("nongst", { ...ZERO, taxable: l.amt });
+    else plain.push({ rate: l.rate, amt: l.amt });
+  }
+  const taxable = round2(plain.reduce((s, l) => s + l.amt, 0));
+  const gst = round2(tax.igst + tax.cgst + tax.sgst);
+  if (!plain.length) {
+    if (Math.abs(gst) >= 0.5) {
+      add("odd", { ...tax, taxable: 0 });
+      flags.push("Tax without a sales value");
+    }
+    return { rates, flags };
+  }
+  const exportOnly = lines.every((l) => l.role === "sales_export" || l.role === "sales_exempt" || l.role === "sales_nil" || l.role === "sales_nongst");
+  if (Math.abs(gst) < 0.5) {
+    add(exportOnly ? "zero" : "nil", { ...ZERO, taxable });
+    if (!exportOnly) flags.push("Taxable sales with no tax");
+    return { rates, flags };
+  }
+  // Every sales line has its rate: the tax goes with each line
+  if (plain.every((l) => l.rate)) {
+    const weight = plain.reduce((s, l) => s + l.amt * l.rate!, 0);
+    const expected = round2(weight / 100);
+    if (Math.abs(expected - gst) > Math.max(1, Math.abs(gst) * 0.01)) flags.push(`Tax ${gst.toFixed(2)} is not as per the ledgers' rates (${expected.toFixed(2)})`);
+    for (const l of plain) add(rateKey(l.rate!), { ...scale(tax, weight ? (l.amt * l.rate!) / weight : 0), taxable: l.amt });
+    return { rates, flags };
+  }
+  // The tax ledgers are rate by rate: each rate's taxable value from its tax
+  if (taxRates.size) {
+    const implied = [...taxRates.entries()].map(([r, t]) => ({ r, t, base: (t * 100) / r }));
+    const sum = implied.reduce((s, x) => s + x.base, 0);
+    if (Math.abs(sum - taxable) <= Math.max(5, Math.abs(taxable) * 0.01)) {
+      let left = taxable;
+      implied.forEach((x, i) => {
+        const base = i === implied.length - 1 ? round2(left) : round2(x.base);
+        left -= base;
+        add(rateKey(x.r), { ...scale(tax, gst ? x.t / gst : 0), taxable: base });
+      });
+      return { rates, flags };
+    }
+  }
+  // Else the rate the tax works out to
+  const key = rateOf(taxable, gst) ?? "nil";
+  if (key === "odd") flags.push(`Tax ${gst.toFixed(2)} on ${taxable.toFixed(2)} matches no GST rate`);
+  add(key, { ...tax, taxable });
+  return { rates, flags };
+}
+
+export function workOutBooks(
+  sources: { file: TallyBooksFile; mapping: Mapping | null; filter: VoucherFilter }[],
+  job: { gstin: string; fy: number }
+): BooksResult {
+  const vouchers: ClassifiedVoucher[] = [];
+  const months: Record<string, BookMonth> = {};
+  const rates: Record<string, RateTable> = {};
+  const itcByType = { ip: { ...ZERO }, is: { ...ZERO }, cg: { ...ZERO }, blocked: { ...ZERO } };
+  const unmapped = new Map<string, { ledger: string; vouchers: number; amount: number }>();
+  const leftOut = { otherGstin: 0, outsideYear: 0, transfers: 0 };
+  const hsnMap = new Map<string, { hsn: string; rate: string; taxable: number; qty: number }>();
+  const from = `${job.fy}-04-01`;
+  const to = `${job.fy + 1}-03-31`;
+
+  sources.forEach(({ file, mapping, filter }, src) => {
+    const map = new Map(Object.entries(mapping?.ledgers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+    const baseOf = new Map(file.voucherTypes.map((t) => [t.name.toLowerCase(), t.base]));
+    const ledgerGstin = new Map(file.ledgers.filter((l) => l.gstin).map((l) => [l.name.toLowerCase(), l.gstin!]));
+    const stock = new Map(file.stockItems.map((s) => [s.name.toLowerCase(), s]));
+    file.vouchers.forEach((v, idx) => {
+      if (v.d < from || v.d > to) {
+        leftOut.outsideYear++;
+        return;
+      }
+      if (!inFilter(v, filter, job.gstin)) {
+        leftOut.otherGstin++;
+        return;
+      }
+      const base = baseOf.get(v.vt.toLowerCase()) ?? "";
+      const flags: string[] = [];
+      const salesLines: { role: Role; rate?: number; amt: number }[] = [];
+      const tax = { ...ZERO };
+      const taxRates = new Map<number, number>();
+      const itc = { ...ZERO };
+      const rcm = { ...ZERO };
+      let transfer = false;
+      let cg = false;
+      let services = false;
+      let blocked = false;
+      let anyGst = false;
+      for (const [name, amt] of v.l) {
+        const m = map.get(name.toLowerCase());
+        if (!m) {
+          const u = unmapped.get(name.toLowerCase()) ?? { ledger: name, vouchers: 0, amount: 0 };
+          u.vouchers++;
+          u.amount = round2(u.amount + Math.abs(amt));
+          unmapped.set(name.toLowerCase(), u);
+          continue;
+        }
+        const r = m.role;
+        if (r.startsWith("sales")) salesLines.push({ role: r, rate: m.rate, amt });
+        else if (r.startsWith("out_")) {
+          const h = HEADS_OF[r.slice(4)];
+          tax[h] = round2(tax[h] + amt);
+          if (m.rate && h !== "cess") taxRates.set(m.rate, round2((taxRates.get(m.rate) ?? 0) + amt));
+        } else if (r.startsWith("in_")) {
+          const h = HEADS_OF[r.slice(3)];
+          itc[h] = round2(itc[h] - amt);
+          anyGst = true;
+        } else if (r.startsWith("rcm_")) {
+          const h = HEADS_OF[r.slice(4)];
+          rcm[h] = round2(rcm[h] + amt);
+          anyGst = true;
+        } else if (r === "transfer") transfer = true;
+        else if (r === "capital_goods") cg = true;
+        else if (r === "purchase_services") services = true;
+        else if (r === "blocked") blocked = true;
+      }
+      const gstin = v.pg || (v.party ? ledgerGstin.get(v.party.toLowerCase()) : undefined);
+      const out: ClassifiedVoucher = { src, idx, d: v.d, m: v.d.slice(0, 7), vt: v.vt, base, no: v.no, ref: v.ref, party: v.party, gstin, kind: "other", flags };
+      if (transfer) {
+        leftOut.transfers++;
+        out.kind = "transfer";
+        vouchers.push(out);
+        return;
+      }
+      const month = (months[out.m] ??= {});
+      const rt = (rates[out.m] ??= {});
+      const hasSales = salesLines.length > 0 || Math.abs(totalTax(tax)) >= 0.5;
+      if (hasSales) {
+        const total = round2(salesLines.reduce((s, l) => s + l.amt, 0));
+        const isNote = base === "Credit Note" || base === "Debit Note" || total < 0 || (total === 0 && totalTax(tax) < 0);
+        const signLines = isNote ? salesLines.map((l) => ({ ...l, amt: -l.amt })) : salesLines;
+        const { rates: split, flags: f } = splitByRate(signLines, isNote ? neg(tax) : tax, new Map([...taxRates].map(([r, t]) => [r, isNote ? -t : t])));
+        flags.push(...f);
+        out.kind = isNote ? "note" : "sales";
+        out.rates = split;
+        for (const [key, h] of Object.entries(split)) {
+          const cell = rt[key] ?? { sales: { ...ZERO }, notes: { ...ZERO } };
+          if (isNote) cell.notes = addHeads(cell.notes, h);
+          else cell.sales = addHeads(cell.sales, h);
+          rt[key] = cell;
+          const exemptLike = key === "exempt" || key === "nil" || key === "nongst";
+          if (exemptLike) month.exempt = round2((month.exempt ?? 0) + (isNote ? -h.taxable : h.taxable));
+          else if (isNote) month.notes = addHeads(month.notes, h);
+          else month.sales = addHeads(month.sales, h);
+        }
+        // HSN from stock items sold
+        if (!isNote && v.i?.length) {
+          for (const [item, amt, qty] of v.i) {
+            const s = stock.get(item.toLowerCase());
+            if (!s?.hsn) continue;
+            const key = `${s.hsn}|${s.rate ? rateKey(s.rate) : "?"}`;
+            const was = hsnMap.get(key) ?? { hsn: s.hsn, rate: s.rate ? rateKey(s.rate) : "?", taxable: 0, qty: 0 };
+            was.taxable = round2(was.taxable + Math.abs(amt));
+            was.qty = round2(was.qty + Math.abs(qty));
+            hsnMap.set(key, was);
+          }
+        }
+      }
+      if (Math.abs(totalTax(rcm)) >= 0.01) {
+        out.rcm = rcm;
+        month.rcm = addHeads(month.rcm, rcm);
+        if (!hasSales) out.kind = "rcm";
+      } else if (Math.abs(totalTax(itc)) >= 0.01) {
+        out.itc = itc;
+        out.itcType = blocked ? "blocked" : cg ? "cg" : services ? "is" : "ip";
+        if (blocked) flags.push("ITC booked on an expense blocked under 17(5)");
+        month.itc = addHeads(month.itc, itc);
+        itcByType[out.itcType] = addHeads(itcByType[out.itcType], itc);
+        if (!hasSales) out.kind = "purchase";
+      }
+      if (out.kind !== "other" || anyGst || flags.length) vouchers.push(out);
+    });
+  });
+
+  return {
+    vouchers,
+    months,
+    rates,
+    itcByType,
+    unmapped: [...unmapped.values()].sort((a, b) => b.amount - a.amount),
+    leftOut,
+    hsn: [...hsnMap.values()].sort((a, b) => a.hsn.localeCompare(b.hsn)),
+  };
+}
+
+// ── Books against the returns, invoice by invoice ──
+
+export interface MatchLine {
+  key: string;
+  side: "books" | "returns" | "both";
+  gstin: string;
+  name: string;
+  no: string;
+  date: string;
+  books: Heads | null;
+  returns: Heads | null;
+  diff: Heads | null;
+  why: string;
+}
+
+const signedBooks = (v: ClassifiedVoucher): Heads => {
+  const h = addHeads(...Object.values(v.rates ?? {}));
+  return v.kind === "note" ? neg(h) : h;
+};
+const near = (a: Heads, b: Heads, withTaxable = true) => (!withTaxable || Math.abs(a.taxable - b.taxable) < 1.5) && Math.abs(a.igst - b.igst) < 1.5 && Math.abs(a.cgst - b.cgst) < 1.5 && Math.abs(a.sgst - b.sgst) < 1.5 && Math.abs(a.cess - b.cess) < 1.5;
+
+function whyDiffers(b: Heads, r: Heads) {
+  if (Math.abs(b.igst) >= 1 && Math.abs(r.igst) < 1 && Math.abs(r.cgst) >= 1) return "IGST in the books, CGST + SGST in the return";
+  if (Math.abs(r.igst) >= 1 && Math.abs(b.igst) < 1 && Math.abs(b.cgst) >= 1) return "CGST + SGST in the books, IGST in the return";
+  if (Math.abs(b.taxable - r.taxable) >= 1.5 && Math.abs(totalTax(b) - totalTax(r)) < 1.5) return "Taxable value differs";
+  return "Amounts differ";
+}
+
+// B2B sales and notes of the books with GSTR-1 (as corrected)
+export function matchSales(books: BooksResult, docs: SalesDoc[]): MatchLine[] {
+  const returns = new Map<string, SalesDoc>();
+  for (const d of docs) if (d.g && (d.s === "b2b" || d.s === "cdnr")) returns.set(`${d.g}|${docNo(d.n)}`, d);
+  const used = new Set<string>();
+  const out: MatchLine[] = [];
+  for (const v of books.vouchers) {
+    if ((v.kind !== "sales" && v.kind !== "note") || !v.gstin) continue;
+    const keys = [`${v.gstin}|${docNo(v.no)}`, v.ref ? `${v.gstin}|${docNo(v.ref)}` : null].filter((k): k is string => !!k);
+    const key = keys.find((k) => returns.has(k) && !used.has(k));
+    const b = signedBooks(v);
+    if (!key) {
+      out.push({ key: `s|${keys[0]}`, side: "books", gstin: v.gstin, name: v.party ?? "", no: v.no, date: v.d, books: b, returns: null, diff: b, why: "In the books, not in GSTR-1" });
+      continue;
+    }
+    used.add(key);
+    const r = returns.get(key)!;
+    if (!near(b, r.h)) out.push({ key: `s|${key}`, side: "both", gstin: v.gstin, name: v.party ?? "", no: v.no, date: v.d, books: b, returns: r.h, diff: subHeads(b, r.h), why: whyDiffers(b, r.h) });
+  }
+  for (const [key, r] of returns) {
+    if (used.has(key)) continue;
+    out.push({ key: `s|${key}`, side: "returns", gstin: r.g!, name: "", no: r.n, date: r.d, books: null, returns: r.h, diff: neg(r.h), why: r.t ? "Note in GSTR-1, not in the books" : "In GSTR-1, not in the books" });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// ITC of the books (other than RCM) with the year's GSTR-2B, bill by bill
+// (the supplier's bill number is the voucher's reference, or its number)
+export function matchPurchases(books: BooksResult, docs: PurchaseDoc[]): MatchLine[] {
+  const twoB = new Map<string, PurchaseDoc>();
+  for (const d of docs) if (d.t !== "impg" && d.t !== "isd" && !d.rc) twoB.set(`${d.g}|${docNo(d.n)}`, d);
+  const used = new Set<string>();
+  const out: MatchLine[] = [];
+  for (const v of books.vouchers) {
+    if (!v.itc || !v.gstin) continue;
+    const keys = [v.ref ? `${v.gstin}|${docNo(v.ref)}` : null, `${v.gstin}|${docNo(v.no)}`].filter((k): k is string => !!k);
+    const key = keys.find((k) => twoB.has(k) && !used.has(k));
+    if (!key) {
+      out.push({ key: `p|${keys[0]}`, side: "books", gstin: v.gstin, name: v.party ?? "", no: v.ref || v.no, date: v.d, books: v.itc, returns: null, diff: v.itc, why: "ITC in the books, bill not in GSTR-2B" });
+      continue;
+    }
+    used.add(key);
+    const r = twoB.get(key)!;
+    const rItc = { ...r.h, taxable: 0 };
+    if (!near({ ...v.itc, taxable: 0 }, rItc, false)) out.push({ key: `p|${key}`, side: "both", gstin: v.gstin, name: v.party || r.nm, no: r.n, date: v.d, books: v.itc, returns: rItc, diff: subHeads({ ...v.itc, taxable: 0 }, rItc), why: whyDiffers(v.itc, rItc) });
+  }
+  for (const [key, r] of twoB) {
+    if (used.has(key) || !r.av) continue;
+    out.push({ key: `p|${key}`, side: "returns", gstin: r.g, name: r.nm, no: r.n, date: r.d, books: null, returns: { ...r.h, taxable: 0 }, diff: neg({ ...r.h, taxable: 0 }), why: "In GSTR-2B, ITC not in the books" });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export const ISSUE_REASONS = [
+  "Timing: in next year's return",
+  "Timing: in previous year's return",
+  "Not entered in the books",
+  "Not in the return",
+  "Wrong GSTIN",
+  "Wrong rate / tax head",
+  "Wrong invoice number or date",
+  "Amended later",
+  "Ineligible / blocked ITC",
+  "Accepted as it is",
+  "Other",
+];
+
+export { isTaxedKey, TAX_RATES };

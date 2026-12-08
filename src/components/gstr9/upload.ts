@@ -23,7 +23,7 @@ export async function uploadGstr9File(
   file: File,
   // Left out: a return file, its kind read from it
   want?: { kind: Gstr9FileKind; month?: string | null }
-): Promise<{ kind: Gstr9FileKind; duplicate: boolean }> {
+): Promise<{ kind: Gstr9FileKind; duplicate: boolean; id: string | null }> {
   if (!canStore(file.name)) throw new Error(`${file.name}: upload a PDF, JSON, Excel, CSV, ZIP or image file`);
   let gst: GstRead | null = null;
   if (!want || isMonthlyKind(want.kind)) {
@@ -57,7 +57,7 @@ export async function uploadGstr9File(
     meta = await send(false);
   }
   const { data } = await axios.post(`/api/gstr9/jobs/${jobId}/files`, meta);
-  return { kind, duplicate: !!data.duplicate };
+  return { kind, duplicate: !!data.duplicate, id: data.id ?? null };
 }
 
 // Files fetched by the GST extension for an outside party, saved on its job

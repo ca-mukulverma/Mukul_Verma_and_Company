@@ -1,5 +1,7 @@
 import { addHeads, Gstr2bRead, Gstr3bRead, Heads, isNil, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
 import { buildPeriod, DocRead, monthLabel, PeriodResult, RowKey, sumRows } from "@/lib/gst-read/working";
+import { bookRatesOf, claimedTotal, gstr1Rates, YEAR_KEY, type BookRates, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
+import { addRateTables, RateTable, rateTableTotal, ROUND_OFF } from "@/lib/gstr9-rates";
 
 // The GSTR-9 working (docs/GSTR9.md §7–§8): month-wise returns vs books, and
 // GSTR-9 tables 4–16 in the portal's layout. Everything that can come from
@@ -50,19 +52,54 @@ export const COLS = ["taxable", "central", "state", "integrated", "cess", "payab
 export type Col = (typeof COLS)[number];
 export type Values = Partial<Record<Col, number>>;
 
+// A difference found (books vs returns, invoice by invoice) and what staff
+// made of it
+export interface IssueNote {
+  done?: boolean;
+  reason?: string;
+  note?: string;
+  // The user it is given to
+  to?: string;
+}
+
 export interface WorkingState {
   books: Record<string, BookMonth>;
   // A table cell typed or changed by staff, by row code
   overrides: Record<string, Values>;
   // A note against a row
   notes: Record<string, string>;
+  // Books typed month by month (default) or once for the year
+  booksMode?: "monthly" | "yearly";
+  booksYear?: BookMonth;
+  // Books by rate, by month (or "year"): the same as GSTR-1, or typed
+  bookRates?: Record<string, BookRates>;
+  // Where the books came from: typed, or filled from Tally
+  booksSource?: { kind: "tally"; at: string; by: string; companies: string[] } | null;
+  // Table 17 as corrected by staff (left out: GSTR-1's HSN summary)
+  hsn?: Hsn17Line[] | null;
+  // 2B documents ticked as claimed: of the year in next year's 3B (8C / 13),
+  // of earlier years in this year's 3B (6A1); purchaseKey of each
+  claimed?: { next?: string[]; prev?: string[] };
+  // Differences found invoice by invoice, by their key
+  issues?: Record<string, IssueNote>;
 }
 
 export const emptyState = (): WorkingState => ({ books: {}, overrides: {}, notes: {} });
 
 export function readState(raw: unknown): WorkingState {
   const s = (raw && typeof raw === "object" ? raw : {}) as Partial<WorkingState>;
-  return { books: s.books ?? {}, overrides: s.overrides ?? {}, notes: s.notes ?? {} };
+  return {
+    books: s.books ?? {},
+    overrides: s.overrides ?? {},
+    notes: s.notes ?? {},
+    booksMode: s.booksMode === "yearly" ? "yearly" : "monthly",
+    booksYear: s.booksYear ?? {},
+    bookRates: s.bookRates ?? {},
+    booksSource: s.booksSource ?? null,
+    hsn: Array.isArray(s.hsn) ? s.hsn : null,
+    claimed: s.claimed ?? {},
+    issues: s.issues ?? {},
+  };
 }
 
 export const COL_LABELS: Record<Col, string> = {
@@ -169,6 +206,9 @@ export type RowKind = "auto" | "typed" | "formula";
 export interface Ctx {
   y: YearReturns;
   itc2b: Heads;
+  // The returns read invoice by invoice, and the 2B documents ticked
+  detail: JobDetail | null;
+  state: WorkingState;
   get: (code: string) => Values;
 }
 
@@ -241,7 +281,14 @@ export const GSTR9_TABLES: Table9[] = [
     title: "Details of ITC availed during the financial year",
     rows: [
       { code: "6A", label: "Total amount of input tax credit availed through FORM GSTR-3B (sum total of Table 4A of FORM GSTR-3B)", cols: TAX, kind: "auto", calc: (c) => toValues(addHeads(c.y.b3.importGoods, c.y.b3.importServices, c.y.b3.rcm, c.y.b3.isd, c.y.b3.other), false) },
-      { code: "6A1", label: "ITC of preceding financial year availed in the financial year (included in 6A above)", cols: TAX, kind: "typed", hint: "Bills of the previous year whose ITC was claimed this year" },
+      {
+        code: "6A1",
+        label: "ITC of preceding financial year availed in the financial year (included in 6A above)",
+        cols: TAX,
+        kind: "auto",
+        calc: (c) => toValues(claimedTotal(c.detail?.gstr2b.prevYear ?? [], c.state.claimed?.prev), false),
+        hint: "Previous year's bills in this year's 2B, ticked as claimed (Next year tab)",
+      },
       { code: "6A2", label: "Net ITC of the financial year (A - A1)", cols: TAX, kind: "formula", calc: (c) => minus(TAX, c.get("6A"), c.get("6A1")) },
       { code: "6B-IP", label: "6B Inward supplies (other than imports and RCM): Inputs", cols: TAX, kind: "auto", calc: (c) => minus(TAX, toValues(c.y.b3.other, false), c.get("6B-CG"), c.get("6B-IS")), hint: "GSTR-3B 4A(5) less what is typed for capital goods and input services" },
       { code: "6B-CG", label: "6B Inward supplies: Capital Goods", cols: TAX, kind: "typed" },
@@ -293,7 +340,14 @@ export const GSTR9_TABLES: Table9[] = [
     rows: [
       { code: "8A", label: "ITC as per GSTR-2B [Table 3(I) thereof]", cols: TAX, kind: "auto", calc: (c) => toValues(c.itc2b, false), hint: "ITC available in the year's GSTR-2Bs (other than RCM)" },
       { code: "8B", label: "ITC as per sum total of 6(B) above", cols: TAX, kind: "formula", calc: (c) => sumOf(c, TAX, ["6B-IP", "6B-CG", "6B-IS"]) },
-      { code: "8C", label: "ITC on inward supplies received during the financial year but availed in the next financial year upto specified period", cols: TAX, kind: "typed", hint: "This year's bills claimed in April – October next year" },
+      {
+        code: "8C",
+        label: "ITC on inward supplies received during the financial year but availed in the next financial year upto specified period",
+        cols: TAX,
+        kind: "auto",
+        calc: (c) => toValues(claimedTotal(c.detail?.gstr2b.nextYear ?? [], c.state.claimed?.next), false),
+        hint: "This year's bills in April – October next year's 2B, ticked as claimed (Next year tab)",
+      },
       { code: "8D", label: "Difference [A-(B+C)]", cols: TAX, kind: "formula", calc: (c) => minus(TAX, c.get("8A"), c.get("8B"), c.get("8C")) },
       { code: "8E", label: "ITC available but not availed", cols: TAX, kind: "typed" },
       { code: "8F", label: "ITC available but ineligible", cols: TAX, kind: "typed" },
@@ -323,10 +377,24 @@ export const GSTR9_TABLES: Table9[] = [
     no: "10–13",
     title: "Transactions for the year declared in returns of the next financial year (April to October)",
     rows: [
-      { code: "10", label: "Supplies / tax declared through Invoices / Debit Notes / Amendments (+)", cols: TV, kind: "typed", hint: "This year's supplies declared in GSTR-1 / 1A of April – October next year" },
-      { code: "11", label: "Supplies / tax reduced through Amendments / Credit Notes (-)", cols: TV, kind: "typed" },
+      {
+        code: "10",
+        label: "Supplies / tax declared through Invoices / Debit Notes / Amendments (+)",
+        cols: TV,
+        kind: "auto",
+        calc: (c) => (c.detail ? toValues(c.detail.gstr1.nextYear.added) : {}),
+        hint: "This year's invoices added or increased in GSTR-1 / 1A of April – October next year (Next year tab)",
+      },
+      {
+        code: "11",
+        label: "Supplies / tax reduced through Amendments / Credit Notes (-)",
+        cols: TV,
+        kind: "auto",
+        calc: (c) => (c.detail ? toValues(c.detail.gstr1.nextYear.reduced) : {}),
+        hint: "This year's invoices reduced, or credit notes of the year, in GSTR-1 / 1A of April – October next year",
+      },
       { code: "12", label: "Reversal of ITC availed during the financial year", cols: TAX, kind: "typed", hint: "Reversed in GSTR-3B of April – October next year" },
-      { code: "13", label: "ITC of the financial year availed in the next financial year", cols: TAX, kind: "typed", hint: "Usually equal to 8C" },
+      { code: "13", label: "ITC of the financial year availed in the next financial year", cols: TAX, kind: "auto", calc: (c) => c.get("8C"), hint: "Equal to 8C (change it if not)" },
       { code: "TT", label: "Total turnover (5N + 10 - 11)", cols: ["taxable"], kind: "formula", calc: (c) => ({ taxable: round2(v(c.get("5N"), "taxable") + v(c.get("10"), "taxable") - v(c.get("11"), "taxable")) }) },
     ],
   },
@@ -376,7 +444,7 @@ export interface RowResult {
 }
 
 // Every row's figures: the override where typed, else the returns' figure
-export function gstr9Values(y: YearReturns, itc2b: Heads, state: WorkingState): Map<string, RowResult> {
+export function gstr9Values(y: YearReturns, itc2b: Heads, state: WorkingState, detail: JobDetail | null = null): Map<string, RowResult> {
   const out = new Map<string, RowResult>();
   const busy = new Set<string>();
   const get = (code: string): Values => {
@@ -401,7 +469,7 @@ export function gstr9Values(y: YearReturns, itc2b: Heads, state: WorkingState): 
     out.set(code, { auto, value, changed });
     return value;
   };
-  const ctx: Ctx = { y, itc2b, get };
+  const ctx: Ctx = { y, itc2b, detail, state, get };
   for (const row of ALL_ROWS) get(row.code);
   return out;
 }
@@ -416,9 +484,21 @@ export interface Check {
 const rupees = (n: number) => `₹${round2(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const taxOf = (x: Values) => round2(v(x, "central") + v(x, "state") + v(x, "integrated") + v(x, "cess"));
 
-export function gstr9Checks(values: Map<string, RowResult>, y: YearReturns, books: BooksYear | null): Check[] {
+export function gstr9Checks(values: Map<string, RowResult>, y: YearReturns, books: BooksYear | null, more?: { detail: JobDetail | null; rates: PeriodRates[] }): Check[] {
   const g = (code: string) => values.get(code)?.value ?? {};
   const checks: Check[] = [];
+  if (more) {
+    const d = more.detail;
+    if (!d) checks.push({ level: "warn", text: "The GSTR-1 / 2B JSONs are not read invoice by invoice yet: press \"Read the JSONs\" on the Rate-wise & HSN tab (rate-wise, HSN, tables 10, 11, 8C)" });
+    else {
+      if (d.gstr1.missing.length) checks.push({ level: "warn", text: `GSTR-1 JSON not saved for ${d.gstr1.missing.map(monthLabel).join(", ")}: rate-wise and HSN are incomplete` });
+      if (d.gstr1.later.length) checks.push({ level: "warn", text: `${d.gstr1.later.length} document(s) in this year's GSTR-1 are dated after the year: check their dates` });
+    }
+    const differs = more.rates.filter((p) => p.sameButDiffers !== null);
+    if (differs.length) checks.push({ level: "warn", text: `Books "same as GSTR-1" but the totals differ (${differs.map((p) => (p.period === YEAR_KEY ? "the year" : monthLabel(p.period))).join(", ")}): type those months by rate` });
+    const noAdd = more.rates.filter((p) => p.ratesDontAdd !== null);
+    if (noAdd.length) checks.push({ level: "warn", text: `Books by rate don't add up to the books' total for ${noAdd.map((p) => (p.period === YEAR_KEY ? "the year" : monthLabel(p.period))).join(", ")}` });
+  }
   if (y.missing3b.length) checks.push({ level: "error", text: `GSTR-3B not saved for ${y.missing3b.map(monthLabel).join(", ")}: tables 4G, 6, 7 and 9 are incomplete` });
   if (y.missing2b.length) checks.push({ level: "warn", text: `GSTR-2B not saved for ${y.missing2b.map(monthLabel).join(", ")}: 8A is incomplete` });
   const sales = y.rows.diff_sales;
@@ -464,8 +544,9 @@ export interface BooksYear {
 export function booksYear(state: WorkingState, months: string[]): BooksYear {
   let count = 0;
   const total = { sales: { ...ZERO }, notes: { ...ZERO }, exempt: 0, itc: { ...ZERO }, rcm: { ...ZERO } };
-  for (const m of months) {
-    const b = state.books[m];
+  const yearly = state.booksMode === "yearly";
+  for (const m of yearly ? [YEAR_KEY] : months) {
+    const b = yearly ? state.booksYear : state.books[m];
     if (!b) continue;
     if (b.sales || b.notes || b.exempt || b.itc || b.rcm) count++;
     total.sales = addHeads(total.sales, b.sales);
@@ -496,59 +577,100 @@ export interface Comparison {
 const bookNet = (b: BookMonth | undefined): Heads | null =>
   b && (b.sales || b.notes || b.exempt) ? addHeads(subHeads(b.sales ?? ZERO, b.notes ?? ZERO), { ...ZERO, taxable: b.exempt ?? 0 }) : null;
 
+// Yearly books have no month: null for every period
 function periodBooks(state: WorkingState, p: PeriodResult, pick: (b: BookMonth | undefined) => Heads | null): Heads | null {
+  if (state.booksMode === "yearly") return null;
   const list = p.months.map((m) => pick(state.books[m]));
   return list.every((x) => x === null) ? null : addHeads(...list);
 }
 
-function line(key: string, label: string, values: (Heads | null)[], difference = false): CompareLine {
+// total: the year's figure when it isn't the sum of the periods (yearly books)
+function line(key: string, label: string, values: (Heads | null)[], difference = false, total?: Heads | null): CompareLine {
   const known = values.filter((x): x is Heads => x !== null);
-  return { key, label, values, total: known.length ? addHeads(...known) : null, difference };
+  return { key, label, values, total: total !== undefined ? total : known.length ? addHeads(...known) : null, difference };
 }
 
-function diffLine(key: string, label: string, a: (Heads | null)[], b: (Heads | null)[]): CompareLine {
-  return line(key, label, a.map((x, i) => (x && b[i] ? subHeads(x, b[i]!) : null)), true);
+function diffLine(key: string, label: string, a: CompareLine | (Heads | null)[], b: CompareLine): CompareLine {
+  const av = Array.isArray(a) ? a : a.values;
+  const at = Array.isArray(a) ? line("", "", a).total : a.total;
+  const yearly = b.values.every((x) => x === null) && b.total !== null;
+  return line(key, label, av.map((x, i) => (x && b.values[i] ? subHeads(x, b.values[i]!) : null)), true, yearly ? (at && b.total ? subHeads(at, b.total) : null) : undefined);
 }
 
 export function comparisons(periods: PeriodResult[], state: WorkingState): Comparison[] {
-  const g1 = periods.map((p) => p.rows.net_after_1a ?? null);
-  const g3 = periods.map((p) => p.rows.g3_sales ?? null);
-  const books = periods.map((p) => periodBooks(state, p, bookNet));
-  const itc3b = periods.map((p) => p.rows.itc_net ?? null);
-  const itc2b = periods.map((p) => p.rows.itc_2b ?? null);
-  const itcBooks = periods.map((p) => periodBooks(state, p, (b) => b?.itc ?? null));
-  const rcm3b = periods.map((p) => p.rows.rcm_out ?? null);
-  const rcmBooks = periods.map((p) => periodBooks(state, p, (b) => b?.rcm ?? null));
+  const yearly = state.booksMode === "yearly";
+  const yb = state.booksYear;
+  const yearOf = (pick: (b: BookMonth | undefined) => Heads | null) => (yearly ? pick(yb) : undefined);
+  const g1 = line("g1", "GSTR-1 + 1A net of credit notes", periods.map((p) => p.rows.net_after_1a ?? null));
+  const g3 = line("g3", "GSTR-3B sales (3.1 a, b, c, e)", periods.map((p) => p.rows.g3_sales ?? null));
+  const books = line("books", `Books: sales less credit notes, with exempt${yearly ? " (typed for the year)" : ""}`, periods.map((p) => periodBooks(state, p, bookNet)), false, yearOf(bookNet));
+  const itc3b = line("itc3b", "GSTR-3B net ITC (4A less 4B, other than RCM)", periods.map((p) => p.rows.itc_net ?? null));
+  const itc2b = line("itc2b", "GSTR-2B ITC available", periods.map((p) => p.rows.itc_2b ?? null));
+  const itcBooks = line("itcBooks", "Books ITC", periods.map((p) => periodBooks(state, p, (b) => b?.itc ?? null)), false, yearOf((b) => b?.itc ?? null));
+  const rcm3b = line("rcm3b", "GSTR-3B 3.1(d)", periods.map((p) => p.rows.rcm_out ?? null));
+  const rcmBooks = line("rcmBooks", "Books RCM", periods.map((p) => periodBooks(state, p, (b) => b?.rcm ?? null)), false, yearOf((b) => b?.rcm ?? null));
   return [
     {
       title: "Sales: GSTR-1 (with 1A), GSTR-3B and books",
       note: "Positive difference: more in the first one named",
-      lines: [
-        line("g1", "GSTR-1 + 1A net of credit notes", g1),
-        line("g3", "GSTR-3B sales (3.1 a, b, c, e)", g3),
-        line("books", "Books: sales less credit notes, with exempt", books),
-        diffLine("g1_g3", "GSTR-1 – GSTR-3B", g1, g3),
-        diffLine("g1_books", "GSTR-1 – books", g1, books),
-        diffLine("g3_books", "GSTR-3B – books", g3, books),
-      ],
+      lines: [g1, g3, books, diffLine("g1_g3", "GSTR-1 – GSTR-3B", g1, g3), diffLine("g1_books", "GSTR-1 – books", g1, books), diffLine("g3_books", "GSTR-3B – books", g3, books)],
     },
     {
       title: "ITC other than RCM: GSTR-3B, GSTR-2B and books",
       note: "Positive difference: more ITC claimed in GSTR-3B",
-      lines: [
-        line("itc3b", "GSTR-3B net ITC (4A less 4B, other than RCM)", itc3b),
-        line("itc2b", "GSTR-2B ITC available", itc2b),
-        line("itcBooks", "Books ITC", itcBooks),
-        diffLine("itc3b_2b", "GSTR-3B – GSTR-2B", itc3b, itc2b),
-        diffLine("itc3b_books", "GSTR-3B – books", itc3b, itcBooks),
-      ],
+      lines: [itc3b, itc2b, itcBooks, diffLine("itc3b_2b", "GSTR-3B – GSTR-2B", itc3b, itc2b), diffLine("itc3b_books", "GSTR-3B – books", itc3b, itcBooks)],
     },
     {
       title: "RCM: GSTR-3B and books",
       note: "Tax paid on reverse charge",
-      lines: [line("rcm3b", "GSTR-3B 3.1(d)", rcm3b), line("rcmBooks", "Books RCM", rcmBooks), diffLine("rcm_diff", "GSTR-3B – books", rcm3b, rcmBooks)],
+      lines: [rcm3b, rcmBooks, diffLine("rcm_diff", "GSTR-3B – books", rcm3b, rcmBooks)],
     },
   ];
+}
+
+// ── Books by rate (RATE WISE DETAILS OF SALES, books side) ──
+
+export interface PeriodRates {
+  period: string;
+  // Books' net (sales less notes, with exempt) of the period
+  booksNet: Heads | null;
+  // GSTR-1 as corrected, by rate
+  gstr1: RateTable | null;
+  // The books by rate, as chosen
+  rates: RateTable | null;
+  same: boolean;
+  // Same as GSTR-1 chosen but the books' total isn't GSTR-1's
+  sameButDiffers: number | null;
+  // Typed by rate but the rates don't add up to the books' total
+  ratesDontAdd: number | null;
+}
+
+export function periodRates(state: WorkingState, months: string[], detail: JobDetail | null): PeriodRates[] {
+  const yearly = state.booksMode === "yearly";
+  return (yearly ? [YEAR_KEY] : months).map((period) => {
+    const entry = state.bookRates?.[period];
+    const book = yearly ? state.booksYear : state.books[period];
+    const booksNet = bookNet(book);
+    const g1 = gstr1Rates(detail, period, months);
+    const rates = bookRatesOf(entry, g1);
+    const g1Net = g1 ? rateTableTotal(g1).taxable : null;
+    const ratesNet = rates ? rateTableTotal(rates).taxable : null;
+    return {
+      period,
+      booksNet,
+      gstr1: g1,
+      rates,
+      same: !!entry?.same,
+      sameButDiffers: entry?.same && booksNet && g1Net !== null && Math.abs(booksNet.taxable - g1Net) > ROUND_OFF ? round2(booksNet.taxable - g1Net) : null,
+      ratesDontAdd: !entry?.same && rates && booksNet && ratesNet !== null && Math.abs(booksNet.taxable - ratesNet) > ROUND_OFF ? round2(booksNet.taxable - ratesNet) : null,
+    };
+  });
+}
+
+// The books by rate for the year (null: not given for any period)
+export function booksRatesYear(list: PeriodRates[]): RateTable | null {
+  const given = list.filter((p) => p.rates);
+  return given.length ? addRateTables(...given.map((p) => p.rates)) : null;
 }
 
 export { monthLabel };

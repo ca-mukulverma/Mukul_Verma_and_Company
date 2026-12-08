@@ -15,6 +15,11 @@
 // entries) from Tally and sends them to the app at 11:30, 13:00, 16:00 and
 // 19:00 IST, and when someone presses Refresh now.
 // It only reads from Tally (Export requests); it never changes anything there.
+//
+// GSTR-9 books (docs/GSTR9.md §7.5, from 1.4.0): on a click on the app's
+// GSTR-9 page, reads one company's masters (groups, ledgers, voucher types,
+// stock items) and its vouchers month by month, and gives them to that page.
+// Export requests only, built here: nothing is changed in Tally.
 
 const APP_ORIGIN = "__APP_ORIGIN__";
 const HOSTS = ["127.0.0.1", "localhost"];
@@ -39,6 +44,10 @@ async function handle(message) {
       return check(port, message);
     case "tally-import":
       return importVoucher(port, message);
+    case "tally-books-masters":
+      return booksMasters(port, message);
+    case "tally-books-vouchers":
+      return booksVouchers(port, message);
     default:
       return { ok: false, error: "Unknown request" };
   }
@@ -523,7 +532,7 @@ const round2 = (n) => Math.round(n * 100) / 100;
 
 // A collection of Group, Ledger or Voucher with only the fields asked for.
 // Export only: nothing is changed in Tally.
-async function exportCollection(port, company, type, fetchList, from, to) {
+async function exportCollection(port, company, type, fetchList, from, to, timeoutMs = 180_000) {
   const xml =
     "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>MVCDebtors</ID></HEADER>" +
     "<BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>" +
@@ -532,7 +541,7 @@ async function exportCollection(port, company, type, fetchList, from, to) {
     "</STATICVARIABLES><TDL><TDLMESSAGE>" +
     `<COLLECTION NAME="MVCDebtors" ISMODIFY="No"><TYPE>${type}</TYPE><FETCH>${fetchList}</FETCH></COLLECTION>` +
     "</TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>";
-  const text = await post(port, xml, 180_000);
+  const text = await post(port, xml, timeoutMs);
   const lineError = /<LINEERROR>([\s\S]*?)<\/LINEERROR>/.exec(text);
   if (lineError) throw new Error(`Tally: ${unescape(lineError[1]).trim()}`);
   return text;
@@ -745,4 +754,77 @@ async function readDebtors(port, company, period, salesFrom) {
     salesOut = { root: salesRoot.name, groups: sales.groups, ledgers: ledgerGroups, months };
   }
   return { readAt, rootGroup: root.name, groups, ledgers: out, sales: salesOut };
+}
+
+// ─── GSTR-9 books: masters and vouchers of one company (Export only) ─────────
+
+const BOOKS_FETCH = {
+  Group: ["Name, Parent, ReservedName"],
+  Ledger: [
+    "Name, Parent, PartyGSTIN, GSTRegistrationType, LedStateName, TaxType, GSTDutyHead, RateOfTaxCalculation, GSTTypeOfSupply, GSTApplicable, IsRevChargeApplicable",
+    "Name, Parent, PartyGSTIN",
+    "Name, Parent",
+  ],
+  VoucherType: ["Name, Parent, ReservedName"],
+  StockItem: ["Name, Parent, BaseUnits, HSNCode, GSTApplicable", "Name, Parent, BaseUnits"],
+  Voucher: [
+    "Date, VoucherTypeName, VoucherNumber, Reference, PartyLedgerName, PartyGSTIN, PlaceOfSupply, StateName, CMPGSTIN, Narration, IsCancelled, IsOptional, IsDeleted, MasterId, GUID, AllLedgerEntries.LedgerName, AllLedgerEntries.Amount, AllInventoryEntries.StockItemName, AllInventoryEntries.Amount, AllInventoryEntries.BilledQty, AllInventoryEntries.AccountingAllocations.LedgerName, AllInventoryEntries.AccountingAllocations.Amount",
+    "Date, VoucherTypeName, VoucherNumber, Reference, PartyLedgerName, PartyGSTIN, Narration, IsCancelled, IsOptional, IsDeleted, MasterId, AllLedgerEntries.LedgerName, AllLedgerEntries.Amount, AllInventoryEntries.StockItemName, AllInventoryEntries.Amount, AllInventoryEntries.AccountingAllocations.LedgerName, AllInventoryEntries.AccountingAllocations.Amount",
+    "Date, VoucherTypeName, VoucherNumber, Narration, IsCancelled, IsOptional, IsDeleted, MasterId, AllLedgerEntries.LedgerName, AllLedgerEntries.Amount, LedgerEntries.LedgerName, LedgerEntries.Amount",
+  ],
+};
+
+const isDay = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+
+// The fullest field list Tally accepts (an older release may not know a field)
+async function exportBooks(port, company, type, from, to) {
+  let lastError = null;
+  for (const fetchList of BOOKS_FETCH[type]) {
+    try {
+      return await exportCollection(port, company, type, fetchList, from, to, type === "Voucher" ? 600_000 : 180_000);
+    } catch (error) {
+      if (error instanceof TallyDown || /didn't answer/.test(String(error?.message))) throw error;
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
+async function openCompany(port, company) {
+  const companies = await names(port, "Company", null);
+  if (![...companies].some((c) => key(c) === key(company))) {
+    throw new Error(`The company "${company}" is not open in TallyPrime on this computer. Open it (Alt+F3) and try again.` + (companies.size ? ` Open now: ${[...companies].join(", ")}.` : ""));
+  }
+}
+
+async function booksMasters(port, message) {
+  const company = String(message.company ?? "");
+  const from = isDay(message.from) ? message.from : null;
+  const to = isDay(message.to) ? message.to : null;
+  if (!company || !from || !to) return { ok: false, error: "Choose the company and the period" };
+  await openCompany(port, company);
+  const groups = await exportBooks(port, company, "Group", from, to);
+  const ledgers = await exportBooks(port, company, "Ledger", from, to);
+  const voucherTypes = await exportBooks(port, company, "VoucherType", from, to);
+  let stockItems = "";
+  try {
+    stockItems = await exportBooks(port, company, "StockItem", from, to);
+  } catch {
+    // A company without inventory
+  }
+  return { ok: true, version: chrome.runtime.getManifest().version, groups, ledgers, voucherTypes, stockItems };
+}
+
+async function booksVouchers(port, message) {
+  const company = String(message.company ?? "");
+  const from = isDay(message.from) ? message.from : null;
+  const to = isDay(message.to) ? message.to : null;
+  if (!company || !from || !to || from > to) return { ok: false, error: "Choose the company and the period" };
+  const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(() => undefined), 20_000);
+  try {
+    const xml = await exportBooks(port, company, "Voucher", from, to);
+    return { ok: true, xml };
+  } finally {
+    clearInterval(keepAlive);
+  }
 }

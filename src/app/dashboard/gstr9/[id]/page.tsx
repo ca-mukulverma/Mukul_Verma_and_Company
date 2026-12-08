@@ -13,20 +13,24 @@ import { apiError } from "@/components/compliance/types";
 import { GstDownloadProvider, useOnGstSaved } from "@/components/compliance/gst-download-queue";
 import type { WorkType } from "@/components/compliance/setup";
 import { BooksTab, DifferencesTab } from "@/components/gstr9/books-tab";
+import { NextYearTab } from "@/components/gstr9/next-year-tab";
+import { RatesTab } from "@/components/gstr9/rates-tab";
+import { TallyTab } from "@/components/gstr9/tally-tab";
 import { DetailsTab } from "@/components/gstr9/details-tab";
 import { periodName, ReturnsTab } from "@/components/gstr9/returns-tab";
 import { ChecksList, TablesTab } from "@/components/gstr9/tables-tab";
 import { STAGE_STYLE } from "@/components/gstr9/stage";
 import { monthLabel } from "@/lib/gst-read/working";
 import { R9C_LABELS, STAGE_LABELS, fyText } from "@/lib/gstr9";
-import { booksYear, comparisons, gstr9Checks, gstr9Values, readState, type WorkingState } from "@/lib/gstr9-working";
+import { booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, type WorkingState } from "@/lib/gstr9-working";
+import { readDetail, type JobDetail } from "@/lib/gstr9-detail";
 import type { Gstr9JobDetail } from "@/lib/gstr9-server";
 import { cn } from "@/lib/utils";
 
 // One GSTR-9 (docs/GSTR9.md): the year's returns, the books typed, the
 // differences, GSTR-9 in the portal's layout, filing and the Excel.
 
-type Tab = "returns" | "books" | "differences" | "gstr9" | "details";
+type Tab = "returns" | "books" | "tally" | "rates" | "next" | "differences" | "gstr9" | "details";
 
 export default function Gstr9JobPage() {
   const [workTypes, setWorkTypes] = useState<WorkType[] | null>(null);
@@ -57,12 +61,15 @@ function JobPage() {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<Tab>("returns");
+  const [detail, setDetail] = useState<JobDetail | null>(null);
+  const [reading, setReading] = useState(false);
 
   const load = useCallback(
     async (keepState = false) => {
       try {
         const { data } = await axios.get<Gstr9JobDetail>(`/api/gstr9/jobs/${id}`);
         setJob(data);
+        setDetail(data.detail);
         if (!keepState) {
           setState(readState(data.state));
           setVersion(data.version);
@@ -133,10 +140,27 @@ function JobPage() {
     return () => window.removeEventListener("keydown", key);
   }, [dirty, saving, save]);
 
+  // The year's GSTR-1 / 2B JSONs (and next year's to October) read in full
+  // on the server: rate-wise, HSN, amendments, next-year items
+  const readJsons = async () => {
+    setReading(true);
+    try {
+      const { data } = await axios.post(`/api/gstr9/jobs/${id}/detail`);
+      setDetail(readDetail(data.detail));
+      toast.success("The JSONs are read");
+    } catch (e) {
+      toast.error(apiError(e, "Could not read the JSONs"));
+    } finally {
+      setReading(false);
+    }
+  };
+
   const months = useMemo(() => job?.periods.flatMap((p) => p.months) ?? [], [job]);
-  const values = useMemo(() => (job ? gstr9Values(job.year, job.itc2b, state) : null), [job, state]);
+  const values = useMemo(() => (job ? gstr9Values(job.year, job.itc2b, state, detail) : null), [job, state, detail]);
   const books = useMemo(() => booksYear(state, months), [state, months]);
-  const checks = useMemo(() => (job && values ? gstr9Checks(values, job.year, books) : []), [job, values, books]);
+  const rates = useMemo(() => periodRates(state, months, detail), [state, months, detail]);
+  const booksRates = useMemo(() => booksRatesYear(rates), [rates]);
+  const checks = useMemo(() => (job && values ? gstr9Checks(values, job.year, books, { detail, rates }) : []), [job, values, books, detail, rates]);
   const cmp = useMemo(() => (job ? comparisons(job.periods, state) : []), [job, state]);
 
   const exportExcel = async () => {
@@ -215,6 +239,9 @@ function JobPage() {
         <TabsList className="flex h-auto flex-wrap justify-start">
           <TabsTrigger value="returns">Returns</TabsTrigger>
           <TabsTrigger value="books">Books</TabsTrigger>
+          <TabsTrigger value="tally">Books from Tally</TabsTrigger>
+          <TabsTrigger value="rates">Rate-wise &amp; HSN</TabsTrigger>
+          <TabsTrigger value="next">Next year</TabsTrigger>
           <TabsTrigger value="differences">Differences</TabsTrigger>
           <TabsTrigger value="gstr9">
             GSTR-9
@@ -229,7 +256,38 @@ function JobPage() {
           <ReturnsTab job={job} onChanged={() => load(true)} label={monthLabel} />
         </TabsContent>
         <TabsContent value="books">
-          <BooksTab months={months} state={state} onChange={change} books={books} readOnly={readOnly} />
+          <BooksTab months={months} state={state} onChange={change} books={books} readOnly={readOnly} rates={rates} hasDetail={!!detail} />
+        </TabsContent>
+        <TabsContent value="tally">
+          <TallyTab
+            job={{ id: job.id, name: job.name, gstin: job.gstin, financialYear: job.financialYear, fy: fyText(job.financialYear) }}
+            months={months}
+            books={job.books}
+            state={state}
+            onChange={change}
+            users={lists.users}
+            readOnly={readOnly}
+            hasDetail={!!detail}
+            userName={session?.user?.name ?? ""}
+          />
+        </TabsContent>
+        <TabsContent value="rates">
+          <RatesTab
+            detail={detail}
+            months={months}
+            state={state}
+            onChange={change}
+            booksRates={booksRates}
+            books={books}
+            values={values}
+            aato={job.prevYearAato ?? job.panTurnover ?? null}
+            readOnly={readOnly}
+            onRead={readJsons}
+            reading={reading}
+          />
+        </TabsContent>
+        <TabsContent value="next">
+          <NextYearTab job={job} detail={detail} state={state} onChange={change} readOnly={readOnly} />
         </TabsContent>
         <TabsContent value="differences">
           <DifferencesTab comparisons={cmp} periodNames={job.periods.map((p) => periodName(p, monthLabel))} />
