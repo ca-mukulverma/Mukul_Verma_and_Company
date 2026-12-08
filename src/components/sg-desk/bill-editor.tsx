@@ -12,7 +12,8 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { gstinValid, stateFromGstin } from "@/lib/sg-desk/matcher";
-import { transportRate } from "@/lib/sg-desk/excel";
+import { billRates, taxableAt, transportRate } from "@/lib/sg-desk/excel";
+import { gstinCheck, nameMatch } from "@/lib/sg-desk/desk";
 import * as H from "@/lib/sg-desk/hsn";
 import type { Batch, Bill } from "@/lib/sg-desk/types";
 import { dmy, inr } from "@/lib/sg-desk/util";
@@ -93,9 +94,14 @@ export function BillEditor({ bill, batch, onNext }: { bill: Bill; batch: Batch; 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- desk.ctx: new Tally data
   const ledgers = useMemo(() => desk.ledgerNames("party"), [desk, desk.ctx]);
   const transport = Number(bill.transport) || 0;
-  const hsnSrc = batch.info?.hsn?.rows ?? [];
-  const trChoices = bill.kind === "credit" && transport > 0 ? H.transportChoices(bill, hsnSrc) : [];
-  const rates = [...new Set([5, 12, 18, 28, ...bill.items.map((i) => Number(i.gst_rate) || 0).filter(Boolean)])].sort((a, b) => a - b);
+  const rates = billRates(bill);
+  const trRate = transportRate(bill);
+  const atRate = taxableAt(bill, trRate);
+  // the ledger in the box (typed or chosen): its GSTIN and how close its name is
+  const shown = desk.ctx.ledgers.has(ledger) ? ledger : bill.match?.ledger ?? "";
+  const shownInfo = shown ? desk.ctx.ledgers.get(shown) : null;
+  const pct = shown ? nameMatch(desk.ctx, bill.party?.name ?? "", shown) : 0;
+  const gst = shownInfo ? gstinCheck(bill.party?.gstin ?? "", shownInfo.gstin ?? "") : null;
   const left = bill.kind === "cash" ? H.memoLeft({ ...bill, hsn_rows: hsnRows }) : {};
   // eslint-disable-next-line react-hooks/exhaustive-deps -- desk.ctx: new Tally data
   const hsnCodes = useMemo(() => desk.hsnList(), [desk, desk.ctx]);
@@ -192,7 +198,7 @@ export function BillEditor({ bill, batch, onNext }: { bill: Bill; batch: Batch; 
             </div>
             {bill.kind === "credit" && (
               <div className="space-y-2 rounded border p-2">
-                <div className="font-medium">Add Transport</div>
+                <div className="font-medium">Transport (inside the Excel&apos;s taxable value)</div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Input
                     disabled={locked || busy}
@@ -201,10 +207,8 @@ export function BillEditor({ bill, batch, onNext }: { bill: Bill; batch: Batch; 
                     placeholder="Amount"
                     onBlur={(e) => num(e.target.value) !== transport && saveNow({ transport: num(e.target.value) })}
                   />
-                  <label className="flex items-center gap-1">
-                    <Checkbox disabled={locked || busy} checked={bill.transport_gst !== false} onCheckedChange={(c) => saveNow({ transport_gst: !!c })} /> GST on transport
-                  </label>
-                  <select disabled={locked || busy || bill.transport_gst === false} className="rounded border bg-background px-1 py-1" value={transportRate(bill)} onChange={(e) => saveNow({ transport_rate: Number(e.target.value) })}>
+                  taken out of the value at GST
+                  <select disabled={locked || busy || !rates.length} className="rounded border bg-background px-1 py-1" value={trRate} onChange={(e) => saveNow({ transport_rate: Number(e.target.value) })}>
                     {rates.map((r) => (
                       <option key={r} value={r}>
                         {r}%
@@ -212,23 +216,27 @@ export function BillEditor({ bill, batch, onNext }: { bill: Bill; batch: Batch; 
                     ))}
                   </select>
                 </div>
-                {trChoices.length > 1 && (
-                  <div className="flex items-center gap-2">
-                    HSN
-                    <select disabled={locked || busy} className="rounded border bg-background px-1 py-1" value={bill.transport_hsn ?? ""} onChange={(e) => saveNow({ transport_hsn: e.target.value })}>
-                      <option value="">Choose</option>
-                      {trChoices.map((r) => (
-                        <option key={`${r.hsn}|${r.uqc}`} value={r.hsn}>
-                          {r.hsn} {r.desc}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
                 {transport > 0 && (
-                  <div className="text-xs text-muted-foreground">
-                    Transport {inr(transport)} + GST {inr(Object.values(bill.transport_tax ?? {}).reduce((a, x) => a + x, 0))} is in the total.
-                  </div>
+                  <table className="w-full text-xs">
+                    <tbody>
+                      <tr>
+                        <td>Taxable value at GST {trRate}% (Excel)</td>
+                        <td className="text-right">{inr(atRate)}</td>
+                      </tr>
+                      <tr>
+                        <td>less Transport</td>
+                        <td className="text-right">− {inr(transport)}</td>
+                      </tr>
+                      <tr className={cn("border-t font-medium", transport > atRate + 0.005 && "text-red-600")}>
+                        <td>Goods sales at GST {trRate}%</td>
+                        <td className="text-right">{inr(atRate - transport)}</td>
+                      </tr>
+                      <tr className="text-muted-foreground">
+                        <td>Bill value (unchanged, as in the Excel)</td>
+                        <td className="text-right">{inr(bill.total)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
                 )}
               </div>
             )}
@@ -380,22 +388,50 @@ export function BillEditor({ bill, batch, onNext }: { bill: Bill; batch: Batch; 
                 <UserPlus className="mr-1 h-4 w-4" /> New ledger in Tally
               </Button>
             )}
-            {bill.match?.status && <Badge variant="outline">{matchWords(bill.match.status, bill.match.score)}</Badge>}
+            {shown && (
+              <span className={cn("rounded px-2 py-0.5 text-xs font-medium", pct >= 90 ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200" : pct >= 70 ? "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200" : "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200")} title="How close the bill's party name is to this ledger's name in Tally">
+                Name match {pct}%
+              </span>
+            )}
+            {bill.match?.status && shown === bill.match.ledger && <Badge variant="outline">{matchWords(bill.match.status, bill.match.score)}</Badge>}
           </div>
           {!locked && (bill.match?.candidates?.length ?? 0) > 0 && (
             <div className="flex flex-wrap gap-1 text-xs">
               Close names:
               {bill.match!.candidates.slice(0, 6).map((c: any) => (
                 <button key={c.name} className="rounded bg-muted px-2 hover:bg-muted/70" onClick={() => setLedger(c.name)}>
-                  {c.name}
+                  {c.name} ({nameMatch(desk.ctx, bill.party?.name ?? "", c.name)}%{c.why === "same GSTIN" ? ", same GSTIN" : ""})
                 </button>
               ))}
             </div>
           )}
-          {v.ledgerInfo && (
-            <div className="text-xs text-muted-foreground">
-              {v.ledgerInfo.parent} {v.ledgerInfo.gstin ? `· GSTIN ${v.ledgerInfo.gstin}` : ""} {v.ledgerInfo.state ? `· ${v.ledgerInfo.state}` : ""}
-              {v.ledgerInfo.gstin && bill.party?.gstin && v.ledgerInfo.gstin !== bill.party.gstin && <span className="text-red-600"> – GSTIN differs from the bill</span>}
+          {shownInfo && (
+            <div className="space-y-1 rounded border p-2 text-xs">
+              <div>
+                <b>{shown}</b>
+                {shown !== bill.match?.ledger && <span className="text-amber-600"> (not saved yet – press &apos;Use this ledger&apos;)</span>}
+              </div>
+              <div className="text-muted-foreground">
+                Under {shownInfo.parent || "-"}
+                {shownInfo.state ? ` · ${shownInfo.state}` : ""}
+              </div>
+              <div className="grid grid-cols-[7rem_1fr] gap-x-2">
+                <span className="text-muted-foreground">Ledger GSTIN</span>
+                <span className="font-mono">{shownInfo.gstin || "–"}</span>
+                <span className="text-muted-foreground">Bill GSTIN</span>
+                <span className="font-mono">{bill.party?.gstin || "–"}</span>
+              </div>
+              {gst && (
+                <div
+                  className={cn(
+                    "font-medium",
+                    gst.code === "same" ? "text-emerald-700 dark:text-emerald-300" : gst.code === "differs" ? "text-red-600" : gst.code === "none" ? "text-muted-foreground" : "text-amber-600"
+                  )}
+                >
+                  {gst.code === "same" ? "✓ " : gst.code === "differs" ? "✗ " : ""}
+                  {gst.text}
+                </div>
+              )}
             </div>
           )}
         </CardContent>

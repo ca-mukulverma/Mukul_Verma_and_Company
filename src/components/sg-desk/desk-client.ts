@@ -142,7 +142,7 @@ export class SgDesk {
   // ── a bill on screen ────────────────────────────────────────────────────
 
   view(bill: Bill) {
-    return D.view(this.ctx, bill, this.batches.get(bill.batch_id) ?? null);
+    return D.view(this.ctx, bill);
   }
   status(bill: Bill) {
     return D.status(bill, this.view(bill));
@@ -203,7 +203,7 @@ export class SgDesk {
     if (b.posted) throw new D.DeskError("Already entered in Tally.");
     if (checked && pendingHsn) b = D.applyChanges(this.ctx, b, { hsn_rows: pendingHsn });
     if (checked) {
-      const p = D.view(this.ctx, b, this.batches.get(b.batch_id) ?? null).plan;
+      const p = D.view(this.ctx, b).plan;
       if (p.errors.length) throw new D.DeskError("Cannot mark checked yet:\n- " + p.errors.join("\n- "));
     }
     b.checked = checked;
@@ -563,7 +563,7 @@ export class SgDesk {
     const b = structuredClone(claimed);
     try {
       if (b.reentry) return b.reentry.mode === "create" ? await this.recreate(b) : await this.reenter(b);
-      const p = D.view(this.ctx, b, this.batches.get(b.batch_id) ?? null).plan;
+      const p = D.view(this.ctx, b).plan;
       const pr = b.post_result ?? {};
       if (v.duplicate && !forceDuplicate && !pr.sales?.ok) throw new D.DeskError(`Voucher no. ${b.bill_no} is already in Tally (${p.voucher_type}) - not entered again.`);
       pr.voucher_type = p.voucher_type;
@@ -701,7 +701,7 @@ export class SgDesk {
   private async reenter(b: Bill) {
     const re = b.reentry!;
     const old = re.old;
-    const p = { ...D.view(this.ctx, b, this.batches.get(b.batch_id) ?? null).plan };
+    const p = { ...D.view(this.ctx, b).plan };
     const stamp = stampDmy();
     p.narration = `${(p.narration || "").trim()} | Edited ${stamp}: ${re.reason}`;
     const vt = old.voucher_type,
@@ -768,7 +768,7 @@ export class SgDesk {
   private async recreate(b: Bill) {
     const re = b.reentry!;
     const old = re.old;
-    const p = { ...D.view(this.ctx, b, this.batches.get(b.batch_id) ?? null).plan };
+    const p = { ...D.view(this.ctx, b).plan };
     const note = ` | Entered again ${stampDmy()}: ${re.reason}`;
     p.narration = `${(p.narration || "").trim()}${note}`;
     const pr = b.post_result ?? {};

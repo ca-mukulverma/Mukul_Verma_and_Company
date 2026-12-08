@@ -118,27 +118,25 @@ test("GSTR-1 Excel: one bill per invoice, continuation rows, totals", () => {
   assert.equal(Math.round(g.bills.reduce((a, b) => a + b.total, 0) * 100) / 100, 13515);
 });
 
-test("HSN sheet read and matched to the bills; transport needs its HSN", () => {
+test("HSN sheet read and matched to the bills; transport stays inside them", () => {
   const h = H.readHsn(SHEETS);
   assert.equal(h.rows.length, 3);
   const bills = X.gstr1Bills(SHEETS).bills.map((b, i) => ({ ...b, id: `x.${i}`, batch_id: "x", seq: i }));
   const batch = { id: "x", kind: "credit", filename: "g.xlsx", file: "", created_at: 0, created_by: "t", info: { hsn: h }, bills, next_seq: 5 };
   assert.equal(D.creditHsnCheck(batch).ok, true, D.creditHsnCheck(batch).message);
-  // transport typed on 845 at 18%: two HSNs at 18%, so it must be chosen
+  // transport typed on 845 is inside the Excel's 18% value: bill and HSN unchanged
   const b = bills[1];
-  Object.assign(b, { transport: 200, transport_gst: true, transport_rate: 18, total: null, round_off: null });
+  Object.assign(b, { transport: 200, transport_rate: 18 });
   X.finalise(b);
-  assert.equal(b.total, 1941);
-  assert.equal(D.creditHsnCheck(batch).ok, false);
-  assert.deepEqual(
-    H.transportChoices(b, h.rows).map((r) => r.hsn),
-    ["8424", "9020"]
-  );
-  b.transport_hsn = "9020";
+  assert.equal(b.total, 1705);
+  assert.deepEqual(b.warnings.filter((w) => /Transport/.test(w)), []);
   const hc = D.creditHsnCheck(batch);
   assert.equal(hc.ok, true, hc.message);
-  assert.equal(hc.hsn.taxable, 12700);
-  assert.equal(hc.hsn.cgst, 450.5);
+  assert.equal(hc.hsn.taxable, 12500);
+  // more than the value at that rate is flagged
+  Object.assign(b, { transport: 1200 });
+  X.finalise(b);
+  assert.ok(b.warnings.some((w) => /more than the value at GST 18%/.test(w)));
 });
 
 test("learner: cash memos found by number series; plan = Sales + cash Receipt", () => {
@@ -162,15 +160,19 @@ test("learner: cash memos found by number series; plan = Sales + cash Receipt", 
 test("credit bill with transport: ledgers, tax and the voucher XML", () => {
   const p = learned();
   const b = X.gstr1Bills(SHEETS).bills.find((x) => x.bill_no === "SGIT/2627/845");
-  Object.assign(b, { kind: "credit", match: { ledger: "Gamma Hydro Pvt. Ltd." }, transport: 200, transport_gst: true, transport_rate: 18, total: null, round_off: null });
+  Object.assign(b, { kind: "credit", match: { ledger: "Gamma Hydro Pvt. Ltd." }, transport: 200, transport_rate: 18 });
   X.finalise(b);
+  assert.equal(b.total, 1705);
   const pl = V.plan(b, p, ledgerMap(), new Map());
   assert.deepEqual(pl.errors, []);
   const cr = Object.fromEntries(pl.lines.filter((l) => l.cr).map((l) => [l.ledger, l.cr]));
+  // transport comes out of the 18% goods value; tax and total stay as in the Excel
   assert.equal(cr["Transportation Charges 18% SALES"], 200);
-  assert.equal(cr["Gst Sales 18%"], 1000);
+  assert.equal(cr["Gst Sales 18%"], 800);
   assert.equal(cr["Gst Sales 5%"], 500);
-  assert.equal(cr["OUTPUT CGST 9%"], 108);
+  assert.equal(cr["OUTPUT CGST 9%"], 90);
+  assert.equal(pl.lines.find((l) => l.role === "party").dr, 1705);
+  assert.match(V.plan({ ...b, transport: 1500 }, p, ledgerMap(), new Map()).errors.join(), /more than the bill's value at GST 18%/);
   const dr = pl.lines.filter((l) => l.dr).reduce((a, l) => a + l.dr, 0);
   const crs = pl.lines.filter((l) => l.cr).reduce((a, l) => a + l.cr, 0);
   assert.equal(Math.round((dr - crs) * 100), 0);
@@ -228,4 +230,16 @@ test("GSTIN check digit, cash memo reply, Excel round trip", async () => {
   const back = await X.readSheets(out);
   assert.deepEqual(Object.keys(back), ["hsn"]);
   assert.equal(H.readHsn(back).rows.length, 3);
+});
+
+test("party ledger: name match % and GSTIN check", () => {
+  const ctx = D.makeCtx({ profile: null, masters: { groups: GROUPS, ledgers: LEDGERS, items: [], units: [], godowns: [], vtypes: VTYPES }, memory: null, index: [], existing: null, seller: D.DEFAULT_SELLER, company: "" });
+  assert.equal(D.nameMatch(ctx, "GAMMA HYDRO PVT. LTD.", "Gamma Hydro Pvt. Ltd."), 100);
+  const close = D.nameMatch(ctx, "ALPHA ENGG BHOPAL PVT LTD", "Alpha Engineering Bhopal Pvt Ltd");
+  assert.ok(close > 50 && close < 100, String(close));
+  assert.ok(D.nameMatch(ctx, "SIGMA WORKS", "Walk In 1") < 50);
+  assert.equal(D.gstinCheck("23AAACA1111A1Z0", "23aaaca1111a1z0").code, "same");
+  assert.equal(D.gstinCheck("23AAACA1111A1Z0", NEW_GST).code, "differs");
+  assert.equal(D.gstinCheck("23AAACA1111A1Z0", "").code, "ledger-none");
+  assert.equal(D.gstinCheck("", NEW_GST).code, "bill-none");
 });

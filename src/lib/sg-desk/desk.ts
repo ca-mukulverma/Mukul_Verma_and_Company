@@ -2,9 +2,9 @@
 // What the SG Desk screens do with bills, apart from saving and Tally
 // (sg/services.py): match, plan, status, duplicates, HSN checks, months.
 // Pure functions over the loaded data, used in the browser and in tests.
-import { finalise, transportRate } from "./excel";
+import { finalise } from "./excel";
 import * as hsn from "./hsn";
-import { matchItem, matchParty } from "./matcher";
+import { matchItem, matchParty, norm, similarity } from "./matcher";
 import { Tree } from "./tree";
 import type { Batch, BatchSummary, Bill, Masters, Memory, Profile, Seller } from "./types";
 import { Counter, dmy, r2 } from "./util";
@@ -95,16 +95,13 @@ export interface View {
   ledgerInfo: any | null;
 }
 
-export function hsnProblems(bill: Bill, batch: Batch | null): string[] {
+export function hsnProblems(bill: Bill): string[] {
   if (bill.kind === "cash") return hsn.memoProblems(bill);
-  if ((Number(bill.transport) || 0) > 0 && batch) {
-    const h = batch.info?.hsn;
-    if (h && !hsn.transportHsn(bill, h.rows)) return ["Choose the HSN for the transport (it goes under the goods' HSN of the same GST rate)."];
-  }
+  // transport is inside the Excel's taxable value, so already in its HSN sheet
   return [];
 }
 
-export function view(ctx: Ctx, bill: Bill, batch: Batch | null): View {
+export function view(ctx: Ctx, bill: Bill): View {
   let p: Plan;
   const empty = (msg: string): Plan => ({
     voucher_type: "",
@@ -131,7 +128,7 @@ export function view(ctx: Ctx, bill: Bill, batch: Batch | null): View {
     }
   } else p = empty("Read everything from Tally first (Tally & Pattern).");
   if (!bill.posted) {
-    const hp = hsnProblems(bill, batch);
+    const hp = hsnProblems(bill);
     if (hp.length) p.errors = [...p.errors, ...hp];
   }
   const pl = p.party_ledger || bill.match?.ledger || "";
@@ -141,6 +138,28 @@ export function view(ctx: Ctx, bill: Bill, batch: Batch | null): View {
 export function ledgerInfo(ctx: Ctx, name: string) {
   const l = ctx.ledgers.get(name);
   return l ? { ...l, chain: ctx.tree.chain(name) } : null;
+}
+
+// How close the bill's party name is to a Tally ledger (its name, aliases,
+// mailing name), 0..100 – shown beside the ledger as in the desktop app
+export function nameMatch(ctx: Ctx, partyName: string, ledger: string): number {
+  const l = ctx.ledgers.get(ledger);
+  if (!l || !String(partyName ?? "").trim()) return 0;
+  const names = [l.name, ...(l.aliases ?? []), ...(l.mailing_name ? [l.mailing_name] : [])].filter(Boolean);
+  if (names.some((x: string) => norm(x) === norm(partyName))) return 100;
+  return Math.round(Math.max(0, ...names.map((x: string) => similarity(partyName, x))) * 100);
+}
+
+export type GstinCheck = { code: "same" | "differs" | "ledger-none" | "bill-none" | "none"; text: string };
+
+// The bill's GSTIN against the chosen ledger's GSTIN in Tally
+export function gstinCheck(billGstin: string, ledgerGstin: string): GstinCheck {
+  const b = String(billGstin ?? "").trim().toUpperCase(),
+    l = String(ledgerGstin ?? "").trim().toUpperCase();
+  if (b && l) return b === l ? { code: "same", text: "GSTIN matches the bill" } : { code: "differs", text: `GSTIN does NOT match: bill ${b}, ledger ${l}` };
+  if (b) return { code: "ledger-none", text: `Ledger has no GSTIN in Tally; the bill has ${b}` };
+  if (l) return { code: "bill-none", text: `The bill has no GSTIN; the ledger has ${l}` };
+  return { code: "none", text: "No GSTIN on the bill or the ledger" };
 }
 
 export function postedKeys(ctx: Ctx): Set<string> {
@@ -195,17 +214,10 @@ export function applyChanges(ctx: Ctx, bill: Bill, changes: Record<string, any>)
   if (bill.posted) throw new DeskError("Already entered in Tally - cannot change.");
   const b: Bill = structuredClone(bill);
   const partyChanged = "party" in changes && (changes.party?.name !== b.party?.name || changes.party?.gstin !== b.party?.gstin);
-  const trState = () => {
-    const amt = r2(b.transport || 0);
-    return amt ? `${amt}|${transportRate(b)}` : "";
-  };
-  const before = trState();
+  // transport only moves value from a goods sales ledger to the transport
+  // ledger: the bill's total stays as in the Excel
   for (const [k, v] of Object.entries(changes)) if (EDITABLE.has(k)) (b as any)[k] = v;
   if ("total" in changes) b.round_off = null;
-  else if (trState() !== before) {
-    b.total = null;
-    b.round_off = null;
-  }
   b.checked = false;
   return refresh(ctx, b, partyChanged && !b.match_manual, true);
 }
@@ -228,9 +240,8 @@ export function creditHsnCheck(batch: Batch) {
     };
   }
   const bills = batch.bills;
-  const kinds = new Set<string>(h.sheets.map((x: any) => x.kind));
-  const [trRows, problems] = hsn.transportRows(bills, h.rows, kinds);
-  const rows = [...h.rows.map((r: any) => ({ ...r })), ...trRows];
+  const problems: string[] = [];
+  const rows = h.rows.map((r: any) => ({ ...r }));
   const ht = hsn.totals(rows);
   const st = hsn.billTotals(bills);
   for (const [k, v] of Object.entries(batch.info?.skipped_totals ?? {})) (st as any)[k] = r2(((st as any)[k] ?? 0) + Number(v));

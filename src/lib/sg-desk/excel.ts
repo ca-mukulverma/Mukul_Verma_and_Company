@@ -61,20 +61,32 @@ export function _s(v: unknown): string {
   return String(v).trim();
 }
 
-// ── transport typed on the bill screen (not in the Excel) ───────────────────
+// ── transport typed on the bill screen ───────────────────────────────────────
+// The GSTR-1 Excel's taxable value already includes the transport. The amount
+// typed on the screen is taken out of that GST rate's goods value and goes to
+// the transport ledger; the bill's tax and total do not change, so the bill
+// still matches the Excel and its HSN sheet.
 
-// GST % on the transport: 0 when 'GST on transport' is off, else the chosen
-// rate, else the highest goods rate on the bill (18 if none)
-export function transportRate(b: any): number {
-  if (b.transport_gst === false) return 0;
-  const r = b.transport_rate;
-  if (r !== null && r !== undefined && r !== "" && !Number.isNaN(Number(r))) return Number(r);
-  const rates = (b.items ?? []).filter((i: any) => i.amount).map((i: any) => Number(i.gst_rate) || 0);
-  const mx = rates.length ? Math.max(...rates) : 0;
-  return mx || 18;
+// Rates on the bill (lines with a value), lowest first
+export function billRates(b: any): number[] {
+  return [...new Set<number>((b.items ?? []).filter((i: any) => i.amount).map((i: any) => Number(i.gst_rate) || 0))].sort((x, y) => x - y);
 }
 
-// GST on the transport: {cgst, sgst} or {igst}; empty without transport or GST
+// The GST rate whose value holds the transport: the chosen one if the bill has
+// it, else the highest rate on the bill
+export function transportRate(b: any): number {
+  const rates = billRates(b);
+  const r = b.transport_rate;
+  if (r !== null && r !== undefined && r !== "" && rates.includes(Number(r))) return Number(r);
+  return rates.length ? rates[rates.length - 1] : 0;
+}
+
+// Taxable value at a rate on the bill
+export function taxableAt(b: any, rate: number): number {
+  return r2((b.items ?? []).filter((i: any) => Math.abs((Number(i.gst_rate) || 0) - rate) < 0.001).reduce((a: number, i: any) => a + (Number(i.amount) || 0), 0));
+}
+
+// The GST already in the bill on the transport part (shown only)
 export function transportTax(b: any, inter?: boolean): Record<string, number> {
   const amt = r2(b.transport);
   const rate = transportRate(b);
@@ -135,10 +147,8 @@ export function finalise<T extends Partial<Bill>>(b: T): T {
   }
   const charges = r2(sumBy(bb.charges ?? [], "amount"));
   const transport = r2(bb.transport || 0);
-  const tt = transportTax(bb);
-  bb.transport_tax = tt;
-  const ttSum = Object.values(tt).reduce((a, v) => a + v, 0);
-  const subtotal = r2(taxable + bb.cgst + bb.sgst + bb.igst + (bb.cess || 0) + charges + transport + ttSum);
+  bb.transport_tax = transportTax(bb);
+  const subtotal = r2(taxable + bb.cgst + bb.sgst + bb.igst + (bb.cess || 0) + charges);
   if (bb.total === null || bb.total === undefined || bb.total === 0) {
     let ro = bb.round_off;
     if (ro === null || ro === undefined) {
@@ -167,6 +177,11 @@ export function finalise<T extends Partial<Bill>>(b: T): T {
   if (g) {
     if (!gstinValid(g)) w.push(`GSTIN ${g} looks invalid (format/check digit).`);
     else if (!bb.party.state) bb.party.state = stateFromGstin(g);
+  }
+  if (transport > 0) {
+    const tr = transportRate(bb);
+    const at = taxableAt(bb, tr);
+    if (transport > at + 0.005) w.push(`Transport ${transport.toFixed(2)} is more than the value at GST ${tr}% (${at.toFixed(2)}).`);
   }
   if (bb.cgst && bb.igst) w.push("Bill has both CGST/SGST and IGST.");
   if (Math.abs(bb.cgst - bb.sgst) > 0.05) w.push(`CGST ${bb.cgst.toFixed(2)} and SGST ${bb.sgst.toFixed(2)} are not equal.`);

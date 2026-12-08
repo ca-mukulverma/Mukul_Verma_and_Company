@@ -85,8 +85,8 @@ Python, in `src/lib/sg-desk/`:
 
 | File | What |
 |---|---|
-| `excel.ts` | GSTR-1 Excel (sheet with *Invoice Number* / *Invoice Value*, two heading rows, continuation rows), transport on top, `finalise` |
-| `hsn.ts` | HSN sheet reading, credit/cash HSN match, transport HSN, cash memo HSN rows, HSN working Excel |
+| `excel.ts` | GSTR-1 Excel (sheet with *Invoice Number* / *Invoice Value*, two heading rows, continuation rows), transport, `finalise` |
+| `hsn.ts` | HSN sheet reading, credit/cash HSN match, cash memo HSN rows, HSN working Excel |
 | `matcher.ts` | GSTIN check, party / item matching |
 | `learner.ts` | Learns SG's pattern from its vouchers (memo series, rate map, transport ledgers, receipts) |
 | `voucher.ts` | The plan (ledger lines) and the Tally XML: sales with GST registration, cash receipt, ledger, item |
@@ -110,6 +110,27 @@ did:
 - Tally import file
 
 The screens are in `src/components/sg-desk/*-tab.tsx`.
+
+## Transport on credit bills
+
+The GSTR-1 Excel's taxable value already includes the transport. On the bill,
+type the transport amount and choose the GST rate it is inside (the highest rate
+on the bill by default).
+
+- The amount is taken out of that rate's goods sales ledger and goes to the
+  transport ledger (Tally & Pattern → the 'Transport' column of that rate).
+- Tax, bill total and the HSN sheet stay exactly as in the Excel, so the bill still
+  matches.
+- Transport more than the bill's value at that rate is refused.
+
+## Party ledger on the bill
+
+- Beside the chosen ledger, **Name match %** shows how close the bill's party name
+  is to the ledger's name, aliases or mailing name in Tally. Green is 90% or more,
+  amber is 70% or more, red is below that.
+- Close names offered as choices show their % too.
+- The ledger's GSTIN in Tally is shown beside the bill's GSTIN, with a plain answer:
+  matches, does NOT match, or one of them has none.
 
 ## Working on SG's PC
 
