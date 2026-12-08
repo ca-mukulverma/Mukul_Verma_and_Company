@@ -30,7 +30,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const created = await prisma.$transaction(async (tx) => {
     // The same file again: nothing new
     const same = await tx.gstr9File.findFirst({ where: { jobId: id, kind: f.kind, sha256: f.sha256 }, select: { id: true } });
-    if (same) return null;
+    if (same) return { id: same.id, duplicate: true };
     // One copy of a monthly return per month (a 2B in parts keeps every part)
     if (month && f.kind !== "GSTR2B_JSON" && f.kind !== "GSTR2B_OTHER") {
       await tx.gstr9File.deleteMany({ where: { jobId: id, kind: f.kind, month } });
@@ -52,7 +52,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       select: { id: true },
     });
     await logGstr9(tx, { jobId: id, action: "file_added", note: `${FILE_KIND_LABELS[f.kind]}${monthKey ? ` ${monthKey}` : ""}: ${f.fileName}`, userId: access.userId });
-    return file;
+    return { id: file.id, duplicate: false };
   });
-  return NextResponse.json({ id: created?.id ?? null, duplicate: !created });
+  return NextResponse.json(created);
 }

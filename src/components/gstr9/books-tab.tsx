@@ -1,14 +1,21 @@
 "use client";
 
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
+import { ChevronDown, ChevronRight, Copy } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { Heads } from "@/lib/gst-read/types";
 import { monthLabel } from "@/lib/gst-read/working";
-import type { BookMonth, BooksYear, Comparison, WorkingState } from "@/lib/gstr9-working";
+import type { BookMonth, BooksYear, Comparison, PeriodRates, WorkingState } from "@/lib/gstr9-working";
+import { YEAR_KEY } from "@/lib/gstr9-detail";
+import { NO_TAX_KEYS, rateKey, rateLabel, ROUND_OFF, sortRateKeys, TAX_RATES, type RateCell, type RateTable } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
 import { AmountInput, money } from "./cells";
 
-// Books typed month by month (docs/GSTR9.md §7): the firm's BOOKS sheets.
-// Each group is a set of heads; tax-only groups have no taxable value.
+// Books typed month by month, or once for the year (docs/GSTR9.md §7.3):
+// the firm's BOOKS sheets. Each group is a set of heads; tax-only groups
+// have no taxable value. Then the books by rate: the same as GSTR-1 when
+// staff say so, or typed rate by rate.
 
 type HeadKey = keyof Heads;
 interface Group {
@@ -26,6 +33,8 @@ const GROUPS: Group[] = [
 
 const HEAD_LABEL: Record<HeadKey, string> = { taxable: "Taxable", igst: "IGST", cgst: "CGST", sgst: "SGST", cess: "Cess" };
 const ZERO: Heads = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
+const HEADS: HeadKey[] = ["taxable", "igst", "cgst", "sgst", "cess"];
+const periodText = (p: string) => (p === YEAR_KEY ? "The year" : monthLabel(p));
 
 export function BooksTab({
   months,
@@ -33,44 +42,79 @@ export function BooksTab({
   onChange,
   books,
   readOnly,
+  rates,
+  hasDetail,
 }: {
   months: string[];
   state: WorkingState;
   onChange: (next: WorkingState) => void;
   books: BooksYear;
   readOnly: boolean;
+  rates: PeriodRates[];
+  hasDetail: boolean;
 }) {
-  const setHead = (month: string, group: Group["key"], head: HeadKey, n: number | null) => {
-    const b: BookMonth = { ...(state.books[month] ?? {}) };
+  const yearly = state.booksMode === "yearly";
+  const rows = yearly ? [YEAR_KEY] : months;
+  const bookOf = (p: string): BookMonth | undefined => (p === YEAR_KEY ? state.booksYear : state.books[p]);
+
+  const setBook = (p: string, b: BookMonth) => {
+    if (p === YEAR_KEY) return onChange({ ...state, booksYear: b });
+    const next = { ...state.books };
+    if (Object.keys(b).length) next[p] = b;
+    else delete next[p];
+    onChange({ ...state, books: next });
+  };
+  const setHead = (p: string, group: Group["key"], head: HeadKey, n: number | null) => {
+    const b: BookMonth = { ...(bookOf(p) ?? {}) };
     const h: Heads = { ...(b[group] ?? ZERO), [head]: n ?? 0 };
     if (Object.values(h).every((x) => x === 0)) delete b[group];
     else b[group] = h;
-    setMonth(month, b);
+    setBook(p, b);
   };
-  const setExempt = (month: string, n: number | null) => {
-    const b: BookMonth = { ...(state.books[month] ?? {}) };
+  const setExempt = (p: string, n: number | null) => {
+    const b: BookMonth = { ...(bookOf(p) ?? {}) };
     if (n) b.exempt = n;
     else delete b.exempt;
-    setMonth(month, b);
+    setBook(p, b);
   };
-  const setMonth = (month: string, b: BookMonth) => {
-    const next = { ...state.books };
-    if (Object.keys(b).length) next[month] = b;
-    else delete next[month];
-    onChange({ ...state, books: next });
+  const setMode = (mode: "monthly" | "yearly") => {
+    if (mode === state.booksMode) return;
+    const other = mode === "yearly" ? "month by month" : "for the year";
+    if (!confirm(`Type the books ${mode === "yearly" ? "once for the year" : "month by month"}? What is typed ${other} is kept and comes back if you switch again.`)) return;
+    onChange({ ...state, booksMode: mode });
   };
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium">Books typed</span>
+        <div className="inline-flex rounded-md border p-0.5">
+          {(["monthly", "yearly"] as const).map((m) => (
+            <button
+              key={m}
+              disabled={readOnly}
+              onClick={() => setMode(m)}
+              className={cn("rounded px-3 py-1 text-xs", (state.booksMode ?? "monthly") === m ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted")}
+            >
+              {m === "monthly" ? "Month by month" : "Once for the year"}
+            </button>
+          ))}
+        </div>
+        {state.booksSource?.kind === "tally" && (
+          <span className="rounded border border-sky-300 bg-sky-50 px-2 py-0.5 text-xs text-sky-800 dark:bg-sky-950/30 dark:text-sky-300">
+            Filled from Tally ({state.booksSource.companies.join(", ")}) on {new Date(state.booksSource.at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} by {state.booksSource.by}; changes typed since are yours
+          </span>
+        )}
+      </div>
       <p className="text-sm text-muted-foreground">
-        Type the books month by month (sales and credit notes with their tax, exempt sales, ITC and RCM). Totals and differences with the returns update as you type.
+        {yearly ? "Type the year's totals from the books (sales and credit notes with their tax, exempt sales, ITC and RCM). The differences with the returns are then for the year only." : "Type the books month by month (sales and credit notes with their tax, exempt sales, ITC and RCM). Totals and differences with the returns update as you type."}
       </p>
       <div className="overflow-x-auto rounded-md border">
         <table className="text-xs">
           <thead>
             <tr className="border-b bg-muted/50">
               <th rowSpan={2} className="sticky left-0 z-10 bg-muted px-2 py-1 text-left">
-                Month
+                {yearly ? "Period" : "Month"}
               </th>
               {GROUPS.map((g) => (
                 <th key={g.key} colSpan={g.heads.length} className="border-l px-2 py-1 text-center">
@@ -92,11 +136,11 @@ export function BooksTab({
             </tr>
           </thead>
           <tbody>
-            {months.map((m) => {
-              const b = state.books[m];
+            {rows.map((m) => {
+              const b = bookOf(m);
               return (
                 <tr key={m} className="border-b">
-                  <td className="sticky left-0 z-10 whitespace-nowrap bg-background px-2 py-1 font-medium">{monthLabel(m)}</td>
+                  <td className="sticky left-0 z-10 whitespace-nowrap bg-background px-2 py-1 font-medium">{periodText(m)}</td>
                   {GROUPS.map((g) =>
                     g.heads.map((h, i) => (
                       <td key={`${g.key}-${h}`} className={cn("px-0.5 py-0.5", i === 0 && "border-l")}>
@@ -110,20 +154,197 @@ export function BooksTab({
                 </tr>
               );
             })}
-            <tr className="bg-muted/40 font-semibold">
-              <td className="sticky left-0 z-10 bg-muted px-2 py-1">Total</td>
-              {GROUPS.map((g) =>
-                g.heads.map((h, i) => (
-                  <td key={`${g.key}-${h}`} className={cn("px-2 py-1 text-right tabular-nums", i === 0 && "border-l")}>
-                    {money(books.total[g.key][h])}
-                  </td>
-                ))
-              )}
-              <td className="border-l px-2 py-1 text-right tabular-nums">{money(books.total.exempt)}</td>
-            </tr>
+            {!yearly && (
+              <tr className="bg-muted/40 font-semibold">
+                <td className="sticky left-0 z-10 bg-muted px-2 py-1">Total</td>
+                {GROUPS.map((g) =>
+                  g.heads.map((h, i) => (
+                    <td key={`${g.key}-${h}`} className={cn("px-2 py-1 text-right tabular-nums", i === 0 && "border-l")}>
+                      {money(books.total[g.key][h])}
+                    </td>
+                  ))
+                )}
+                <td className="border-l px-2 py-1 text-right tabular-nums">{money(books.total.exempt)}</td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
+
+      <BooksByRate state={state} onChange={onChange} rates={rates} readOnly={readOnly} hasDetail={hasDetail} />
+    </div>
+  );
+}
+
+// ── Books by rate ──
+
+function BooksByRate({ state, onChange, rates, readOnly, hasDetail }: { state: WorkingState; onChange: (next: WorkingState) => void; rates: PeriodRates[]; readOnly: boolean; hasDetail: boolean }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const setEntry = (period: string, entry: { same?: boolean; rates?: RateTable } | null) => {
+    const next = { ...(state.bookRates ?? {}) };
+    if (entry && (entry.same || (entry.rates && Object.keys(entry.rates).length))) next[period] = entry;
+    else delete next[period];
+    onChange({ ...state, bookRates: next });
+  };
+  const sameForAll = () => {
+    const next = { ...(state.bookRates ?? {}) };
+    for (const p of rates) if (!next[p.period]?.rates || confirm(`${periodText(p.period)} is typed by rate: take GSTR-1 instead?`)) next[p.period] = { same: true };
+    onChange({ ...state, bookRates: next });
+  };
+
+  return (
+    <div className="overflow-x-auto rounded-md border">
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b bg-muted/50 px-3 py-2">
+        <div>
+          <div className="text-sm font-semibold">Books by rate (for the rate-wise working and GSTR-9C table 9)</div>
+          <div className="text-xs text-muted-foreground">
+            Where the books agree with GSTR-1, tick &quot;Same as GSTR-1&quot; and nothing more is typed: GSTR-1&apos;s rate-wise figures (with next year&apos;s corrections) are taken. Allowed difference: ₹{ROUND_OFF}. Otherwise type the period by rate.
+          </div>
+        </div>
+        {!readOnly && hasDetail && (
+          <Button size="sm" variant="outline" onClick={sameForAll}>
+            Same as GSTR-1 for every {state.booksMode === "yearly" ? "period" : "month"}
+          </Button>
+        )}
+      </div>
+      {!hasDetail && <p className="px-3 py-2 text-xs text-amber-700 dark:text-amber-400">Read the JSONs first (Rate-wise &amp; HSN tab): GSTR-1&apos;s rate-wise figures come from there.</p>}
+      <table className="w-full text-xs">
+        <thead>
+          <tr className="border-b text-muted-foreground">
+            <th className="px-2 py-1 text-left font-medium">Period</th>
+            <th className="px-2 py-1 text-right font-medium">Books net taxable</th>
+            <th className="px-2 py-1 text-right font-medium">GSTR-1 net taxable</th>
+            <th className="px-2 py-1 text-center font-medium">Same as GSTR-1</th>
+            <th className="px-2 py-1 text-left font-medium">By rate</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {rates.map((p) => {
+            const g1Net = p.gstr1 ? Object.values(p.gstr1).reduce((s, c) => s + c.sales.taxable - c.notes.taxable, 0) : null;
+            const typed = !!state.bookRates?.[p.period]?.rates;
+            const status = p.same
+              ? p.sameButDiffers !== null
+                ? { text: `Books differ from GSTR-1 by ${money(p.sameButDiffers)}: type this period by rate`, bad: true }
+                : { text: "Taken from GSTR-1", bad: false }
+              : typed
+                ? p.ratesDontAdd !== null
+                  ? { text: `Typed; doesn't add up to the books' total by ${money(p.ratesDontAdd)}`, bad: true }
+                  : { text: "Typed", bad: false }
+                : { text: "Not given", bad: false };
+            return (
+              <Fragment key={p.period}>
+                <tr className="border-b">
+                  <td className="whitespace-nowrap px-2 py-0.5 font-medium">{periodText(p.period)}</td>
+                  <td className="px-2 py-0.5 text-right tabular-nums">{p.booksNet ? money(p.booksNet.taxable) : ""}</td>
+                  <td className="px-2 py-0.5 text-right tabular-nums">{g1Net == null ? "" : money(g1Net)}</td>
+                  <td className="px-2 py-0.5 text-center">
+                    <input type="checkbox" disabled={readOnly || !hasDetail} checked={p.same} onChange={(e) => setEntry(p.period, e.target.checked ? { same: true } : { rates: state.bookRates?.[p.period]?.rates })} />
+                  </td>
+                  <td className={cn("px-2 py-0.5", status.bad ? "font-medium text-red-700 dark:text-red-400" : "text-muted-foreground")}>{status.text}</td>
+                  <td className="px-2 py-0.5 text-right">
+                    {!p.same && (
+                      <button className="inline-flex items-center gap-0.5 text-sky-700 hover:underline dark:text-sky-400" onClick={() => setOpen(open === p.period ? null : p.period)}>
+                        {open === p.period ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                        {readOnly ? "See by rate" : "Type by rate"}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+                {open === p.period && !p.same && (
+                  <tr className="border-b bg-muted/20">
+                    <td colSpan={6} className="p-2">
+                      <RateEditor rates={state.bookRates?.[p.period]?.rates ?? {}} gstr1={p.gstr1} readOnly={readOnly} onChange={(r) => setEntry(p.period, { rates: r })} />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function RateEditor({ rates, gstr1, onChange, readOnly }: { rates: RateTable; gstr1: RateTable | null; onChange: (r: RateTable) => void; readOnly: boolean }) {
+  const [extra, setExtra] = useState<string[]>([]);
+  const keys = sortRateKeys([...Object.keys(rates), ...Object.keys(gstr1 ?? {}), ...extra]);
+  const all = sortRateKeys([...TAX_RATES.map(rateKey), ...NO_TAX_KEYS]).filter((k) => !keys.includes(k));
+  const set = (key: string, side: keyof RateCell, head: HeadKey, n: number | null) => {
+    const cell: RateCell = { sales: { ...ZERO, ...rates[key]?.sales }, notes: { ...ZERO, ...rates[key]?.notes } };
+    cell[side] = { ...cell[side], [head]: n ?? 0 };
+    const next = { ...rates, [key]: cell };
+    if (Object.values(cell.sales).every((x) => !x) && Object.values(cell.notes).every((x) => !x)) delete next[key];
+    onChange(next);
+  };
+  return (
+    <div className="space-y-2">
+      {!readOnly && (
+        <div className="flex flex-wrap items-center gap-2">
+          {gstr1 && (
+            <Button size="sm" variant="outline" onClick={() => onChange(JSON.parse(JSON.stringify(gstr1)))}>
+              <Copy className="mr-1 h-3.5 w-3.5" /> Start from GSTR-1&apos;s figures
+            </Button>
+          )}
+          {all.length > 0 && (
+            <Select value="" onValueChange={(k) => setExtra([...extra, k])}>
+              <SelectTrigger className="h-8 w-48 text-xs">
+                <SelectValue placeholder="Add a rate" />
+              </SelectTrigger>
+              <SelectContent>
+                {all.map((k) => (
+                  <SelectItem key={k} value={k}>
+                    {rateLabel(k)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+      )}
+      <table className="text-xs">
+        <thead>
+          <tr className="text-muted-foreground">
+            <th rowSpan={2} className="px-2 text-left font-medium">
+              Rate
+            </th>
+            <th colSpan={5} className="border-l px-2 text-center font-medium">
+              Sales
+            </th>
+            <th colSpan={5} className="border-l px-2 text-center font-medium">
+              Credit notes less debit notes
+            </th>
+            <th rowSpan={2} className="border-l px-2 text-right font-medium">
+              GSTR-1 net taxable
+            </th>
+          </tr>
+          <tr className="text-muted-foreground">
+            {(["sales", "notes"] as const).flatMap((side) =>
+              HEADS.map((h, i) => (
+                <th key={`${side}-${h}`} className={cn("px-1 font-normal", i === 0 && "border-l")}>
+                  {HEAD_LABEL[h]}
+                </th>
+              ))
+            )}
+          </tr>
+        </thead>
+        <tbody>
+          {keys.map((k) => (
+            <tr key={k}>
+              <td className="whitespace-nowrap px-2 font-medium">{rateLabel(k)}</td>
+              {(["sales", "notes"] as const).flatMap((side) =>
+                HEADS.map((h, i) => (
+                  <td key={`${side}-${h}`} className={cn("px-0.5 py-0.5", i === 0 && "border-l")}>
+                    <AmountInput value={rates[k]?.[side]?.[h] || null} disabled={readOnly} onCommit={(n) => set(k, side, h, n)} className="min-w-[5.5rem]" />
+                  </td>
+                ))
+              )}
+              <td className="border-l px-2 text-right tabular-nums text-muted-foreground">{gstr1?.[k] ? money(gstr1[k].sales.taxable - gstr1[k].notes.taxable) : ""}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
