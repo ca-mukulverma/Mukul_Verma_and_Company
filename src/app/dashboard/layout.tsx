@@ -62,7 +62,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   const [refreshKey, setRefreshKey] = useState(0);
 
   const role = session?.user?.role || "";
-  const navFlags = { debtors: session?.user?.canViewDebtors };
+  const navFlags = { debtors: session?.user?.canViewDebtors, sgDesk: session?.user?.canUseSgDesk };
   const groups = navGroups(role, navFlags);
   const items = navItems(role, navFlags);
   const current = activeHref(pathname, items);

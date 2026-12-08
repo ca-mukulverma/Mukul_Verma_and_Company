@@ -182,6 +182,9 @@ model User {
   // Partner who sees Debtors: Sundry Debtors ledgers synced from Tally, and
   // downloads / sends them (docs/TALLY_DEBTORS.md). Admins always do.
   canViewDebtors              Boolean                    @default(false)
+  // Staff allotted the SG Desk module (S.G Industrial Traders' sales into
+  // Tally, docs/SG_DESK.md). Admins always see it; nobody else does.
+  canUseSgDesk                Boolean                    @default(false)
   tallyLedgerEvents           TallyLedgerEvent[]
   credentialsUpdated          Credential[]               @relation("CredentialUpdatedBy")
   gstr9PartiesCreated         Gstr9Party[]               @relation("Gstr9PartyCreatedBy")

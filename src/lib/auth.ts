@@ -75,6 +75,7 @@ export const authOptions: NextAuthOptions = {
             canApproveBilling: true,
             canFollowUpTasks: true,
             canViewDebtors: true,
+            canUseSgDesk: true,
             roleVersion: true,
             sessionVersion: true,
           }, // Include avatar, isActive, and password
@@ -104,6 +105,7 @@ export const authOptions: NextAuthOptions = {
           canApproveBilling: user.canApproveBilling,
           canFollowUpTasks: user.canFollowUpTasks,
           canViewDebtors: user.canViewDebtors,
+          canUseSgDesk: user.canUseSgDesk,
           roleVersion: user.roleVersion,
           sessionVersion: user.sessionVersion,
         };
@@ -121,6 +123,7 @@ export const authOptions: NextAuthOptions = {
           canApproveBilling: user.canApproveBilling || false,
           canFollowUpTasks: user.canFollowUpTasks || false,
           canViewDebtors: user.canViewDebtors || false,
+          canUseSgDesk: user.canUseSgDesk || false,
           roleVersion: user.roleVersion,
           sessionVersion: user.sessionVersion,
           checkedAt: Date.now(),
@@ -145,6 +148,7 @@ export const authOptions: NextAuthOptions = {
             canApproveBilling: true,
             canFollowUpTasks: true,
             canViewDebtors: true,
+            canUseSgDesk: true,
             role: true,
             roleVersion: true,
             sessionVersion: true,
@@ -184,6 +188,7 @@ export const authOptions: NextAuthOptions = {
           canApproveBilling: user.canApproveBilling || false,
           canFollowUpTasks: user.canFollowUpTasks || false,
           canViewDebtors: user.canViewDebtors || false,
+          canUseSgDesk: user.canUseSgDesk || false,
           role: user.role,
           roleVersion: user.roleVersion,
           checkedAt: Date.now(),
@@ -215,6 +220,7 @@ export const authOptions: NextAuthOptions = {
           canApproveBilling: token.canApproveBilling || false,
           canFollowUpTasks: token.canFollowUpTasks || false,
           canViewDebtors: token.canViewDebtors || false,
+          canUseSgDesk: token.canUseSgDesk || false,
           roleVersion: token.roleVersion as number,
         },
       };

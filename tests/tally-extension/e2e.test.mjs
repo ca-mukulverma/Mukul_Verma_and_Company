@@ -82,7 +82,7 @@ function startApp() {
 const voucher = (ledger, action = "Create", company = COMPANY) =>
   `<?xml version="1.0" encoding="UTF-8"?><ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${esc(company)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER REMOTEID="b1" VCHTYPE="Sales" ACTION="${action}" OBJVIEW="Invoice Voucher View"><DATE>20261117</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME><VOUCHERNUMBER>26-27/0218</VOUCHERNUMBER><LEDGERENTRIES.LIST><LEDGERNAME>CITY MOTORS</LEDGERNAME><AMOUNT>-1180.00</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>${ledger}</LEDGERNAME><AMOUNT>1000.00</AMOUNT></LEDGERENTRIES.LIST></VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
 
-let tally, tally16, app, other, context, dir, appPage, otherPage;
+let tally, tally16, app, other, context, dir, appPage, otherPage, sgPage;
 
 before(async () => {
   tally = await startTally();
@@ -103,6 +103,8 @@ before(async () => {
   });
   appPage = await context.newPage();
   await appPage.goto(`http://127.0.0.1:${app.port}/dashboard/billing`);
+  sgPage = await context.newPage();
+  await sgPage.goto(`http://127.0.0.1:${app.port}/dashboard/sg-desk`);
   otherPage = await context.newPage();
   await otherPage.goto(`http://127.0.0.1:${other.port}/`);
 });
@@ -116,7 +118,7 @@ after(async () => {
 const ask = (message, page = appPage) => page.evaluate((m) => window.ask(m), message);
 
 test("the app page sees the extension", async () => {
-  assert.equal(await appPage.evaluate(() => document.documentElement.getAttribute("data-mvc-tally")), "1.4.0");
+  assert.equal(await appPage.evaluate(() => document.documentElement.getAttribute("data-mvc-tally")), "1.5.0");
 });
 
 test("status: Tally running, with its open companies", async () => {
@@ -189,5 +191,45 @@ test("pages of any other site get no answer, and nothing reaches Tally", async (
   const answer = await ask({ type: "tally-import", port: tally.port, company: COMPANY, xml: voucher("Gst Return Monthly") }, otherPage);
   // The worker doesn't answer other sites at all (the app treats that as a failure)
   assert.ok(!answer?.ok);
+  assert.equal(tally.received.length, before);
+});
+
+// ─── SG Desk (docs/SG_DESK.md) ──────────────────────────────────────────────
+
+const sgExport = `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>SGLedgers</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>${esc(COMPANY)}</SVCURRENTCOMPANY></STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME="SGLedgers" ISMODIFY="No"><TYPE>Ledger</TYPE><FETCH>Name</FETCH></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`;
+const sgLedger = (action = "Create") =>
+  `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>All Masters</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${esc(COMPANY)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE xmlns:UDF="TallyUDF"><LEDGER NAME="New Party" ACTION="${action}"><PARENT>Sundry Debtors</PARENT></LEDGER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
+
+test("SG Desk: reads Tally, enters a voucher, changes one by GUID, creates a ledger", async () => {
+  const read = await ask({ type: "sg-tally-export", port: tally.port, xml: sgExport, timeoutMs: 30000 }, sgPage);
+  assert.equal(read.ok, true);
+  assert.match(read.text, /CITY MOTORS/);
+  const made = await ask({ type: "sg-tally-import", port: tally.port, company: COMPANY, xml: voucher("Gst Return Monthly") }, sgPage);
+  assert.equal(made.ok, true);
+  assert.match(made.text, /<CREATED>1<\/CREATED>/);
+  const altered = await ask({ type: "sg-tally-import", port: tally.port, company: COMPANY, xml: voucher("Gst Return Monthly", "Alter") }, sgPage);
+  assert.match(altered.text, /<ALTERED>1<\/ALTERED>/);
+  const ledger = await ask({ type: "sg-tally-import", port: tally.port, company: COMPANY, xml: sgLedger() }, sgPage);
+  assert.equal(ledger.ok, true);
+});
+
+test("SG Desk: deleting, cancelling, altering masters, other companies and other pages are refused before Tally", async () => {
+  const before = tally.received.length;
+  for (const xml of [
+    voucher("Gst Return Monthly", "Delete"),
+    voucher("Gst Return Monthly", "Cancel"),
+    voucher("Gst Return Monthly", "Create", "Other Co"),
+    voucher("Gst Return Monthly").replace(' REMOTEID="b1"', "").replace('ACTION="Create"', 'ACTION="Alter"'),
+    sgLedger("Alter"),
+    sgLedger().replace("<LEDGER ", '<GROUP NAME="X" ACTION="Create"></GROUP><LEDGER '),
+    sgExport.replace("<TALLYREQUEST>Export</TALLYREQUEST>", "<TALLYREQUEST>Import Data</TALLYREQUEST>"),
+  ]) {
+    const type = xml.includes("Import Data") ? "sg-tally-import" : "sg-tally-export";
+    const answer = await ask({ type, port: tally.port, company: COMPANY, xml }, sgPage);
+    assert.equal(answer.ok, false, xml.slice(0, 80));
+  }
+  // Another page of the app may not use the SG requests
+  const fromBilling = await ask({ type: "sg-tally-export", port: tally.port, xml: sgExport }, appPage);
+  assert.equal(fromBilling.ok, false);
   assert.equal(tally.received.length, before);
 });

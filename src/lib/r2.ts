@@ -8,6 +8,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { gunzipSync } from "zlib";
 
 // Compliance documents are kept in Cloudflare R2 (see docs/COMPLIANCE.md for
 // the one-time setup). Browsers upload and download directly with short-lived
@@ -118,4 +119,49 @@ export async function deleteOlderThan(prefix: string, before: Date): Promise<num
     token = page.IsTruncated ? page.NextContinuationToken : undefined;
   } while (token);
   return deleted;
+}
+
+// ─── JSON documents with safe concurrent writes (SG Desk, docs/SG_DESK.md) ──
+
+export class R2Conflict extends Error {}
+
+// The document and its ETag, or null when it isn't there
+export async function readJson<T>(key: string): Promise<{ data: T; etag: string } | null> {
+  try {
+    const result = await r2().send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+    let bytes: Buffer = Buffer.from(await result.Body!.transformToByteArray());
+    // Uploaded by a browser gzipped (Content-Encoding: gzip)
+    if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = gunzipSync(bytes);
+    return { data: JSON.parse(bytes.toString("utf-8")) as T, etag: result.ETag ?? "" };
+  } catch (error) {
+    const e = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+    if (e?.name === "NoSuchKey" || e?.$metadata?.httpStatusCode === 404) return null;
+    throw error;
+  }
+}
+
+// Writes only if the stored document is still the one read (etag), or is not
+// there yet (etag null); else R2Conflict. Returns the new ETag.
+export async function writeJson(key: string, data: unknown, etag: string | null | undefined): Promise<string> {
+  try {
+    const result = await r2().send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        Body: JSON.stringify(data),
+        ContentType: "application/json",
+        ...(etag === null ? { IfNoneMatch: "*" } : etag ? { IfMatch: etag } : {}),
+      })
+    );
+    return result.ETag ?? "";
+  } catch (error) {
+    const e = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+    if (e?.$metadata?.httpStatusCode === 412 || e?.name === "PreconditionFailed" || e?.$metadata?.httpStatusCode === 409) throw new R2Conflict("Changed by someone else meanwhile");
+    throw error;
+  }
+}
+
+// A link to read an object in the browser (fetch, an <iframe> for a PDF)
+export async function viewUrl(key: string, contentType?: string, expiresIn = 900) {
+  return getSignedUrl(r2(), new GetObjectCommand({ Bucket: bucket, Key: key, ResponseContentDisposition: "inline", ...(contentType && { ResponseContentType: contentType }) }), { expiresIn });
 }

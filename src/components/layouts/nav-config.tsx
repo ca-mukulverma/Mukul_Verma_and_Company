@@ -14,6 +14,7 @@ import {
   RadioTower,
   Settings,
   Sparkles,
+  Flame,
   TrendingUp,
   Users,
 } from "lucide-react";
@@ -33,11 +34,15 @@ export interface NavItem {
   shortcut?: string;
   // Partners see it only when Admin switched it on for them (Admins always do)
   partnerNeeds?: keyof NavFlags;
+  // Only Admins and the people Admin allotted it to see it
+  allottedOnly?: keyof NavFlags;
 }
 
 // Per-person switches from the session that show more pages
 export interface NavFlags {
   debtors?: boolean;
+  // SG Desk (docs/SG_DESK.md)
+  sgDesk?: boolean;
 }
 
 export interface NavGroup {
@@ -80,6 +85,8 @@ export function navGroups(role: string, flags: NavFlags = {}): NavGroup[] {
         { title: "Billing", href: "/dashboard/billing", icon: Receipt, roles: STAFF_ROLES, shortcut: "b" },
         // Sundry Debtors from Tally (docs/TALLY_DEBTORS.md)
         { title: "Debtors", href: "/dashboard/debtors", icon: Landmark, roles: MANAGERS, shortcut: "r", partnerNeeds: "debtors" },
+        // S.G Industrial Traders' sales into their Tally, for the staff allotted it (docs/SG_DESK.md)
+        { title: "SG Desk", href: "/dashboard/sg-desk", icon: Flame, roles: STAFF_ROLES, shortcut: "j", allottedOnly: "sgDesk" },
         // Sales from MVC's and B Edge's Tally, with the year before (docs/TALLY_DEBTORS.md)
         { title: "Sales", href: "/dashboard/sales", icon: TrendingUp, roles: ["ADMIN"], shortcut: "l" },
         // Everyone sees their own work; Admin and the partners allowed see everyone's
@@ -114,7 +121,12 @@ export function navGroups(role: string, flags: NavFlags = {}): NavGroup[] {
   return groups
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => item.roles.includes(role) && (!item.partnerNeeds || role !== "PARTNER" || !!flags[item.partnerNeeds])),
+      items: group.items.filter(
+        (item) =>
+          item.roles.includes(role) &&
+          (!item.partnerNeeds || role !== "PARTNER" || !!flags[item.partnerNeeds]) &&
+          (!item.allottedOnly || role === "ADMIN" || !!flags[item.allottedOnly])
+      ),
     }))
     .filter((group) => group.items.length > 0);
 }
