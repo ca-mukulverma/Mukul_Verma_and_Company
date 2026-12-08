@@ -6,33 +6,55 @@ import { ClipboardCopy, Loader2, Plus, RefreshCw, RotateCcw, Trash2, Wand2 } fro
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { addHeads, Heads, totalTax } from "@/lib/gst-read/types";
-import { monthLabel } from "@/lib/gst-read/working";
 import { adjustHsn, hsnChecks, hsnToTsv, r9cTable9, rateRows, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
 import { netOf, rateLabel, ROUND_OFF, sortRateKeys } from "@/lib/gstr9-rates";
-import type { BooksYear, RowResult, WorkingState } from "@/lib/gstr9-working";
+import { keyLabel, type BooksYear, type PeriodRates, type RowResult, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import type { RateTable } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
 import { AmountInput, money } from "./cells";
+import { ClaudeExchange } from "./claude-exchange";
+import { HSN_PROMPT, hsnRequest, readHsnAnswer } from "@/lib/gstr9-claude";
 
 // Rate-wise sales and HSN (docs/GSTR9.md §7.1, §7.4, §8 table 17, §9 table
 // 9): GSTR-1 read invoice by invoice against the books and the HSN summary.
 
-const tax = (h: Heads | null | undefined) => (h ? totalTax(h) : null);
 const big = (n: number | null | undefined) => n != null && Math.abs(n) > ROUND_OFF;
+const HEADS4 = ["taxable", "igst", "cgst", "sgst"] as const;
 
+// Taxable, IGST, CGST, SGST of one figure (tax never as one total)
 function Pair({ h, diff }: { h: Heads | null | undefined; diff?: boolean }) {
-  if (!h) return <td colSpan={2} className="border-l px-2 py-0.5 text-center text-muted-foreground">—</td>;
+  if (!h) return <td colSpan={4} className="border-l px-2 py-0.5 text-center text-muted-foreground">—</td>;
   return (
     <>
-      <td className={cn("border-l px-2 py-0.5 text-right tabular-nums", diff && big(h.taxable) && "font-semibold text-red-700 dark:text-red-400")}>{money(h.taxable)}</td>
-      <td className={cn("px-2 py-0.5 text-right tabular-nums", diff && big(tax(h)) && "font-semibold text-red-700 dark:text-red-400")}>{money(tax(h))}</td>
+      {HEADS4.map((k, i) => (
+        <td key={k} className={cn("px-2 py-0.5 text-right tabular-nums", i === 0 && "border-l", diff && big(h[k]) && "font-semibold text-red-700 dark:text-red-400")}>
+          {money(h[k])}
+        </td>
+      ))}
+    </>
+  );
+}
+function PairTh({ n }: { n: number }) {
+  return (
+    <>
+      {Array.from({ length: n }).flatMap((_, i) =>
+        ["Taxable", "IGST", "CGST", "SGST"].map((x, j) => (
+          <th key={`${i}${x}`} className={cn("px-2 py-0.5 text-right font-normal", j === 0 && "border-l")}>
+            {x}
+          </th>
+        ))
+      )}
     </>
   );
 }
 
 export function RatesTab({
   detail,
-  months,
+  periods,
+  periodRates,
+  oneA,
+  userName,
+  client,
   state,
   onChange,
   booksRates,
@@ -44,7 +66,12 @@ export function RatesTab({
   reading,
 }: {
   detail: JobDetail | null;
-  months: string[];
+  periods: WorkPeriod[];
+  periodRates: PeriodRates[];
+  // GSTR-1A read from its PDF (not by rate): null when none, or read from JSON
+  oneA: Heads | null;
+  userName: string;
+  client: { name: string; gstin: string; fy: string };
   state: WorkingState;
   onChange: (next: WorkingState) => void;
   booksRates: RateTable | null;
@@ -56,10 +83,11 @@ export function RatesTab({
   reading: boolean;
 }) {
   const hsnLines: Hsn17Line[] = useMemo(() => state.hsn ?? detail?.gstr1.hsn ?? [], [state.hsn, detail]);
-  const rows = useMemo(() => rateRows(detail, booksRates, hsnLines), [detail, booksRates, hsnLines]);
+  const oneAKey = oneA ? (state.oneARate ?? null) : null;
+  const rows = useMemo(() => rateRows(detail, booksRates, hsnLines, oneA && oneAKey ? { key: oneAKey, h: oneA } : null), [detail, booksRates, hsnLines, oneA, oneAKey]);
   const checks = useMemo(() => hsnChecks(hsnLines, aato, rows), [hsnLines, aato, rows]);
   const [rate, setRate] = useState<string>("");
-  const monthKeys = sortRateKeys(months.flatMap((m) => Object.keys(detail?.gstr1.ratesByMonth[m] ?? {})));
+  const monthKeys = sortRateKeys(periodRates.flatMap((p) => Object.keys(p.gstr1 ?? {})));
   const shownRate = rate || monthKeys[0] || "";
 
   const setHsn = (next: Hsn17Line[] | null) => onChange({ ...state, hsn: next });
@@ -97,7 +125,10 @@ export function RatesTab({
               <div>
                 Read {new Date(detail.builtAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} by {detail.builtBy}: {detail.files.sales} GSTR-1 / 1A and {detail.files.twoB} GSTR-2B JSON files (the year and April – October next year).
               </div>
-              {detail.gstr1.missing.length > 0 && <div className="text-amber-700 dark:text-amber-400">No GSTR-1 JSON for {detail.gstr1.missing.map(monthLabel).join(", ")}: download them (Returns tab) and read again.</div>}
+              {(() => {
+                const miss = periods.filter((p) => detail.gstr1.missing.includes(p.months[p.months.length - 1])).map((p) => p.label);
+                return miss.length > 0 && <div className="text-amber-700 dark:text-amber-400">No GSTR-1 JSON for {miss.join(", ")}: download them (Returns tab) and read again.</div>;
+              })()}
               {detail.errors.map((e) => (
                 <div key={e} className="text-red-700 dark:text-red-400">
                   {e}
@@ -127,7 +158,7 @@ export function RatesTab({
             <tr className="border-b text-muted-foreground">
               <th rowSpan={2} className="px-2 py-1 text-left font-medium">Rate</th>
               {["GSTR-1 as filed", "GSTR-1 with next year", "Books", "Books – GSTR-1", "HSN (table 17)", "HSN – GSTR-1 as filed"].map((h) => (
-                <th key={h} colSpan={2} className="border-l px-2 py-1 text-center font-medium">
+                <th key={h} colSpan={4} className="border-l px-2 py-1 text-center font-medium">
                   {h}
                 </th>
               ))}
@@ -137,14 +168,7 @@ export function RatesTab({
               {!readOnly && <th rowSpan={2} />}
             </tr>
             <tr className="border-b text-muted-foreground">
-              {Array.from({ length: 6 }).flatMap((_, i) => [
-                <th key={`t${i}`} className="border-l px-2 py-0.5 text-right font-normal">
-                  Taxable
-                </th>,
-                <th key={`x${i}`} className="px-2 py-0.5 text-right font-normal">
-                  Tax
-                </th>,
-              ])}
+              <PairTh n={6} />
             </tr>
           </thead>
           <tbody>
@@ -182,6 +206,27 @@ export function RatesTab({
             </tr>
           </tbody>
         </table>
+        {oneA && (
+          <div className="flex flex-wrap items-center gap-2 border-t px-3 py-2 text-xs">
+            <span>
+              GSTR-1A filed (read from its PDF, which has no rates): taxable {money(oneA.taxable)} · IGST {money(oneA.igst)} · CGST {money(oneA.cgst)} · SGST {money(oneA.sgst)}. Put it at rate
+            </span>
+            <select
+              disabled={readOnly}
+              value={state.oneARate ?? ""}
+              onChange={(e) => onChange({ ...state, oneARate: e.target.value || null })}
+              className={cn("h-7 rounded border bg-background px-1", !state.oneARate && "border-amber-500")}
+            >
+              <option value="">— choose (left out till then) —</option>
+              {sortRateKeys([...new Set([...rows.map((r) => r.key), "5", "12", "18", "28"])]).map((k) => (
+                <option key={k} value={k}>
+                  {rateLabel(k)}
+                </option>
+              ))}
+            </select>
+            <span className="text-muted-foreground">It is in tables 4 / 5 already (from the PDF); this puts it in the rate-wise working too.</span>
+          </div>
+        )}
         {!booksRates && <p className="px-3 py-2 text-xs text-muted-foreground">Books by rate are not given yet: Books tab → &quot;By rate&quot; (same as GSTR-1, or typed), or the books from Tally.</p>}
       </div>
 
@@ -189,7 +234,7 @@ export function RatesTab({
       {detail && monthKeys.length > 0 && (
         <div className="overflow-x-auto rounded-md border">
           <div className="flex flex-wrap items-center gap-2 border-b bg-muted/50 px-3 py-2">
-            <span className="text-sm font-semibold">Month by month at</span>
+            <span className="text-sm font-semibold">Period by period at</span>
             <Select value={shownRate} onValueChange={setRate}>
               <SelectTrigger className="h-7 w-56 text-xs">
                 <SelectValue />
@@ -202,27 +247,32 @@ export function RatesTab({
                 ))}
               </SelectContent>
             </Select>
-            <span className="text-xs text-muted-foreground">by the month of the invoice; books where given by month</span>
+            <span className="text-xs text-muted-foreground">by the date of the invoice (a quarter for quarterly returns); books where given by period</span>
           </div>
           <table className="text-xs">
             <thead>
               <tr className="border-b text-muted-foreground">
-                <th className="px-2 py-1 text-left font-medium">Month</th>
+                <th rowSpan={2} className="px-2 py-1 text-left font-medium">
+                  Period
+                </th>
                 {["GSTR-1 with next year", "Books", "Books – GSTR-1"].map((h) => (
-                  <th key={h} colSpan={2} className="border-l px-2 py-1 text-center font-medium">
+                  <th key={h} colSpan={4} className="border-l px-2 py-1 text-center font-medium">
                     {h}
                   </th>
                 ))}
               </tr>
+              <tr className="border-b text-muted-foreground">
+                <PairTh n={3} />
+              </tr>
             </thead>
             <tbody>
-              {months.map((m) => {
-                const g = netOf(detail.gstr1.ratesByMonth[m]?.[shownRate]);
-                const bRates = state.booksMode === "yearly" ? null : state.bookRates?.[m];
-                const b = bRates ? (bRates.same ? g : bRates.rates ? netOf(bRates.rates[shownRate]) : null) : null;
+              {periodRates.map((pr) => {
+                const m = pr.period;
+                const g = netOf(pr.gstr1?.[shownRate]);
+                const b = pr.rates ? netOf(pr.rates[shownRate]) : null;
                 return (
                   <tr key={m} className="border-b">
-                    <td className="px-2 py-0.5 font-medium">{monthLabel(m)}</td>
+                    <td className="whitespace-nowrap px-2 py-0.5 font-medium">{keyLabel(m, periods)}</td>
                     <Pair h={g} />
                     <Pair h={b} />
                     <Pair h={b ? { taxable: b.taxable - g.taxable, igst: b.igst - g.igst, cgst: b.cgst - g.cgst, sgst: b.sgst - g.sgst, cess: b.cess - g.cess } : null} diff />
@@ -231,6 +281,38 @@ export function RatesTab({
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* Table 17 by Claude, at the very end */}
+      <ClaudeExchange
+        title="HSN (table 17) checked by Claude: the last step"
+        note="Once everything other than HSN is final (GSTR-9 tab → Mark final), Claude matches table 17 to the final figures by rate, using every HSN the client used (GSTR-1, books, table 17 now). Only table 17 is changed; nothing else is adjusted for HSN. Claude's table replaces the one below (you can still change it)."
+        fileName={`gstr9-hsn-${client.gstin}-${client.fy}.json`}
+        prompt={HSN_PROMPT}
+        disabled={!state.final || readOnly}
+        disabledText={readOnly ? "Filed: can't be changed." : "Mark the working final first (GSTR-9 tab): HSN is done after everything else."}
+        makeFile={() => {
+          const gstr9: Record<string, Record<string, number | undefined>> = {};
+          for (const code of ["4A", "4B", "4C", "4D", "4E", "4F", "4G", "4H", "4I", "4J", "4K", "4L", "4M", "4N", "5A", "5B", "5C", "5D", "5E", "5F", "5G", "5M", "5N", "10", "11"]) gstr9[code] = values.get(code)?.value ?? {};
+          const target: Record<string, Heads> = {};
+          for (const row of rows) target[row.key] = row.books ?? row.corrected;
+          return hsnRequest({ client, aato, final: state.final ?? null, gstr9, target, rates: rows, gstr1Hsn: detail?.gstr1.hsn ?? [], booksHsn: state.booksHsn ?? null, table17Now: hsnLines });
+        }}
+        onAnswer={(text) => {
+          const a = readHsnAnswer(text);
+          if (state.hsn && !confirm(`Replace table 17 (${hsnLines.length} lines) with Claude's (${a.lines.length} lines)?`)) return;
+          const notes = [a.notes, ...a.changes.map((c) => `${c.hsn}${c.rate ? ` @${c.rate}%` : ""}: ${c.what}${c.why ? ` (${c.why})` : ""}`)].filter(Boolean).join("\n").slice(0, 5000);
+          onChange({ ...state, hsn: a.lines, hsnClaude: { at: new Date().toISOString(), by: userName, notes } });
+          toast.success(`Table 17 from Claude: ${a.lines.length} lines. Check the rate-wise HSN columns above, then save the working`);
+        }}
+      />
+      {state.hsnClaude && (
+        <div className="rounded-md border border-violet-200 bg-violet-50/50 p-2 text-xs dark:border-violet-900 dark:bg-violet-950/20">
+          <div className="font-medium">
+            Table 17 from Claude, brought in {new Date(state.hsnClaude.at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} by {state.hsnClaude.by}
+          </div>
+          {state.hsnClaude.notes && <pre className="mt-1 whitespace-pre-wrap font-sans text-muted-foreground">{state.hsnClaude.notes}</pre>}
         </div>
       )}
 

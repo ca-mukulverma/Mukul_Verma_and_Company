@@ -85,6 +85,8 @@ export interface Gstr1Detail {
   monthsRead: string[];
   // Months of the year with no GSTR-1 JSON
   missing: string[];
+  // Months with a GSTR-1A JSON read (else GSTR-1A comes from its PDF)
+  oneAMonths?: string[];
   // As corrected (with next year's returns), by the month of the document
   ratesByMonth: Record<string, RateTable>;
   // The same by the type of supply (b2b, b2c, exp, sez, de), for the year
@@ -377,6 +379,7 @@ export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gst
     detail: {
       monthsRead,
       missing: yearMonthsList.filter((m) => !monthsRead.includes(m)),
+      oneAMonths: [...new Set(ordered.filter((o) => isGstr1A(o.f)).map((o) => o.month))],
       ratesByMonth,
       ratesByType,
       ratesAsFiled,

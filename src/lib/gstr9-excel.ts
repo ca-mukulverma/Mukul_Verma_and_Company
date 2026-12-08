@@ -2,7 +2,9 @@ import type { Heads } from "@/lib/gst-read/types";
 import { monthLabel, type PeriodResult, type RowKey } from "@/lib/gst-read/working";
 import type { Column, SheetData } from "@/lib/gst-excel";
 import { fyLabel } from "@/lib/gstr9";
-import { COL_LABELS, GSTR9_TABLES, type BookMonth, type Check, type Comparison, type RowResult, type WorkingState } from "@/lib/gstr9-working";
+import { COL_LABELS, GSTR9_TABLES, type BaseSection, type BookMonth, type Check, type Comparison, type RowResult, type WorkingState } from "@/lib/gstr9-working";
+import type { Hsn17Line, RateRow } from "@/lib/gstr9-detail";
+import { rateLabel } from "@/lib/gstr9-rates";
 
 // The GSTR-9 working as an Excel workbook (docs/GSTR9.md §10): the firm's
 // working sheets (returns month-wise, books, differences) and GSTR-9 in the
@@ -54,6 +56,10 @@ export interface Gstr9ExcelInput {
   values: Map<string, RowResult>;
   comparisons: Comparison[];
   checks: Check[];
+  // GSTR 9 WORKING, rate-wise and table 17 (when worked out)
+  base?: BaseSection[];
+  rates?: RateRow[];
+  hsn?: Hsn17Line[];
 }
 
 export function gstr9Sheets(input: Gstr9ExcelInput): SheetData[] {
@@ -89,6 +95,7 @@ export function gstr9Sheets(input: Gstr9ExcelInput): SheetData[] {
     ["notes", "Credit notes less debit notes"],
     ["itc", "ITC (other than RCM)"],
     ["rcm", "RCM paid"],
+    ["itcReversed", "Of the ITC: reversed by journal"],
   ];
   const months = periods.flatMap((p) => p.months);
   const books: SheetData = {
@@ -146,7 +153,45 @@ export function gstr9Sheets(input: Gstr9ExcelInput): SheetData[] {
     ]),
   };
 
-  return [summary, gstr9, returns, books, differences];
+  // GSTR 9 WORKING: the firm's summary for the final check
+  const base: SheetData | null = input.base
+    ? {
+        name: "GSTR 9 WORKING",
+        columns: [{ header: "Particulars", key: "line" }, ...HEAD_COLS],
+        rows: input.base.flatMap((s) => [{ line: s.title.toUpperCase() }, ...s.lines.map((l) => ({ line: l.label, ...(l.h ? headCells(l.h) : {}) })), { line: "" }]),
+      }
+    : null;
+
+  const rateCols = (prefix: string, label: string): Column[] => [
+    { header: `${label} taxable`, key: `${prefix}t`, type: "amount" },
+    { header: `${label} IGST`, key: `${prefix}i`, type: "amount" },
+    { header: `${label} CGST`, key: `${prefix}c`, type: "amount" },
+    { header: `${label} SGST`, key: `${prefix}s`, type: "amount" },
+  ];
+  const rc = (prefix: string, h: Heads | null) => (h ? { [`${prefix}t`]: h.taxable, [`${prefix}i`]: h.igst, [`${prefix}c`]: h.cgst, [`${prefix}s`]: h.sgst } : {});
+  const rateSheet: SheetData | null = input.rates?.length
+    ? {
+        name: "RATE WISE DETAILS OF SALES",
+        columns: [{ header: "Rate", key: "rate" }, ...rateCols("f", "GSTR-1 as filed"), ...rateCols("g", "GSTR-1 with next year"), ...rateCols("b", "Books"), ...rateCols("d", "Books – GSTR-1"), ...rateCols("h", "HSN")],
+        rows: input.rates.map((r) => ({ rate: rateLabel(r.key), ...rc("f", r.asFiled), ...rc("g", r.corrected), ...rc("b", r.books), ...rc("d", r.booksDiff), ...rc("h", r.hsn) })),
+      }
+    : null;
+  const hsnSheet: SheetData | null = input.hsn?.length
+    ? {
+        name: "HSN CODE SHEET",
+        columns: [
+          { header: "HSN", key: "hsn" },
+          { header: "Description", key: "desc" },
+          { header: "UQC", key: "uqc" },
+          { header: "Quantity", key: "qty", type: "amount" },
+          { header: "Rate %", key: "rate" },
+          ...HEAD_COLS,
+        ],
+        rows: input.hsn.map((l) => ({ hsn: l.hsn, desc: l.desc, uqc: l.uqc, qty: l.qty, rate: l.rate, taxable: l.taxable, igst: l.igst, cgst: l.cgst, sgst: l.sgst, cess: l.cess })),
+      }
+    : null;
+
+  return [summary, ...(base ? [base] : []), gstr9, returns, books, differences, ...(rateSheet ? [rateSheet] : []), ...(hsnSheet ? [hsnSheet] : [])];
 }
 
 export const gstr9ExcelName = (name: string, gstin: string, fy: number) => `GSTR-9 ${fyLabel(fy)} ${name} ${gstin}.xlsx`;

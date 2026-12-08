@@ -14,7 +14,7 @@ import type { PortalFile } from "@/lib/gst-portal";
 import { ANNUAL_KINDS, FILE_KIND_LABELS, type Gstr9FileKind } from "@/lib/gstr9";
 import type { Gstr9JobDetail } from "@/lib/gstr9-server";
 import { cn } from "@/lib/utils";
-import { money } from "./cells";
+import { HeadsTd, HeadsTh } from "./cells";
 import { savePortalFiles, uploadGstr9File } from "./upload";
 
 // The year's returns, period by period (docs/GSTR9.md §6): which files are
@@ -95,14 +95,12 @@ export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onC
   };
 
   const fileLink = (docId: string) => (party ? `/api/gstr9/files/${docId}` : `/api/compliance/documents/${docId}`);
-  const figure = (p: PeriodResult, key: keyof PeriodResult["rows"]) => {
-    const h = p.rows[key];
-    return h ? money(h.taxable || h.igst + h.cgst + h.sgst + h.cess) : "";
-  };
-  const tax = (p: PeriodResult, key: keyof PeriodResult["rows"]) => {
-    const h = p.rows[key];
-    return h ? money(h.igst + h.cgst + h.sgst + h.cess) : "";
-  };
+  const GROUPS: { key: keyof PeriodResult["rows"]; label: string; taxable: boolean }[] = [
+    { key: "net_after_1a", label: "Sales GSTR-1 + 1A (net)", taxable: true },
+    { key: "g3_sales", label: "Sales GSTR-3B", taxable: true },
+    { key: "itc_net", label: "Net ITC GSTR-3B", taxable: false },
+    { key: "itc_2b", label: "ITC GSTR-2B", taxable: false },
+  ];
 
   return (
     <div className="space-y-4">
@@ -136,14 +134,22 @@ export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onC
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b bg-muted/50 text-muted-foreground">
-              <th className="px-2 py-1 text-left font-medium">Period</th>
-              <th className="px-2 py-1 text-left font-medium">Files</th>
-              <th className="px-2 py-1 text-right font-medium">Sales GSTR-1 + 1A</th>
-              <th className="px-2 py-1 text-right font-medium">Sales GSTR-3B</th>
-              <th className="px-2 py-1 text-right font-medium">Tax GSTR-1</th>
-              <th className="px-2 py-1 text-right font-medium">Tax GSTR-3B</th>
-              <th className="px-2 py-1 text-right font-medium">Net ITC 3B</th>
-              <th className="px-2 py-1 text-right font-medium">ITC 2B</th>
+              <th rowSpan={2} className="px-2 py-1 text-left font-medium">
+                Period
+              </th>
+              <th rowSpan={2} className="px-2 py-1 text-left font-medium">
+                Files
+              </th>
+              {GROUPS.map((g) => (
+                <th key={g.key} colSpan={g.taxable ? 4 : 3} className="border-l px-2 py-1 text-center font-medium">
+                  {g.label}
+                </th>
+              ))}
+            </tr>
+            <tr className="border-b bg-muted/50 text-muted-foreground">
+              {GROUPS.map((g) => (
+                <HeadsTh key={g.key} taxable={g.taxable} />
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -180,12 +186,9 @@ export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onC
                     </ul>
                   )}
                 </td>
-                <td className="px-2 py-1 text-right tabular-nums">{figure(p, "net_after_1a")}</td>
-                <td className="px-2 py-1 text-right tabular-nums">{figure(p, "g3_sales")}</td>
-                <td className="px-2 py-1 text-right tabular-nums">{tax(p, "net_after_1a")}</td>
-                <td className="px-2 py-1 text-right tabular-nums">{tax(p, "g3_sales")}</td>
-                <td className="px-2 py-1 text-right tabular-nums">{tax(p, "itc_net")}</td>
-                <td className="px-2 py-1 text-right tabular-nums">{tax(p, "itc_2b")}</td>
+                {GROUPS.map((g) => (
+                  <HeadsTd key={g.key} h={p.rows[g.key] ?? null} taxable={g.taxable} />
+                ))}
               </tr>
             ))}
           </tbody>

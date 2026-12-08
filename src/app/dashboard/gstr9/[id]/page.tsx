@@ -17,12 +17,18 @@ import { NextYearTab } from "@/components/gstr9/next-year-tab";
 import { RatesTab } from "@/components/gstr9/rates-tab";
 import { TallyTab } from "@/components/gstr9/tally-tab";
 import { DetailsTab } from "@/components/gstr9/details-tab";
-import { periodName, ReturnsTab } from "@/components/gstr9/returns-tab";
+import { ReturnsTab } from "@/components/gstr9/returns-tab";
 import { ChecksList, TablesTab } from "@/components/gstr9/tables-tab";
 import { STAGE_STYLE } from "@/components/gstr9/stage";
 import { monthLabel } from "@/lib/gst-read/working";
 import { R9C_LABELS, STAGE_LABELS, fyText } from "@/lib/gstr9";
-import { booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, type WorkingState } from "@/lib/gstr9-working";
+import { ALL_ROWS, baseWorking, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
+import { addHeads } from "@/lib/gst-read/types";
+import { rateRows } from "@/lib/gstr9-detail";
+import { reviewRequest } from "@/lib/gstr9-claude";
+import { BaseWorkingTab } from "@/components/gstr9/base-working";
+import { FinalReview } from "@/components/gstr9/final-review";
+import { FinalToggle, PortalPdfs } from "@/components/gstr9/portal-pdfs";
 import { readDetail, type JobDetail } from "@/lib/gstr9-detail";
 import type { Gstr9JobDetail } from "@/lib/gstr9-server";
 import { cn } from "@/lib/utils";
@@ -30,7 +36,7 @@ import { cn } from "@/lib/utils";
 // One GSTR-9 (docs/GSTR9.md): the year's returns, the books typed, the
 // differences, GSTR-9 in the portal's layout, filing and the Excel.
 
-type Tab = "returns" | "books" | "tally" | "rates" | "next" | "differences" | "gstr9" | "details";
+type Tab = "returns" | "books" | "tally" | "rates" | "next" | "differences" | "gstr9" | "working" | "details";
 
 export default function Gstr9JobPage() {
   const [workTypes, setWorkTypes] = useState<WorkType[] | null>(null);
@@ -156,18 +162,30 @@ function JobPage() {
   };
 
   const months = useMemo(() => job?.periods.flatMap((p) => p.months) ?? [], [job]);
+  // The return periods (a quarter for quarterly returns)
+  const periods = useMemo(() => workPeriods(job?.periods ?? []), [job]);
   const values = useMemo(() => (job ? gstr9Values(job.year, job.itc2b, state, detail) : null), [job, state, detail]);
   const books = useMemo(() => booksYear(state, months), [state, months]);
-  const rates = useMemo(() => periodRates(state, months, detail), [state, months, detail]);
+  const rates = useMemo(() => periodRates(state, periods, detail), [state, periods, detail]);
   const booksRates = useMemo(() => booksRatesYear(rates), [rates]);
-  const checks = useMemo(() => (job && values ? gstr9Checks(values, job.year, books, { detail, rates }) : []), [job, values, books, detail, rates]);
+  const checks = useMemo(() => (job && values ? gstr9Checks(values, job.year, books, { detail, rates, periods, state }) : []), [job, values, books, detail, rates, periods, state]);
   const cmp = useMemo(() => (job ? comparisons(job.periods, state) : []), [job, state]);
+  const base = useMemo(() => (job && values ? baseWorking(values, job.year, books, state) : []), [job, values, books, state]);
+  // GSTR-1A read from its PDF (no rates) for the periods without a 1A JSON
+  const oneA = useMemo(() => {
+    if (!job) return null;
+    const jsonMonths = detail?.gstr1.oneAMonths ?? [];
+    const list = job.periods.filter((p) => !p.months.some((m) => jsonMonths.includes(m))).map((p) => p.rows.a_net).filter((h) => !!h);
+    const h = list.length ? addHeads(...list) : null;
+    return h && (Math.abs(h.taxable) >= 1 || Math.abs(h.igst + h.cgst + h.sgst) >= 1) ? h : null;
+  }, [job, detail]);
+  const rateRowsNow = useMemo(() => rateRows(detail, booksRates, state.hsn ?? detail?.gstr1.hsn ?? null, oneA && state.oneARate ? { key: state.oneARate, h: oneA } : null), [detail, booksRates, state.hsn, state.oneARate, oneA]);
 
   const exportExcel = async () => {
     if (!job || !values) return;
     try {
       const [{ gstr9Sheets, gstr9ExcelName }, { workbook }] = await Promise.all([import("@/lib/gstr9-excel"), import("@/components/compliance/gst-excel-file")]);
-      const sheets = gstr9Sheets({ name: job.name, gstin: job.gstin, fy: job.financialYear, periods: job.periods, state, values, comparisons: cmp, checks });
+      const sheets = gstr9Sheets({ name: job.name, gstin: job.gstin, fy: job.financialYear, periods: job.periods, state, values, comparisons: cmp, checks, base, rates: rateRowsNow, hsn: state.hsn ?? detail?.gstr1.hsn ?? [] });
       const data = await workbook(sheets, [`GSTR-9 working · ${fyText(job.financialYear)}`, `${job.name} · ${job.gstin}`, `Made ${new Date().toLocaleString("en-IN")}`]);
       const url = URL.createObjectURL(new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
       const a = document.createElement("a");
@@ -178,6 +196,44 @@ function JobPage() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not make the Excel");
     }
+  };
+
+  // Everything for Claude's final review
+  const reviewFile = () => {
+    if (!job || !values) return {};
+    const issues = state.issues ?? {};
+    const open = Object.entries(issues).filter(([k, n]) => !k.startsWith("claude|") && !n.done);
+    const byReason: Record<string, number> = {};
+    for (const [, n] of open) byReason[n.reason ?? "No reason given"] = (byReason[n.reason ?? "No reason given"] ?? 0) + 1;
+    return reviewRequest({
+      client: { name: job.name, gstin: job.gstin, fy: fyText(job.financialYear), regular: job.regular, gstr9c: R9C_LABELS[job.gstr9cMode], aato: job.prevYearAato ?? null, turnover: job.panTurnover ?? null },
+      periods: job.periods.map((p, i) => ({ label: periods[i]?.label ?? p.start, quarterly: p.quarterly, rows: p.rows, issues: p.issues.map((x) => x.text) })),
+      books: state.booksMode === "yearly" ? [{ period: "year", book: state.booksYear }] : periods.map((p) => ({ period: p.label, book: sumBooks(p.months.map((m) => state.books[m])) ?? null })),
+      booksSource: state.booksSource ?? "typed",
+      rates: rateRowsNow,
+      hsn: state.hsn ?? detail?.gstr1.hsn ?? [],
+      gstr9: ALL_ROWS.map((r) => {
+        const res = values.get(r.code);
+        return { code: r.code, label: r.label, value: res?.value ?? {}, fromReturns: res?.auto ?? {}, changedByStaff: res?.changed ?? [], ...(state.notes[r.code] && { note: state.notes[r.code] }) };
+      }),
+      checks,
+      comparisons: cmp,
+      gstr9Working: base,
+      portal: { systemComputed: state.portal?.system?.rows ?? null, lastYearGstr9: state.portal?.prev?.rows ?? null },
+      nextYear: detail
+        ? {
+            gstr1NextYearAdded: detail.gstr1.nextYear.added,
+            gstr1NextYearReduced: detail.gstr1.nextYear.reduced,
+            lastYearDocsInThisYearGstr1: detail.gstr1.prevYear.total,
+            datedAfterTheYear: detail.gstr1.later.length,
+            billsInNextYear2b: detail.gstr2b.nextYear.length,
+            billsOfLastYearIn2b: detail.gstr2b.prevYear.length,
+          }
+        : "JSONs not read",
+      openDifferences: open.length ? { sales: open.filter(([k]) => k.startsWith("s|")).length, purchases: open.filter(([k]) => k.startsWith("p|")).length, byReason } : null,
+      tallyDecisions: Object.keys(state.review ?? {}).length,
+      hsnByClaude: state.hsnClaude ?? null,
+    });
   };
 
   const remove = async () => {
@@ -247,6 +303,7 @@ function JobPage() {
             GSTR-9
             {problems > 0 && <span className="ml-1.5 rounded-full bg-destructive px-1.5 text-[10px] font-semibold leading-4 text-white">{problems}</span>}
           </TabsTrigger>
+          <TabsTrigger value="working">GSTR 9 working</TabsTrigger>
           <TabsTrigger value="details">Details &amp; filing</TabsTrigger>
         </TabsList>
         <TabsContent value="returns" className="space-y-3">
@@ -256,12 +313,12 @@ function JobPage() {
           <ReturnsTab job={job} onChanged={() => load(true)} label={monthLabel} />
         </TabsContent>
         <TabsContent value="books">
-          <BooksTab months={months} state={state} onChange={change} books={books} readOnly={readOnly} rates={rates} hasDetail={!!detail} />
+          <BooksTab periods={periods} state={state} onChange={change} books={books} readOnly={readOnly} rates={rates} hasDetail={!!detail} />
         </TabsContent>
         <TabsContent value="tally">
           <TallyTab
             job={{ id: job.id, name: job.name, gstin: job.gstin, financialYear: job.financialYear, fy: fyText(job.financialYear) }}
-            months={months}
+            periods={periods}
             books={job.books}
             state={state}
             onChange={change}
@@ -274,7 +331,11 @@ function JobPage() {
         <TabsContent value="rates">
           <RatesTab
             detail={detail}
-            months={months}
+            periods={periods}
+            periodRates={rates}
+            oneA={oneA}
+            userName={session?.user?.name ?? ""}
+            client={{ name: job.name, gstin: job.gstin, fy: fyText(job.financialYear) }}
             state={state}
             onChange={change}
             booksRates={booksRates}
@@ -290,10 +351,26 @@ function JobPage() {
           <NextYearTab job={job} detail={detail} state={state} onChange={change} readOnly={readOnly} />
         </TabsContent>
         <TabsContent value="differences">
-          <DifferencesTab comparisons={cmp} periodNames={job.periods.map((p) => periodName(p, monthLabel))} />
+          <DifferencesTab comparisons={cmp} periodNames={periods.map((p) => p.label)} />
         </TabsContent>
         <TabsContent value="gstr9">
-          <TablesTab values={values} state={state} onChange={change} checks={checks} readOnly={readOnly} />
+          <div className="space-y-4">
+            <FinalToggle state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} problems={problems} />
+            <PortalPdfs files={job.files} state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} gstin={job.gstin} />
+            <TablesTab values={values} state={state} onChange={change} checks={checks} readOnly={readOnly} />
+            <FinalReview
+              state={state}
+              onChange={change}
+              readOnly={readOnly}
+              userName={session?.user?.name ?? ""}
+              users={lists.users}
+              fileName={`gstr9-review-${job.gstin}-${fyText(job.financialYear).replace(/\s+/g, "")}.json`}
+              makeFile={reviewFile}
+            />
+          </div>
+        </TabsContent>
+        <TabsContent value="working">
+          <BaseWorkingTab sections={base} />
         </TabsContent>
         <TabsContent value="details">
           <DetailsTab key={`${job.id}-${job.bill?.id ?? ""}-${job.party?.hasPassword}`} job={job} users={lists.users} connectors={lists.connectors} onSaved={(j) => setJob({ ...j })} />
