@@ -3,7 +3,8 @@ import { addHeads, Heads, round2, subHeads, totalTax, ZERO } from "@/lib/gst-rea
 import { docNo, type PurchaseDoc, type SalesDoc } from "@/lib/gst-read/detail";
 import { isTaxedKey, RateTable, rateKey, rateOf, TAX_RATES } from "@/lib/gstr9-rates";
 import { amount, attr, blocks, field, objects, tallyDate, withoutLists } from "@/lib/tally-xml";
-import type { BookMonth } from "@/lib/gstr9-working";
+import type { BookMonth, VoucherReview } from "@/lib/gstr9-working";
+import { GST_STATES } from "@/lib/gst-states";
 
 // Books from Tally for GSTR-9 (docs/GSTR9.md §7.5): every voucher of the
 // year read from TallyPrime (the Tally extension, or a Day Book exported
@@ -413,7 +414,7 @@ export function readClaudeAnswer(text: string, file: TallyBooksFile, by: string)
 
 // ── Working out the books ──
 
-export type VoucherKind = "sales" | "note" | "purchase" | "rcm" | "transfer" | "other";
+export type VoucherKind = "sales" | "note" | "purchase" | "rcm" | "transfer" | "setoff" | "left" | "other";
 
 export interface ClassifiedVoucher {
   // Which source (company) and which voucher in its file
@@ -432,8 +433,32 @@ export interface ClassifiedVoucher {
   rates?: Record<string, Heads>;
   itc?: Heads;
   itcType?: "ip" | "is" | "cg" | "blocked";
+  // ITC reversed by this voucher (a journal crediting input tax ledgers)
+  reversal?: Heads;
   rcm?: Heads;
   flags: string[];
+  // Staff's decision key (company source | voucher id)
+  key: string;
+  // A journal or other non-invoice voucher that touches GST ledgers
+  journal?: boolean;
+  // What staff decided, if anything
+  decided?: VoucherReview;
+}
+
+// A correction of a voucher's CGST / SGST / IGST, for staff to accept
+export interface Suggestion {
+  key: string;
+  src: number;
+  idx: number;
+  d: string;
+  vt: string;
+  no: string;
+  party?: string;
+  gstin?: string;
+  side: "sales" | "itc";
+  issue: string;
+  now: { igst: number; cgst: number; sgst: number };
+  proposed: { igst: number; cgst: number; sgst: number };
 }
 
 export interface BooksResult {
@@ -443,8 +468,11 @@ export interface BooksResult {
   // ITC by type for the year (6B inputs / input services / capital goods)
   itcByType: Record<"ip" | "is" | "cg" | "blocked", Heads>;
   unmapped: { ledger: string; vouchers: number; amount: number }[];
-  // Vouchers left out: another GSTIN, outside the year, transfers
-  leftOut: { otherGstin: number; outsideYear: number; transfers: number };
+  // Vouchers left out: another GSTIN, outside the year, transfers, GST
+  // set-off / tax payment entries, and those staff left out
+  leftOut: { otherGstin: number; outsideYear: number; transfers: number; setoffs: number; byStaff: number };
+  // CGST / SGST / IGST corrections to accept (open: not decided yet)
+  suggestions: Suggestion[];
   // HSN from the stock items sold (when the books keep stock)
   hsn: { hsn: string; rate: string; taxable: number; qty: number }[];
 }
@@ -515,21 +543,51 @@ function splitByRate(lines: { role: Role; rate?: number; amt: number }[], tax: H
   return { rates, flags };
 }
 
+// The state code of a place of supply as Tally writes it ("Madhya Pradesh",
+// "23-Madhya Pradesh")
+const STATE_BY_NAME = new Map(Object.entries(GST_STATES).map(([code, name]) => [name.toLowerCase().replace(/[^a-z]/g, ""), code]));
+function stateCode(pos?: string, gstin?: string): string | null {
+  if (gstin && /^\d{2}/.test(gstin)) return gstin.slice(0, 2);
+  if (!pos) return null;
+  const lead = pos.match(/^(\d{2})\b/);
+  if (lead) return lead[1];
+  return STATE_BY_NAME.get(pos.toLowerCase().replace(/[^a-z]/g, "")) ?? null;
+}
+
+// CGST / SGST / IGST as they should be: CGST = SGST within the state, IGST
+// across states. Null when the voucher is right (or can't be told)
+function headsFix(tax: Heads, intra: boolean | null): { issue: string; proposed: { igst: number; cgst: number; sgst: number } } | null {
+  const half = (n: number) => round2(n / 2);
+  const local = round2(tax.cgst + tax.sgst);
+  if (intra === false && Math.abs(local) >= 1) return { issue: "CGST + SGST charged on an inter-state supply: should be IGST", proposed: { igst: round2(tax.igst + local), cgst: 0, sgst: 0 } };
+  if (intra === true && Math.abs(tax.igst) >= 1) {
+    const all = round2(tax.igst + local);
+    return { issue: "IGST charged within the state: should be CGST + SGST", proposed: { igst: 0, cgst: half(all), sgst: round2(all - half(all)) } };
+  }
+  if (Math.abs(tax.cgst - tax.sgst) >= 1) return { issue: `CGST ${tax.cgst.toFixed(2)} and SGST ${tax.sgst.toFixed(2)} are not equal`, proposed: { igst: tax.igst, cgst: half(local), sgst: round2(local - half(local)) } };
+  return null;
+}
+
+const INVOICE_BASES = new Set(["Sales", "Purchase", "Credit Note", "Debit Note"]);
+
 export function workOutBooks(
-  sources: { file: TallyBooksFile; mapping: Mapping | null; filter: VoucherFilter }[],
-  job: { gstin: string; fy: number }
+  sources: { id?: string; file: TallyBooksFile; mapping: Mapping | null; filter: VoucherFilter }[],
+  job: { gstin: string; fy: number },
+  review: Record<string, VoucherReview> = {}
 ): BooksResult {
   const vouchers: ClassifiedVoucher[] = [];
   const months: Record<string, BookMonth> = {};
   const rates: Record<string, RateTable> = {};
   const itcByType = { ip: { ...ZERO }, is: { ...ZERO }, cg: { ...ZERO }, blocked: { ...ZERO } };
   const unmapped = new Map<string, { ledger: string; vouchers: number; amount: number }>();
-  const leftOut = { otherGstin: 0, outsideYear: 0, transfers: 0 };
+  const leftOut = { otherGstin: 0, outsideYear: 0, transfers: 0, setoffs: 0, byStaff: 0 };
+  const suggestions: Suggestion[] = [];
+  const ownState = job.gstin.slice(0, 2);
   const hsnMap = new Map<string, { hsn: string; rate: string; taxable: number; qty: number }>();
   const from = `${job.fy}-04-01`;
   const to = `${job.fy + 1}-03-31`;
 
-  sources.forEach(({ file, mapping, filter }, src) => {
+  sources.forEach(({ id: sourceId, file, mapping, filter }, src) => {
     const map = new Map(Object.entries(mapping?.ledgers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
     const baseOf = new Map(file.voucherTypes.map((t) => [t.name.toLowerCase(), t.base]));
     const ledgerGstin = new Map(file.ledgers.filter((l) => l.gstin).map((l) => [l.name.toLowerCase(), l.gstin!]));
@@ -544,6 +602,8 @@ export function workOutBooks(
         return;
       }
       const base = baseOf.get(v.vt.toLowerCase()) ?? "";
+      const key = `${sourceId ?? src}|${v.id}`;
+      const decided = review[key];
       const flags: string[] = [];
       const salesLines: { role: Role; rate?: number; amt: number }[] = [];
       const tax = { ...ZERO };
@@ -555,6 +615,9 @@ export function workOutBooks(
       let services = false;
       let blocked = false;
       let anyGst = false;
+      // Lines other than GST ledgers (set-off / payment entries have none
+      // that are sales, purchases or expenses)
+      let businessLines = 0;
       for (const [name, amt] of v.l) {
         const m = map.get(name.toLowerCase());
         if (!m) {
@@ -565,6 +628,7 @@ export function workOutBooks(
           continue;
         }
         const r = m.role;
+        if (r !== "ignore" && !r.startsWith("out_") && !r.startsWith("in_") && !r.startsWith("rcm_")) businessLines++;
         if (r.startsWith("sales")) salesLines.push({ role: r, rate: m.rate, amt });
         else if (r.startsWith("out_")) {
           const h = HEADS_OF[r.slice(4)];
@@ -584,30 +648,54 @@ export function workOutBooks(
         else if (r === "blocked") blocked = true;
       }
       const gstin = v.pg || (v.party ? ledgerGstin.get(v.party.toLowerCase()) : undefined);
-      const out: ClassifiedVoucher = { src, idx, d: v.d, m: v.d.slice(0, 7), vt: v.vt, base, no: v.no, ref: v.ref, party: v.party, gstin, kind: "other", flags };
-      if (transfer) {
+      const journal = !INVOICE_BASES.has(base) && (anyGst || Math.abs(totalTax(tax)) >= 0.01);
+      const out: ClassifiedVoucher = { src, idx, d: v.d, m: v.d.slice(0, 7), vt: v.vt, base, no: v.no, ref: v.ref, party: v.party, gstin, kind: "other", flags, key, journal, decided };
+      if (transfer && decided?.treat !== "include") {
         leftOut.transfers++;
         out.kind = "transfer";
+        vouchers.push(out);
+        return;
+      }
+      // Only GST ledgers against each other, or against bank / cash (all
+      // other lines not for GST): a set-off or a payment of tax, not a supply
+      // or a credit. Left out unless staff take it.
+      const gstLines = Math.abs(totalTax(tax)) >= 0.01 || Math.abs(totalTax(itc)) >= 0.01 || Math.abs(totalTax(rcm)) >= 0.01;
+      const setoff = !salesLines.length && businessLines === 0 && gstLines && !INVOICE_BASES.has(base) && (totalTax(tax) < 0 || totalTax(rcm) < 0 || (totalTax(itc) < 0 && Math.abs(totalTax(tax)) >= 0.01));
+      if (decided?.treat === "leave" || (setoff && decided?.treat !== "include" && decided?.treat !== "sales" && decided?.treat !== "note")) {
+        if (decided?.treat === "leave") leftOut.byStaff++;
+        else leftOut.setoffs++;
+        out.kind = decided?.treat === "leave" ? "left" : "setoff";
         vouchers.push(out);
         return;
       }
       const month = (months[out.m] ??= {});
       const rt = (rates[out.m] ??= {});
       const hasSales = salesLines.length > 0 || Math.abs(totalTax(tax)) >= 0.5;
+      const other = stateCode(v.pos, gstin);
+      const intra = other ? other === ownState : null;
       if (hasSales) {
         const total = round2(salesLines.reduce((s, l) => s + l.amt, 0));
-        const isNote = base === "Credit Note" || base === "Debit Note" || total < 0 || (total === 0 && totalTax(tax) < 0);
+        const isNote = decided?.treat === "note" ? true : decided?.treat === "sales" ? false : base === "Credit Note" || base === "Debit Note" || total < 0 || (total === 0 && totalTax(tax) < 0);
         const signLines = isNote ? salesLines.map((l) => ({ ...l, amt: -l.amt })) : salesLines;
-        const { rates: split, flags: f } = splitByRate(signLines, isNote ? neg(tax) : tax, new Map([...taxRates].map(([r, t]) => [r, isNote ? -t : t])));
+        let signedTax = isNote ? neg(tax) : tax;
+        // CGST / SGST / IGST: a correction staff accepted, else a suggestion
+        const exportOnly = salesLines.length > 0 && salesLines.every((l) => l.role === "sales_export");
+        if (decided?.fix) signedTax = { ...signedTax, ...decided.fix };
+        else if (!exportOnly && !decided?.rejected) {
+          const fix = headsFix(signedTax, intra);
+          if (fix) suggestions.push({ key, src, idx, d: v.d, vt: v.vt, no: v.no, party: v.party, gstin, side: "sales", issue: fix.issue, now: { igst: signedTax.igst, cgst: signedTax.cgst, sgst: signedTax.sgst }, proposed: fix.proposed });
+        }
+        const fixedRates = decided?.fix ? new Map<number, number>() : new Map([...taxRates].map(([r, t]) => [r, isNote ? -t : t]));
+        const { rates: split, flags: f } = splitByRate(signLines, signedTax, fixedRates);
         flags.push(...f);
         out.kind = isNote ? "note" : "sales";
         out.rates = split;
-        for (const [key, h] of Object.entries(split)) {
-          const cell = rt[key] ?? { sales: { ...ZERO }, notes: { ...ZERO } };
+        for (const [rk, h] of Object.entries(split)) {
+          const cell = rt[rk] ?? { sales: { ...ZERO }, notes: { ...ZERO } };
           if (isNote) cell.notes = addHeads(cell.notes, h);
           else cell.sales = addHeads(cell.sales, h);
-          rt[key] = cell;
-          const exemptLike = key === "exempt" || key === "nil" || key === "nongst";
+          rt[rk] = cell;
+          const exemptLike = rk === "exempt" || rk === "nil" || rk === "nongst";
           if (exemptLike) month.exempt = round2((month.exempt ?? 0) + (isNote ? -h.taxable : h.taxable));
           else if (isNote) month.notes = addHeads(month.notes, h);
           else month.sales = addHeads(month.sales, h);
@@ -615,27 +703,41 @@ export function workOutBooks(
         // HSN from stock items sold
         if (!isNote && v.i?.length) {
           for (const [item, amt, qty] of v.i) {
-            const s = stock.get(item.toLowerCase());
-            if (!s?.hsn) continue;
-            const key = `${s.hsn}|${s.rate ? rateKey(s.rate) : "?"}`;
-            const was = hsnMap.get(key) ?? { hsn: s.hsn, rate: s.rate ? rateKey(s.rate) : "?", taxable: 0, qty: 0 };
+            const st = stock.get(item.toLowerCase());
+            if (!st?.hsn) continue;
+            const hk = `${st.hsn}|${st.rate ? rateKey(st.rate) : "?"}`;
+            const was = hsnMap.get(hk) ?? { hsn: st.hsn, rate: st.rate ? rateKey(st.rate) : "?", taxable: 0, qty: 0 };
             was.taxable = round2(was.taxable + Math.abs(amt));
             was.qty = round2(was.qty + Math.abs(qty));
-            hsnMap.set(key, was);
+            hsnMap.set(hk, was);
           }
         }
       }
+      // RCM and ITC are both taken: an RCM journal often books the input
+      // tax in the same voucher
       if (Math.abs(totalTax(rcm)) >= 0.01) {
         out.rcm = rcm;
         month.rcm = addHeads(month.rcm, rcm);
         if (!hasSales) out.kind = "rcm";
-      } else if (Math.abs(totalTax(itc)) >= 0.01) {
-        out.itc = itc;
+      }
+      if (Math.abs(totalTax(itc)) >= 0.01) {
+        let itcNow = itc;
+        if (decided?.fix) itcNow = { ...itc, ...decided.fix };
+        else if (!decided?.rejected && totalTax(itc) > 0 && !rcm.igst && !rcm.cgst && !rcm.sgst) {
+          const fix = headsFix(itc, intra);
+          if (fix) suggestions.push({ key, src, idx, d: v.d, vt: v.vt, no: v.no, party: v.party, gstin, side: "itc", issue: fix.issue, now: { igst: itc.igst, cgst: itc.cgst, sgst: itc.sgst }, proposed: fix.proposed });
+        }
+        out.itc = itcNow;
         out.itcType = blocked ? "blocked" : cg ? "cg" : services ? "is" : "ip";
         if (blocked) flags.push("ITC booked on an expense blocked under 17(5)");
-        month.itc = addHeads(month.itc, itc);
-        itcByType[out.itcType] = addHeads(itcByType[out.itcType], itc);
-        if (!hasSales) out.kind = "purchase";
+        month.itc = addHeads(month.itc, itcNow);
+        itcByType[out.itcType] = addHeads(itcByType[out.itcType], itcNow);
+        // A credit to input tax outside a purchase return: ITC reversed
+        if (totalTax(itcNow) < 0 && base !== "Debit Note" && base !== "Purchase") {
+          out.reversal = neg(itcNow);
+          month.itcReversed = addHeads(month.itcReversed, out.reversal);
+        }
+        if (!hasSales && out.kind === "other") out.kind = "purchase";
       }
       if (out.kind !== "other" || anyGst || flags.length) vouchers.push(out);
     });
@@ -648,6 +750,7 @@ export function workOutBooks(
     itcByType,
     unmapped: [...unmapped.values()].sort((a, b) => b.amount - a.amount),
     leftOut,
+    suggestions,
     hsn: [...hsnMap.values()].sort((a, b) => a.hsn.localeCompare(b.hsn)),
   };
 }

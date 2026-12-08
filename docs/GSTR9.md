@@ -329,6 +329,60 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    bill number). Each difference gets a reason, a note, the person it is
    given to and done; kept with the working.
 
+6. **Journals and other vouchers touching GST ledgers** are all taken, not
+   only sales, purchases and notes. A credit to input tax outside a purchase
+   or debit note (for example the journal reversing ITC) reduces the books'
+   ITC and is shown as *ITC reversed by journal*, compared with GSTR-3B 4B
+   and table 7. A sale, credit or debit note passed as a journal is taken as
+   one. RCM and its ITC booked in one journal are both taken. A set-off or
+   tax payment (GST ledgers only, against each other or bank) is left out.
+   The *Review* panel lists the journals, the set-offs left out and the
+   decisions; staff can take, leave or retake a voucher as a sale or a note.
+7. **CGST / SGST / IGST corrections**: where the books charge CGST + SGST on
+   an inter-state supply (place of supply from the party's GSTIN, else the
+   voucher's state), IGST within the state, or unequal CGST and SGST, a
+   correction is suggested. Staff accept it (or edit it) or keep the entry;
+   only accepted corrections go into the books working. The books show the
+   three heads separately everywhere (summary, by rate, ITC type, vouchers,
+   matching), as do the returns.
+
+### 7.6 Quarterly returns, portal PDFs, previous year and GSTR-1A
+
+- **Quarterly** (QRMP) periods are shown as one row per quarter
+  (books, rates, returns); a quarter's books are kept on its first month. No
+  missing-GSTR-1 check for the first two months of a quarter; next year's
+  quarterly returns needed are June and September only.
+- **GSTR-9 PDFs** (GSTR-9 screen): the *system computed* GSTR-9 PDF is read
+  row by row (`src/lib/gst-read/gstr9.ts`); 6A and 8A take its figures (else
+  3B / 2B); the portal's figure is shown under each row. Rows not read can
+  be typed. **Last year's GSTR-9** PDF gives tables 10, 11, 12, 13 (and 8C):
+  last year's table 13 is this year's 6A1 unless ticked from the 2B; tables
+  10–11 and 12 go into the GSTR 9 WORKING and are checked.
+- **GSTR-1A** is read from its PDF into tables 4 / 5 (it was already). For
+  rate-wise, where no 1A JSON exists, staff choose the rate at which the
+  PDF's totals go.
+
+### 7.7 GSTR 9 WORKING, Claude's HSN and final review
+
+- **GSTR 9 working** tab: the familiar summary sheet for the final check:
+  output tax (3B; GSTR-1 + 1A; less last year's 10–11, add next year's
+  10–11; against the books; turnover), input tax (6A less 4B, less 6A1, add
+  back last year's 12, less 12, add 13; against the books; reversed by
+  journal; 8A, 8D), RCM and tax paid (table 9, 14). Head by head. Also an
+  Excel sheet *GSTR 9 WORKING*, with *RATE WISE DETAILS OF SALES* and *HSN
+  CODE SHEET*.
+- **Final**: staff mark the working final (everything other than HSN).
+  Only then **HSN by Claude** (Rate-wise & HSN tab): download the file
+  (GSTR-1 HSN, books' HSN from stock items, the final rate-wise and GSTR-9
+  figures), give it to Claude with the prompt, bring back `hsn.json`; it
+  replaces table 17 with Claude's notes. HSN is adjusted nowhere else.
+- **Claude's final review** (GSTR-9 screen, after HSN): one file with the
+  company's whole working (returns by period, books, rates, HSN, every
+  GSTR-9 row with what was changed, checks, differences, portal PDFs, next
+  year, open matching differences); Claude's `review.json` lists the points
+  (error / check / info) with the table, amount and action; each point gets
+  a note, a person and done.
+
 
 ## 8. GSTR-9 screen (portal layout)
 
@@ -602,6 +656,16 @@ Built: stages 1, 2, 5 and 6, and most of 3 and 4.
   `20261208100000_gstr9_detail_books` (detail, books on the job).
 - *Not yet*: Excel sheets for rate-wise / HSN / next year; audited figures
   are checked by hand.
+
+### Progress (journals, quarterly, portal PDFs, Claude review)
+
+- Journals touching GST ledgers, ITC reversed, set-offs left out, CGST /
+  SGST / IGST corrections confirmed by staff; heads shown separately;
+  quarterly periods; system-computed and last year's GSTR-9 PDFs; GSTR-1A in
+  rate-wise; GSTR 9 WORKING tab and Excel sheets; Claude's HSN after final
+  and Claude's final review (§7.5–7.7). No migration (kept in the working).
+- *To check*: the PDF reader on real portal PDFs; the GSTR 9 WORKING layout
+  against the office's Excel.
 
 ## 17. Risks and open questions
 

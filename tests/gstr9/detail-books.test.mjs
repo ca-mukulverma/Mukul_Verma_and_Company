@@ -180,7 +180,7 @@ test("books worked out: one tax ledger, rate-wise ledgers, notes, ITC through ex
   assert.equal(apr["5"].sales.taxable, 200);
   assert.equal(apr["18"].sales.cgst, 90 + 81);
   assert.equal(res.months["2025-05"].notes.taxable, 100);
-  assert.equal(res.months["2025-05"].itc.igst, 180, "RCM ITC is not in the ITC other than RCM");
+  assert.equal(res.months["2025-05"].itc.igst, 230, "the RCM journal books its input tax too: both are taken");
   assert.equal(res.months["2025-05"].rcm.igst, 50);
   assert.equal(res.itcByType.is.igst, 180);
   assert.equal(res.months["2025-06"].exempt, 300);
@@ -218,7 +218,7 @@ test("books typed for the year, and rate-wise 'same as GSTR-1'", () => {
   const { detail } = D.buildGstr1Detail(2025, [r1("042025", { b2b: [{ ctin: BUYER, inv: [{ inum: "1", idt: "05-04-2025", inv_typ: "R", itms: [item(18, 1200, 216)] }] }] })]);
   const job = { gstr1: detail, gstr2b: { monthsRead: [], prevYear: [], nextYear: [] } };
   const months = ["2025-04", "2025-05"];
-  const pr = W.periodRates(state, months, job);
+  const pr = W.periodRates(state, W.workPeriods(months.map((m) => ({ start: m, months: [m], quarterly: false }))), job);
   assert.equal(pr.length, 1);
   assert.equal(pr[0].sameButDiffers, null, "₹5 is within the round off");
   assert.equal(W.booksRatesYear(pr)["18"].sales.taxable, 1200);

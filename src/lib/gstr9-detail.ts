@@ -35,10 +35,12 @@ export interface BookRates {
 export const YEAR_KEY = "year";
 
 // GSTR-1 (as corrected) by rate for a period: a month, or the year
+// (months: the period's months, or every month for the year)
 export function gstr1Rates(detail: JobDetail | null, period: string, months: string[]): RateTable | null {
   if (!detail) return null;
-  if (period === YEAR_KEY) return addRateTables(...months.map((m) => detail.gstr1.ratesByMonth[m]));
-  return detail.gstr1.ratesByMonth[period] ?? null;
+  if (period !== YEAR_KEY && months.length <= 1) return detail.gstr1.ratesByMonth[period] ?? null;
+  const list = months.map((m) => detail.gstr1.ratesByMonth[m]).filter(Boolean);
+  return list.length ? addRateTables(...list) : null;
 }
 
 // The books' rate-wise figures of a period, as chosen
@@ -69,9 +71,12 @@ export function hsnByRate(lines: HsnLine[]): Record<string, Heads> {
   return out;
 }
 
-export function rateRows(detail: JobDetail | null, books: RateTable | null, hsn: HsnLine[] | null): RateRow[] {
-  const asFiled = detail?.gstr1.ratesAsFiled ?? {};
-  const corrected = addRateTables(...Object.values(detail?.gstr1.ratesByMonth ?? {}));
+// oneA: GSTR-1A read from its PDF (totals, not by rate), put at the rate
+// staff chose for it
+export function rateRows(detail: JobDetail | null, books: RateTable | null, hsn: HsnLine[] | null, oneA?: { key: string; h: Heads } | null): RateRow[] {
+  const extra: RateTable | null = oneA ? { [oneA.key]: { sales: oneA.h, notes: { ...ZERO } } } : null;
+  const asFiled = addRateTables(detail?.gstr1.ratesAsFiled ?? {}, extra);
+  const corrected = addRateTables(...Object.values(detail?.gstr1.ratesByMonth ?? {}), extra);
   const byHsn = hsn ? hsnByRate(hsn) : null;
   const keys = sortRateKeys([...Object.keys(asFiled), ...Object.keys(corrected), ...Object.keys(books ?? {}), ...Object.keys(byHsn ?? {})]);
   return keys.map((key) => {

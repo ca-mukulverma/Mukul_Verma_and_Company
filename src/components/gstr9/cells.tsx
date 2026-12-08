@@ -65,3 +65,38 @@ export function AmountInput({
     />
   );
 }
+
+// Tax by head, never one total (docs/GSTR9.md §7): the header cells and the
+// value cells of Taxable / IGST / CGST / SGST (and Cess when asked for)
+type HeadsLike = { taxable: number; igst: number; cgst: number; sgst: number; cess: number };
+export const HEAD_NAMES = { taxable: "Taxable", igst: "IGST", cgst: "CGST", sgst: "SGST", cess: "Cess" } as const;
+export const headKeys = (taxable = true, cess = false) =>
+  (["taxable", "igst", "cgst", "sgst", "cess"] as const).filter((k) => (k !== "taxable" || taxable) && (k !== "cess" || cess));
+
+export function HeadsTh({ taxable = true, cess = false, prefix = "", className }: { taxable?: boolean; cess?: boolean; prefix?: string; className?: string }) {
+  return (
+    <>
+      {headKeys(taxable, cess).map((k) => (
+        <th key={k} className={cn("px-2 py-1 text-right font-medium", className)}>
+          {prefix}
+          {HEAD_NAMES[k]}
+        </th>
+      ))}
+    </>
+  );
+}
+
+export function HeadsTd({ h, taxable = true, cess = false, diff, className }: { h: HeadsLike | null | undefined; taxable?: boolean; cess?: boolean; diff?: boolean; className?: string }) {
+  return (
+    <>
+      {headKeys(taxable, cess).map((k) => {
+        const n = h ? h[k] : null;
+        return (
+          <td key={k} className={cn("whitespace-nowrap px-2 py-0.5 text-right tabular-nums", diff && n != null && Math.abs(n) >= 1 && "font-semibold text-red-700 dark:text-red-400", className)}>
+            {n == null ? "—" : money(n)}
+          </td>
+        );
+      })}
+    </>
+  );
+}

@@ -8,13 +8,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiError } from "@/components/compliance/types";
 import { downloadTallyExtension, extensionCanReadBooks, tallyExtensionVersion, BOOKS_EXTENSION_VERSION } from "@/components/billing/tally-extension";
-import { totalTax, type Heads } from "@/lib/gst-read/types";
-import { monthLabel } from "@/lib/gst-read/working";
+import { addHeads, type Heads } from "@/lib/gst-read/types";
 import { rateLabel, sortRateKeys } from "@/lib/gstr9-rates";
-import { workOutBooks, type BooksResult, type BooksSource, type ClassifiedVoucher, type JobBooks, type Mapping, type TallyBooksFile, type VoucherFilter } from "@/lib/gstr9-books";
-import type { WorkingState } from "@/lib/gstr9-working";
+import { workOutBooks, type BooksResult, type BooksSource, type ClassifiedVoucher, type JobBooks, type Mapping, type Suggestion, type TallyBooksFile, type VoucherFilter } from "@/lib/gstr9-books";
+import { sumBooks, type BookMonth, type VoucherReview, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
+import { addRateTables } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
-import { money } from "./cells";
+import { AmountInput, HeadsTd, HeadsTh, money } from "./cells";
 import { MappingPanel } from "./tally-mapping";
 import { MatchPanel } from "./tally-match";
 import { loadBooksFile, readFromTally, readTallyXmlFiles, saveBooksFile, tallyCompanies } from "./tally-pull";
@@ -26,8 +26,7 @@ import { loadBooksFile, readFromTally, readTallyXmlFiles, saveBooksFile, tallyCo
 // returns, and then put into the Books tab.
 
 const day = (d: string) => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
-const gst = (h?: Heads) => (h ? totalTax(h) : 0);
-const KIND_LABELS: Record<ClassifiedVoucher["kind"], string> = { sales: "Sale", note: "Note", purchase: "ITC", rcm: "RCM", transfer: "Transfer", other: "Other" };
+const KIND_LABELS: Record<ClassifiedVoucher["kind"], string> = { sales: "Sale", note: "Note", purchase: "ITC", rcm: "RCM", transfer: "Transfer", setoff: "Set-off / tax paid", left: "Left out by staff", other: "Other" };
 
 interface Job {
   id: string;
@@ -39,7 +38,7 @@ interface Job {
 
 export function TallyTab({
   job,
-  months,
+  periods,
   books: initial,
   state,
   onChange,
@@ -49,7 +48,7 @@ export function TallyTab({
   userName,
 }: {
   job: Job;
-  months: string[];
+  periods: WorkPeriod[];
   books: JobBooks;
   state: WorkingState;
   onChange: (next: WorkingState) => void;
@@ -87,9 +86,9 @@ export function TallyTab({
 
   const loaded = books.sources.map((s) => ({ s, file: files[s.fileId] })).filter((x): x is { s: BooksSource; file: TallyBooksFile } => !!x.file && x.file !== "loading" && !("error" in x.file));
   const result = useMemo<BooksResult | null>(
-    () => (loaded.length ? workOutBooks(loaded.map(({ s, file }) => ({ file, mapping: s.mapping, filter: s.filter })), { gstin: job.gstin, fy: job.financialYear }) : null),
+    () => (loaded.length ? workOutBooks(loaded.map(({ s, file }) => ({ id: s.id, file, mapping: s.mapping, filter: s.filter })), { gstin: job.gstin, fy: job.financialYear }, state.review ?? {}) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [books, files, job.gstin, job.financialYear]
+    [books, files, job.gstin, job.financialYear, state.review]
   );
   const allMapped = books.sources.length > 0 && books.sources.every((s) => s.mapping);
 
@@ -98,12 +97,15 @@ export function TallyTab({
     const typed = Object.values(state.books ?? {}).some((m) => m && Object.keys(m).length) || !!state.booksYear;
     if (typed && !confirm("Replace the books typed in the Books tab (and their rates) with these figures from Tally?")) return;
     if (result.unmapped.length && !confirm(`${result.unmapped.length} ledger(s) are not mapped and are left out. Fill anyway?`)) return;
+    if (result.suggestions.length && !confirm(`${result.suggestions.length} CGST / SGST / IGST correction(s) are not decided yet: the books go in as entered in Tally for those. Fill anyway?`)) return;
+    // A quarter's figures go on its first month (the return period)
     const nextBooks: WorkingState["books"] = {};
     const nextRates: NonNullable<WorkingState["bookRates"]> = {};
-    for (const m of months) {
-      const b = result.months[m];
-      nextBooks[m] = b ? { ...b } : {};
-      if (result.rates[m]) nextRates[m] = { rates: result.rates[m] };
+    for (const p of periods) {
+      const b = sumBooks(p.months.map((m) => result.months[m]));
+      if (b) nextBooks[p.key] = { ...b };
+      const list = p.months.map((m) => result.rates[m]).filter(Boolean);
+      if (list.length) nextRates[p.key] = { rates: addRateTables(...list) };
     }
     onChange({
       ...state,
@@ -111,6 +113,7 @@ export function TallyTab({
       booksMode: "monthly",
       booksYear: undefined,
       bookRates: nextRates,
+      booksHsn: result.hsn.length ? result.hsn : null,
       booksSource: { kind: "tally", at: new Date().toISOString(), by: userName, companies: books.sources.map((s) => s.company) },
     });
     toast.success("The Books tab is filled from Tally: save the working");
@@ -223,7 +226,10 @@ export function TallyTab({
       })}
 
       {result && (
-        <Summary result={result} months={months} sources={loaded} allMapped={allMapped} readOnly={readOnly} onFill={fill} filledAt={state.booksSource?.kind === "tally" ? state.booksSource.at : null} />
+        <>
+          <ReviewPanel result={result} sources={loaded} state={state} onChange={onChange} readOnly={readOnly} userName={userName} />
+          <Summary result={result} periods={periods} sources={loaded} allMapped={allMapped} readOnly={readOnly} onFill={fill} filledAt={state.booksSource?.kind === "tally" ? state.booksSource.at : null} />
+        </>
       )}
 
       {result && allMapped && <MatchPanel jobId={job.id} books={result} state={state} onChange={onChange} users={users} readOnly={readOnly} hasDetail={hasDetail} />}
@@ -438,7 +444,7 @@ function AddCompany({
 
 function Summary({
   result,
-  months,
+  periods,
   sources,
   allMapped,
   readOnly,
@@ -446,7 +452,7 @@ function Summary({
   filledAt,
 }: {
   result: BooksResult;
-  months: string[];
+  periods: WorkPeriod[];
   sources: { s: BooksSource; file: TallyBooksFile }[];
   allMapped: boolean;
   readOnly: boolean;
@@ -456,17 +462,17 @@ function Summary({
   const [open, setOpen] = useState<string | null>(null);
   const [voucher, setVoucher] = useState<string | null>(null);
   const flagged = result.vouchers.filter((v) => v.flags.length);
-  const total = (pick: (m: string) => number) => months.reduce((s, m) => s + pick(m), 0);
-  const cols: { label: string; of: (m: string) => number }[] = [
-    { label: "Sales taxable", of: (m) => result.months[m]?.sales?.taxable ?? 0 },
-    { label: "Tax on sales", of: (m) => gst(result.months[m]?.sales) },
-    { label: "Notes (net cr.)", of: (m) => result.months[m]?.notes?.taxable ?? 0 },
-    { label: "Tax on notes", of: (m) => gst(result.months[m]?.notes) },
-    { label: "Exempt / nil / non-GST", of: (m) => result.months[m]?.exempt ?? 0 },
-    { label: "ITC", of: (m) => gst(result.months[m]?.itc) },
-    { label: "RCM", of: (m) => gst(result.months[m]?.rcm) },
+  const ofPeriod = (p: WorkPeriod) => sumBooks(p.months.map((m) => result.months[m]));
+  const yearBook = sumBooks(periods.map(ofPeriod));
+  const groups: { label: string; pick: (b?: BookMonth) => Heads | undefined; taxable: boolean }[] = [
+    { label: "Sales", pick: (b) => b?.sales, taxable: true },
+    { label: "Credit less debit notes", pick: (b) => b?.notes, taxable: true },
+    { label: "ITC (net of reversals)", pick: (b) => b?.itc, taxable: false },
+    { label: "of which ITC reversed by journal", pick: (b) => b?.itcReversed, taxable: false },
+    { label: "RCM", pick: (b) => b?.rcm, taxable: false },
   ];
   const rateKeys = sortRateKeys([...new Set(Object.values(result.rates).flatMap((r) => Object.keys(r)))]);
+  const width = 2 + groups.reduce((n, g) => n + (g.taxable ? 4 : 3), 0);
 
   return (
     <div className="space-y-2 rounded-md border">
@@ -474,7 +480,8 @@ function Summary({
         <div>
           <div className="text-sm font-semibold">The books worked out</div>
           <div className="text-xs text-muted-foreground">
-            {result.vouchers.length} vouchers for GST · left out: {result.leftOut.otherGstin} of other GSTINs / types, {result.leftOut.outsideYear} outside the year, {result.leftOut.transfers} branch transfers. Click a month for its vouchers.
+            Every voucher that touches a GST ledger is taken, whatever its type (journals too). {result.vouchers.length} vouchers for GST · left out: {result.leftOut.otherGstin} of other GSTINs / types, {result.leftOut.outsideYear} outside the year,{" "}
+            {result.leftOut.transfers} branch transfers, {result.leftOut.setoffs} GST set-off / tax payment entries, {result.leftOut.byStaff} left out by staff. Click a period for its vouchers.
           </div>
         </div>
         {!readOnly && (
@@ -519,33 +526,43 @@ function Summary({
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b text-muted-foreground">
-              <th className="px-2 py-1 text-left font-medium">Month</th>
-              {cols.map((c) => (
-                <th key={c.label} className="px-2 py-1 text-right font-medium">
-                  {c.label}
+              <th rowSpan={2} className="px-2 py-1 text-left font-medium">
+                Period
+              </th>
+              {groups.map((g) => (
+                <th key={g.label} colSpan={g.taxable ? 4 : 3} className="border-l px-2 py-1 text-center font-medium">
+                  {g.label}
                 </th>
+              ))}
+              <th rowSpan={2} className="border-l px-2 py-1 text-right font-medium">
+                Exempt / nil / non-GST
+              </th>
+            </tr>
+            <tr className="border-b text-muted-foreground">
+              {groups.map((g) => (
+                <HeadsTh key={g.label} taxable={g.taxable} />
               ))}
             </tr>
           </thead>
           <tbody>
-            {months.map((m) => {
-              const list = open === m ? result.vouchers.filter((v) => v.m === m && v.kind !== "transfer") : [];
+            {periods.map((p) => {
+              const b = ofPeriod(p);
+              const list = open === p.key ? result.vouchers.filter((v) => p.months.includes(v.m) && v.kind !== "transfer") : [];
               return (
-                <Fragment key={m}>
-                  <tr className="cursor-pointer border-b hover:bg-muted/40" onClick={() => setOpen(open === m ? null : m)}>
-                    <td className="flex items-center gap-1 px-2 py-1">
-                      {open === m ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                      {monthLabel(m)}
+                <Fragment key={p.key}>
+                  <tr className="cursor-pointer border-b hover:bg-muted/40" onClick={() => setOpen(open === p.key ? null : p.key)}>
+                    <td className="flex items-center gap-1 whitespace-nowrap px-2 py-1">
+                      {open === p.key ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                      {p.label}
                     </td>
-                    {cols.map((c) => (
-                      <td key={c.label} className="px-2 py-1 text-right tabular-nums">
-                        {money(c.of(m))}
-                      </td>
+                    {groups.map((g) => (
+                      <HeadsTd key={g.label} h={g.pick(b) ?? null} taxable={g.taxable} />
                     ))}
+                    <td className="px-2 py-1 text-right tabular-nums">{money(b?.exempt ?? 0)}</td>
                   </tr>
-                  {open === m && (
+                  {open === p.key && (
                     <tr>
-                      <td colSpan={cols.length + 1} className="bg-muted/20 p-2">
+                      <td colSpan={width} className="bg-muted/20 p-2">
                         <VoucherList list={list} sources={sources} voucher={voucher} setVoucher={setVoucher} />
                       </td>
                     </tr>
@@ -555,11 +572,10 @@ function Summary({
             })}
             <tr className="font-semibold">
               <td className="px-2 py-1">Year</td>
-              {cols.map((c) => (
-                <td key={c.label} className="px-2 py-1 text-right tabular-nums">
-                  {money(total(c.of))}
-                </td>
+              {groups.map((g) => (
+                <HeadsTd key={g.label} h={g.pick(yearBook) ?? null} taxable={g.taxable} />
               ))}
+              <td className="px-2 py-1 text-right tabular-nums">{money(yearBook?.exempt ?? 0)}</td>
             </tr>
           </tbody>
         </table>
@@ -568,21 +584,20 @@ function Summary({
         <div>
           <div className="mb-1 text-xs font-semibold">Sales by rate for the year (net of notes)</div>
           <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b text-muted-foreground">
+                <th className="px-2 py-1 text-left font-medium">Rate</th>
+                <HeadsTh />
+              </tr>
+            </thead>
             <tbody>
               {rateKeys.map((k) => {
-                let taxable = 0;
-                let tax = 0;
-                for (const r of Object.values(result.rates)) {
-                  const c = r[k];
-                  if (!c) continue;
-                  taxable += c.sales.taxable - c.notes.taxable;
-                  tax += gst(c.sales) - gst(c.notes);
-                }
+                const cells = Object.values(result.rates).map((r) => r[k]).filter(Boolean);
+                const net = addHeads(...cells.map((c) => ({ taxable: c.sales.taxable - c.notes.taxable, igst: c.sales.igst - c.notes.igst, cgst: c.sales.cgst - c.notes.cgst, sgst: c.sales.sgst - c.notes.sgst, cess: c.sales.cess - c.notes.cess })));
                 return (
                   <tr key={k} className="border-b">
                     <td className="px-2 py-0.5">{rateLabel(k)}</td>
-                    <td className="px-2 py-0.5 text-right tabular-nums">{money(taxable)}</td>
-                    <td className="px-2 py-0.5 text-right tabular-nums">{money(tax)}</td>
+                    <HeadsTd h={net} />
                   </tr>
                 );
               })}
@@ -592,6 +607,12 @@ function Summary({
         <div>
           <div className="mb-1 text-xs font-semibold">ITC by type for the year (table 6B)</div>
           <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b text-muted-foreground">
+                <th className="px-2 py-1 text-left font-medium">Type</th>
+                <HeadsTh taxable={false} />
+              </tr>
+            </thead>
             <tbody>
               {(
                 [
@@ -603,7 +624,7 @@ function Summary({
               ).map(([k, label]) => (
                 <tr key={k} className="border-b">
                   <td className="px-2 py-0.5">{label}</td>
-                  <td className="px-2 py-0.5 text-right tabular-nums">{money(gst(result.itcByType[k]))}</td>
+                  <HeadsTd h={result.itcByType[k]} taxable={false} />
                 </tr>
               ))}
             </tbody>
@@ -648,7 +669,7 @@ function VoucherList({
       <table className="w-full text-xs">
         <thead className="sticky top-0 bg-background">
           <tr className="border-b text-muted-foreground">
-            {["Date", "Type", "No.", "Party", "GSTIN", "Is", "Taxable", "Tax", "Flags"].map((h) => (
+            {["Date", "Type", "No.", "Party", "GSTIN", "Is", "Taxable", "IGST", "CGST", "SGST", "Flags"].map((h) => (
               <th key={h} className="px-2 py-0.5 text-left font-medium">
                 {h}
               </th>
@@ -658,8 +679,7 @@ function VoucherList({
         <tbody>
           {list.slice(0, 2000).map((v) => {
             const key = `${v.src}-${v.idx}`;
-            const taxable = v.rates ? Object.values(v.rates).reduce((s, h) => s + h.taxable, 0) : 0;
-            const tax = v.rates ? Object.values(v.rates).reduce((s, h) => s + gst(h), 0) : gst(v.itc ?? v.rcm);
+            const heads: Heads | null = v.rates ? addHeads(...Object.values(v.rates)) : (v.itc ?? v.rcm ?? null);
             const raw = sources[v.src]?.file.vouchers[v.idx];
             const map = sources[v.src]?.s.mapping?.ledgers ?? {};
             const roleOf = (name: string) => {
@@ -678,16 +698,18 @@ function VoucherList({
                   <td className="max-w-[14rem] truncate px-2 py-0.5">{v.party}</td>
                   <td className="px-2 py-0.5 font-mono">{v.gstin}</td>
                   <td className="px-2 py-0.5">
+                    {v.journal && <span className="mr-1 rounded bg-sky-100 px-1 text-[10px] text-sky-800 dark:bg-sky-950 dark:text-sky-300">journal</span>}
+                    {v.decided?.fix && <span className="mr-1 rounded bg-emerald-100 px-1 text-[10px] text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">corrected</span>}
                     {KIND_LABELS[v.kind]}
+                    {v.reversal ? " · ITC reversed" : ""}
                     {v.rates ? ` · ${Object.keys(v.rates).map(rateLabel).join(", ")}` : v.itcType ? ` · ${v.itcType}` : ""}
                   </td>
-                  <td className="px-2 py-0.5 text-right tabular-nums">{taxable ? money(taxable) : ""}</td>
-                  <td className="px-2 py-0.5 text-right tabular-nums">{money(tax)}</td>
+                  <HeadsTd h={heads ? { ...heads, taxable: v.rates ? heads.taxable : 0 } : null} />
                   <td className="px-2 py-0.5 text-red-700 dark:text-red-400">{v.flags.join("; ")}</td>
                 </tr>
                 {voucher === key && raw && (
                   <tr>
-                    <td colSpan={9} className="bg-background px-6 py-1">
+                    <td colSpan={11} className="bg-background px-6 py-1">
                       {raw.nar && <div className="mb-1 italic text-muted-foreground">{raw.nar}</div>}
                       <table className="text-xs">
                         <tbody>
@@ -711,6 +733,209 @@ function VoucherList({
         </tbody>
       </table>
       {list.length > 2000 && <p className="px-2 py-1 text-xs text-muted-foreground">The first 2,000 of {list.length} are shown.</p>}
+    </div>
+  );
+}
+
+// What staff decide on before the books go in (docs/GSTR9.md §7.5): CGST /
+// SGST / IGST corrections suggested from the place of supply, GST entries
+// passed through journals, and set-off / tax payment entries left out
+function ReviewPanel({
+  result,
+  sources,
+  state,
+  onChange,
+  readOnly,
+  userName,
+}: {
+  result: BooksResult;
+  sources: { s: BooksSource; file: TallyBooksFile }[];
+  state: WorkingState;
+  onChange: (next: WorkingState) => void;
+  readOnly: boolean;
+  userName: string;
+}) {
+  const [show, setShow] = useState<"fix" | "journal" | "setoff" | "done">("fix");
+  const review = state.review ?? {};
+  const decide = (key: string, d: Omit<VoucherReview, "by" | "at"> | null) => {
+    const next = { ...review };
+    if (d) next[key] = { ...d, by: userName, at: new Date().toISOString() };
+    else delete next[key];
+    onChange({ ...state, review: next });
+  };
+  const journals = result.vouchers.filter((v) => v.journal && v.kind !== "setoff" && v.kind !== "transfer");
+  const setoffs = result.vouchers.filter((v) => v.kind === "setoff" || v.kind === "left");
+  const decided = result.vouchers.filter((v) => v.decided);
+  const company = (v: { src: number }) => (sources.length > 1 ? `${sources[v.src]?.s.company} · ` : "");
+  const lineOf = (v: { src: number; idx: number }) => sources[v.src]?.file.vouchers[v.idx];
+  const acceptAll = () => {
+    if (!confirm(`Accept all ${result.suggestions.length} corrections as suggested?`)) return;
+    const next = { ...review };
+    const at = new Date().toISOString();
+    for (const sg of result.suggestions) next[sg.key] = { ...(next[sg.key] ?? {}), fix: sg.proposed, by: userName, at };
+    onChange({ ...state, review: next });
+  };
+  const tabs: [typeof show, string, number][] = [
+    ["fix", "CGST / SGST / IGST corrections to confirm", result.suggestions.length],
+    ["journal", "GST entries passed through journals", journals.length],
+    ["setoff", "Left out: set-off / tax payment", setoffs.length],
+    ["done", "Decided by staff", decided.length],
+  ];
+  if (!result.suggestions.length && !journals.length && !setoffs.length && !decided.length) return null;
+  return (
+    <div className="space-y-2 rounded-md border">
+      <div className="border-b bg-muted/50 px-3 py-2">
+        <div className="text-sm font-semibold">Entries to check before the books go in</div>
+        <div className="text-xs text-muted-foreground">
+          A correction is used in the books only once staff accept it (the Tally entry itself is not changed: correct it in Tally too, or note it). Journals that touch GST ledgers are taken as their ledgers say; change any that is wrong.
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-1 px-3 text-xs">
+        {tabs.map(([k, label, n]) => (
+          <button key={k} onClick={() => setShow(k)} className={cn("rounded border px-2 py-1", show === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted", k === "fix" && n > 0 && show !== k && "border-amber-400 text-amber-800 dark:text-amber-300")}>
+            {label} ({n})
+          </button>
+        ))}
+      </div>
+      <div className="max-h-[32rem] overflow-auto px-3 pb-3">
+        {show === "fix" && (
+          <SuggestionTable list={result.suggestions} company={company} readOnly={readOnly} onAccept={(sg, fix) => decide(sg.key, { ...(review[sg.key] ?? {}), fix, rejected: undefined })} onReject={(sg) => decide(sg.key, { ...(review[sg.key] ?? {}), rejected: true, fix: undefined })} acceptAll={acceptAll} />
+        )}
+        {(show === "journal" || show === "setoff" || show === "done") && (
+          <table className="w-full text-xs">
+            <thead className="sticky top-0 bg-background">
+              <tr className="border-b text-muted-foreground">
+                {["Date", "Voucher", "Party", "Ledgers", "Taken as"].map((h) => (
+                  <th key={h} className="px-2 py-1 text-left font-medium">
+                    {h}
+                  </th>
+                ))}
+                <HeadsTh />
+                <th className="px-2 py-1 text-left font-medium">Staff</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(show === "journal" ? journals : show === "setoff" ? setoffs : decided).slice(0, 1000).map((v) => {
+                const raw = lineOf(v);
+                const heads: Heads | null = v.rates ? addHeads(...Object.values(v.rates)) : (v.itc ?? v.rcm ?? null);
+                const treat = v.decided?.treat ?? "";
+                return (
+                  <tr key={v.key} className="border-b align-top">
+                    <td className="whitespace-nowrap px-2 py-0.5">{day(v.d)}</td>
+                    <td className="px-2 py-0.5">
+                      {company(v)}
+                      {v.vt} {v.no}
+                    </td>
+                    <td className="max-w-[10rem] truncate px-2 py-0.5">{v.party}</td>
+                    <td className="max-w-[18rem] px-2 py-0.5 text-muted-foreground">{raw?.l.map(([n, a]) => `${n} ${a < 0 ? "Dr" : "Cr"} ${money(Math.abs(a))}`).join("; ")}</td>
+                    <td className="px-2 py-0.5">
+                      <select
+                        disabled={readOnly}
+                        value={treat}
+                        onChange={(e) => decide(v.key, e.target.value || v.decided?.fix ? { ...(v.decided ?? {}), treat: (e.target.value || undefined) as VoucherReview["treat"] } : null)}
+                        className="h-7 rounded border border-input bg-background px-1"
+                      >
+                        <option value="">As worked out: {KIND_LABELS[v.kind]}{v.reversal ? " (ITC reversed)" : ""}</option>
+                        <option value="include">Take as the ledgers say</option>
+                        <option value="sales">Take as a sale</option>
+                        <option value="note">Take as a credit / debit note</option>
+                        <option value="leave">Leave out (not for GST)</option>
+                      </select>
+                    </td>
+                    <HeadsTd h={heads ? { ...heads, taxable: v.rates ? heads.taxable : 0 } : null} />
+                    <td className="whitespace-nowrap px-2 py-0.5 text-muted-foreground">{v.decided ? `${v.decided.by}${v.decided.fix ? " (corrected)" : ""}` : ""}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SuggestionTable({
+  list,
+  company,
+  readOnly,
+  onAccept,
+  onReject,
+  acceptAll,
+}: {
+  list: Suggestion[];
+  company: (v: { src: number }) => string;
+  readOnly: boolean;
+  onAccept: (s: Suggestion, fix: Suggestion["proposed"]) => void;
+  onReject: (s: Suggestion) => void;
+  acceptAll: () => void;
+}) {
+  const [edit, setEdit] = useState<Record<string, Suggestion["proposed"]>>({});
+  if (!list.length) return <p className="py-2 text-xs text-muted-foreground">Nothing left to confirm.</p>;
+  return (
+    <div className="space-y-2">
+      {!readOnly && (
+        <Button size="sm" variant="outline" onClick={acceptAll}>
+          Accept all as suggested
+        </Button>
+      )}
+      <table className="w-full text-xs">
+        <thead className="sticky top-0 bg-background">
+          <tr className="border-b text-muted-foreground">
+            {["Date", "Voucher", "Party / GSTIN", "Side", "Found"].map((h) => (
+              <th key={h} className="px-2 py-1 text-left font-medium">
+                {h}
+              </th>
+            ))}
+            <th className="px-2 py-1 text-right font-medium">Now IGST / CGST / SGST</th>
+            <th className="px-2 py-1 text-right font-medium">Corrected IGST</th>
+            <th className="px-2 py-1 text-right font-medium">CGST</th>
+            <th className="px-2 py-1 text-right font-medium">SGST</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {list.slice(0, 1000).map((sg) => {
+            const fix = edit[sg.key] ?? sg.proposed;
+            const set = (k: keyof Suggestion["proposed"], n: number | null) => setEdit({ ...edit, [sg.key]: { ...fix, [k]: n ?? 0 } });
+            return (
+              <tr key={sg.key} className="border-b align-top">
+                <td className="whitespace-nowrap px-2 py-0.5">{day(sg.d)}</td>
+                <td className="px-2 py-0.5">
+                  {company(sg)}
+                  {sg.vt} {sg.no}
+                </td>
+                <td className="max-w-[12rem] px-2 py-0.5">
+                  <div className="truncate">{sg.party}</div>
+                  <div className="font-mono text-muted-foreground">{sg.gstin}</div>
+                </td>
+                <td className="px-2 py-0.5">{sg.side === "sales" ? "Sale / note" : "ITC"}</td>
+                <td className="px-2 py-0.5 text-amber-800 dark:text-amber-300">{sg.issue}</td>
+                <td className="whitespace-nowrap px-2 py-0.5 text-right tabular-nums">
+                  {money(sg.now.igst)} / {money(sg.now.cgst)} / {money(sg.now.sgst)}
+                </td>
+                {(["igst", "cgst", "sgst"] as const).map((k) => (
+                  <td key={k} className="px-1 py-0.5">
+                    <AmountInput value={fix[k]} disabled={readOnly} onCommit={(n) => set(k, n)} className="w-24" />
+                  </td>
+                ))}
+                <td className="whitespace-nowrap px-2 py-0.5">
+                  {!readOnly && (
+                    <>
+                      <Button size="sm" className="h-6 px-2 text-xs" onClick={() => onAccept(sg, fix)}>
+                        Accept
+                      </Button>{" "}
+                      <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => onReject(sg)}>
+                        Keep as entered
+                      </Button>
+                    </>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }

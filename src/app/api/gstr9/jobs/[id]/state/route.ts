@@ -9,7 +9,7 @@ type Params = { params: Promise<{ id: string }> };
 const cell = z.number().min(-1e13).max(1e13);
 const values = z.record(z.enum(COLS), cell.nullable()).transform((v) => Object.fromEntries(Object.entries(v).filter(([, x]) => x != null)));
 const heads = z.object({ taxable: cell, igst: cell, cgst: cell, sgst: cell, cess: cell });
-const month = z.object({ sales: heads.optional(), notes: heads.optional(), exempt: cell.optional(), itc: heads.optional(), rcm: heads.optional() });
+const month = z.object({ sales: heads.optional(), notes: heads.optional(), exempt: cell.optional(), itc: heads.optional(), rcm: heads.optional(), itcReversed: heads.optional() });
 const rateKey = z.string().max(10);
 const rateTable = z.record(rateKey, z.object({ sales: heads, notes: heads }));
 const hsnLine = z.object({
@@ -24,6 +24,21 @@ const hsnLine = z.object({
   sgst: cell,
   cess: cell,
   conc: z.boolean().optional(),
+});
+const by = z.string().max(100);
+const at = z.string().max(40);
+const portalRead = z
+  .object({ rows: z.record(z.string().max(10), values), fileName: z.string().max(300), at, by, unread: z.array(z.string().max(10)).max(200) })
+  .nullable()
+  .optional();
+const reviewPoint = z.object({
+  id: z.string().max(60),
+  level: z.enum(["error", "warn", "info"]),
+  area: z.string().max(100),
+  table: z.string().max(20).optional(),
+  text: z.string().max(3000),
+  action: z.string().max(3000).optional(),
+  amount: cell.optional(),
 });
 const docKeys = z.array(z.string().max(200)).max(20_000);
 
@@ -49,6 +64,24 @@ const schema = z.object({
           z.object({ done: z.boolean().optional(), reason: z.string().max(60).optional(), note: z.string().max(500).optional(), to: z.string().max(36).optional() })
         )
         .optional(),
+      review: z
+        .record(
+          z.string().max(300),
+          z.object({
+            treat: z.enum(["leave", "include", "sales", "note"]).optional(),
+            fix: z.object({ igst: cell, cgst: cell, sgst: cell }).optional(),
+            rejected: z.boolean().optional(),
+            by,
+            at,
+          })
+        )
+        .optional(),
+      portal: z.object({ system: portalRead, prev: portalRead }).optional(),
+      oneARate: rateKey.nullable().optional(),
+      final: z.object({ at, by }).nullable().optional(),
+      booksHsn: z.array(z.object({ hsn: z.string().max(20), rate: rateKey, taxable: cell, qty: cell })).max(5000).nullable().optional(),
+      hsnClaude: z.object({ at, by, notes: z.string().max(5000).optional() }).nullable().optional(),
+      claudeReview: z.object({ at, by, summary: z.string().max(5000).optional(), points: z.array(reviewPoint).max(500) }).nullable().optional(),
     })
     .refine((s) => JSON.stringify(s).length < 3_000_000, "The working is too large"),
 });

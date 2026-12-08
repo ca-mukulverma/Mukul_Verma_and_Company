@@ -4,11 +4,10 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Loader2, Scale } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { totalTax } from "@/lib/gst-read/types";
 import { ISSUE_REASONS, matchPurchases, matchSales, type BooksResult, type MatchLine } from "@/lib/gstr9-books";
 import type { IssueNote, WorkingState } from "@/lib/gstr9-working";
 import { cn } from "@/lib/utils";
-import { money } from "./cells";
+import { HeadsTd, HeadsTh } from "./cells";
 import { loadDetailDocs } from "./tally-pull";
 
 // Books against GSTR-1 and GSTR-2B invoice by invoice (docs/GSTR9.md §7.5):
@@ -113,7 +112,28 @@ export function MatchPanel({
             <table className="w-full text-xs">
               <thead className="sticky top-0 z-10 bg-background">
                 <tr className="border-b text-muted-foreground">
-                  {["Date", "Party", "GSTIN", "Number", "What", "Books taxable / tax", "Return taxable / tax", "Difference tax", "Reason", "Note", "Given to", "Done"].map((h) => (
+                  <th colSpan={5} />
+                  <th colSpan={4} className="border-l px-2 py-0.5 text-center font-medium">
+                    Books
+                  </th>
+                  <th colSpan={4} className="border-l px-2 py-0.5 text-center font-medium">
+                    {which === "sales" ? "GSTR-1" : "GSTR-2B"}
+                  </th>
+                  <th colSpan={4} className="border-l px-2 py-0.5 text-center font-medium">
+                    Difference (books – return)
+                  </th>
+                  <th colSpan={4} />
+                </tr>
+                <tr className="border-b text-muted-foreground">
+                  {["Date", "Party", "GSTIN", "Number", "What"].map((h) => (
+                    <th key={h} className="px-2 py-1 text-left font-medium">
+                      {h}
+                    </th>
+                  ))}
+                  <HeadsTh />
+                  <HeadsTh />
+                  <HeadsTh />
+                  {["Reason", "Note", "Given to", "Done"].map((h) => (
                     <th key={h} className="px-2 py-1 text-left font-medium">
                       {h}
                     </th>
@@ -130,9 +150,9 @@ export function MatchPanel({
                       <td className="px-2 py-0.5 font-mono">{l.gstin}</td>
                       <td className="px-2 py-0.5">{l.no}</td>
                       <td className={cn("px-2 py-0.5", l.side !== "both" && "font-medium text-red-700 dark:text-red-400")}>{l.why}</td>
-                      <td className="whitespace-nowrap px-2 py-0.5 tabular-nums">{l.books ? `${money(l.books.taxable)} / ${money(totalTax(l.books))}` : "—"}</td>
-                      <td className="whitespace-nowrap px-2 py-0.5 tabular-nums">{l.returns ? `${money(l.returns.taxable)} / ${money(totalTax(l.returns))}` : "—"}</td>
-                      <td className="px-2 py-0.5 text-right tabular-nums">{l.diff ? money(totalTax(l.diff)) : ""}</td>
+                      <HeadsTd h={l.books} />
+                      <HeadsTd h={l.returns} />
+                      <HeadsTd h={l.diff} diff />
                       <td className="px-2 py-0.5">
                         <select disabled={readOnly} value={note.reason ?? ""} onChange={(e) => setIssue(l.key, { reason: e.target.value || undefined })} className="h-7 w-40 rounded border border-input bg-background px-1">
                           <option value="">—</option>

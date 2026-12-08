@@ -4,14 +4,15 @@ import { useMemo } from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useGstDownloads } from "@/components/compliance/gst-download-queue";
-import { addHeads, Heads, totalTax } from "@/lib/gst-read/types";
+import { addHeads, Heads } from "@/lib/gst-read/types";
+import { periodLabel } from "@/lib/gstr9-working";
 import { purchaseKey, type ChangeLine, type PurchaseDoc } from "@/lib/gst-read/detail";
 import { monthLabel } from "@/lib/gst-read/working";
 import { claimedTotal, type JobDetail } from "@/lib/gstr9-detail";
 import { nextYearMonths } from "@/lib/gstr9";
 import type { WorkingState } from "@/lib/gstr9-working";
 import type { Gstr9JobDetail } from "@/lib/gstr9-server";
-import { money } from "./cells";
+import { HeadsTd, HeadsTh, money } from "./cells";
 
 // The year's items in the next year's returns, and earlier years' items in
 // this year's (docs/GSTR9.md §7.1 "LOB" sheets, tables 6A1, 8C, 10, 11, 13)
@@ -32,11 +33,22 @@ function Changes({ title, note, lines }: { title: string; note: string; lines: C
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-background">
               <tr className="border-b text-muted-foreground">
-                {["Date", "Type", "GSTIN", "Number", "Return", "Was (taxable / tax)", "Now (taxable / tax)", "Change taxable", "Change tax"].map((h) => (
+                <th colSpan={5} />
+                {["Was", "Now", "Change"].map((h) => (
+                  <th key={h} colSpan={4} className="border-l px-2 py-0.5 text-center font-medium">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+              <tr className="border-b text-muted-foreground">
+                {["Date", "Type", "GSTIN", "Number", "Return"].map((h) => (
                   <th key={h} className="px-2 py-1 text-left font-medium">
                     {h}
                   </th>
                 ))}
+                <HeadsTh />
+                <HeadsTh />
+                <HeadsTh />
               </tr>
             </thead>
             <tbody>
@@ -47,10 +59,9 @@ function Changes({ title, note, lines }: { title: string; note: string; lines: C
                   <td className="px-2 py-0.5 font-mono">{l.gstin ?? ""}</td>
                   <td className="px-2 py-0.5">{l.num ?? ""}</td>
                   <td className="whitespace-nowrap px-2 py-0.5">{l.filed ? monthLabel(l.filed) : "removed"}</td>
-                  <td className="whitespace-nowrap px-2 py-0.5 tabular-nums">{l.was ? `${money(l.was.taxable)} / ${money(totalTax(l.was))}` : "—"}</td>
-                  <td className="whitespace-nowrap px-2 py-0.5 tabular-nums">{l.now ? `${money(l.now.taxable)} / ${money(totalTax(l.now))}` : "—"}</td>
-                  <td className="px-2 py-0.5 text-right tabular-nums">{money(l.change.taxable)}</td>
-                  <td className="px-2 py-0.5 text-right tabular-nums">{money(totalTax(l.change))}</td>
+                  <HeadsTd h={l.was} />
+                  <HeadsTd h={l.now} />
+                  <HeadsTd h={l.change} />
                 </tr>
               ))}
             </tbody>
@@ -92,7 +103,10 @@ function Ticks({
           <div className="text-xs text-muted-foreground">{note}</div>
           <div className="mt-1 text-xs">
             Ticked (goes to {goesTo}): IGST {money(total.igst)} · CGST {money(total.cgst)} · SGST {money(total.sgst)} · Cess {money(total.cess)}
-            <span className="text-muted-foreground"> — of ITC available in these documents {money(totalTax(all))}</span>
+            <span className="text-muted-foreground">
+              {" "}
+              — ITC available in these documents: IGST {money(all.igst)} · CGST {money(all.cgst)} · SGST {money(all.sgst)}
+            </span>
           </div>
         </div>
         {!readOnly && docs.length > 0 && (
@@ -168,7 +182,14 @@ export function NextYearTab({
   readOnly: boolean;
 }) {
   const queue = useGstDownloads();
-  const next = nextYearMonths(job.financialYear);
+  // A quarterly filer files GSTR-1 (and gets a quarterly 2B) for June and
+  // September; the other months' IFF is optional
+  const quarterly = job.periods.length > 0 && job.periods[job.periods.length - 1].quarterly;
+  const next = useMemo(() => {
+    const all = nextYearMonths(job.financialYear);
+    return quarterly ? all.filter((m) => /-(06|09)$/.test(m)) : all;
+  }, [job.financialYear, quarterly]);
+  const label = (m: string) => (quarterly ? periodLabel({ start: `${m.slice(0, 5)}${String(Number(m.slice(5)) - 2).padStart(2, "0")}`, months: [0, 1, 2].map((i) => `${m.slice(0, 5)}${String(Number(m.slice(5)) - 2 + i).padStart(2, "0")}`), quarterly: true }) : monthLabel(m));
   const missing = useMemo(() => {
     if (!detail) return { g1: next, b2: next };
     return { g1: next.filter((m) => !detail.gstr1.monthsRead.includes(m)), b2: next.filter((m) => !detail.gstr2b.monthsRead.includes(m)) };
@@ -199,14 +220,17 @@ export function NextYearTab({
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3 rounded-md border p-3 text-xs">
         <div className="space-y-1">
-          <div className="text-sm font-semibold">April – October {job.financialYear + 1}</div>
+          <div className="text-sm font-semibold">
+            April – October {job.financialYear + 1}
+            {quarterly ? " (quarterly returns: April – June and July – September)" : ""}
+          </div>
           <div>
             GSTR-1 JSON:{" "}
-            {missing.g1.length ? <span className="text-amber-700 dark:text-amber-400">missing for {missing.g1.map(monthLabel).join(", ")}</span> : <span className="text-emerald-700 dark:text-emerald-400">every month read</span>}
+            {missing.g1.length ? <span className="text-amber-700 dark:text-amber-400">missing for {missing.g1.map(label).join(", ")}</span> : <span className="text-emerald-700 dark:text-emerald-400">every month read</span>}
           </div>
           <div>
             GSTR-2B JSON:{" "}
-            {missing.b2.length ? <span className="text-amber-700 dark:text-amber-400">missing for {missing.b2.map(monthLabel).join(", ")}</span> : <span className="text-emerald-700 dark:text-emerald-400">every month read</span>}
+            {missing.b2.length ? <span className="text-amber-700 dark:text-amber-400">missing for {missing.b2.map(label).join(", ")}</span> : <span className="text-emerald-700 dark:text-emerald-400">every month read</span>}
           </div>
           <p className="text-muted-foreground">
             {party
