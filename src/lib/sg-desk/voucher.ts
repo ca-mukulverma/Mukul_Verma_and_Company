@@ -2,7 +2,7 @@
 // A checked bill becomes Tally XML following the learned pattern
 // (sg/voucher_builder.py): plan() = the exact Dr/Cr lines shown on screen,
 // salesXml / receiptXml = the vouchers, ledgerXml / itemXml = new masters.
-import { transportRate, transportTax } from "./excel";
+import { transportRate } from "./excel";
 import { isTransportName } from "./learner";
 import { stateCode, stateFromGstin } from "./matcher";
 import { f2, r2, rkey } from "./util";
@@ -178,16 +178,21 @@ export function plan(bill: any, profile: any, ledgers: Map<string, any>, items: 
     });
   }
 
-  // transport typed on the bill screen: on top of the Excel figures
+  // transport typed on the bill screen: it is inside the Excel's taxable value
+  // at its GST rate, so it is taken out of that rate's goods sales ledger and
+  // goes to the transport ledger. Tax and total stay as on the bill.
   const transportLines = new Map<string, number>();
   const trAmt = r2(bill.transport || 0);
   if (trAmt) {
     const trRate = transportRate(bill);
+    const rk = rkey(trRate);
+    const atRate = r2(lines.filter((it) => rkey(it.gst_rate || 0) === rk).reduce((x, it) => x + (Number(it.amount) || 0), 0));
     if (trAmt < 0) errors.push("Transport amount cannot be minus.");
+    else if (mode === "item") errors.push("This bill is entered item-wise: type the transport as its own line instead.");
+    else if (trAmt > atRate + 0.005) errors.push(`Transport ${f2(trAmt)} is more than the bill's value at GST ${rk}% (${f2(atRate)}).`);
     else {
       let trLed = "";
       if (trRate) {
-        const rk = rkey(trRate);
         trLed = rm[rk]?.transport || findTransportLedger(ledgers, rk);
         if (!trLed) errors.push(`No transport ledger for GST ${rk}% (Tally & Pattern > Ledgers per GST rate, column 'Transport').`);
       } else {
@@ -197,11 +202,23 @@ export function plan(bill: any, profile: any, ledgers: Map<string, any>, items: 
       if (trLed) {
         if (!ledgers.has(trLed)) errors.push(`Transport ledger '${trLed}' not found in Tally.`);
         addTo(transportLines, trLed, trAmt);
+        // take it out of the goods sales ledger(s) of that rate, largest first
+        const goods = new Map<string, number>();
+        for (const it of lines) {
+          if (rkey(it.gst_rate || 0) !== rk) continue;
+          const sl = it.sales_ledger || (inter && rmap(it.gst_rate || 0).sales_igst) || rmap(it.gst_rate || 0).sales || "";
+          addTo(goods, sl, it.amount || 0);
+        }
+        let left = trAmt;
+        for (const [sl, amt] of [...goods].sort((x, y) => y[1] - x[1])) {
+          if (left <= 0) break;
+          const take = r2(Math.min(left, amt));
+          addTo(byLedger, sl, -take);
+          if (!byLedger.get(sl)) byLedger.delete(sl);
+          left = r2(left - take);
+        }
       }
-      for (const [kt, amt] of Object.entries(transportTax(bill, inter))) {
-        addTo(taxLines, taxLedger(rkey(trRate), kt, "(needed for GST on transport)"), amt);
-      }
-      notes.push(`Transport ${f2(trAmt)} goes to '${trLed || "?"}'` + (trRate ? ` with GST ${rkey(trRate)}% on it.` : " without GST."));
+      notes.push(`Transport ${f2(trAmt)} is taken out of the GST ${rk}% value (${f2(atRate)} → goods ${f2(atRate - trAmt)}) and goes to '${trLed || "?"}'. Tax and total stay as in the Excel.`);
     }
   }
   if (inter && ((bill.cgst || 0) || (bill.sgst || 0))) errors.push("Bill has IGST and CGST/SGST together.");

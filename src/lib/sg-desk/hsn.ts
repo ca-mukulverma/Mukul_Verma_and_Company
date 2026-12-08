@@ -1,9 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // HSN-wise summary for the GST return (GSTR-1 Table 12), as the desktop app
 // (sg/hsn.py): the Excel's HSN sheet for credit bills, HSN rows typed on each
-// cash memo, transport under the goods' HSN of the same rate. Credit and cash
+// cash memo (transport is inside the Excel's HSN). Credit and cash
 // are matched separately; the working is saved in the Excel's own layout.
-import { _n, Sheets, toNum, transportRate, transportTax } from "./excel";
+import { _n, Sheets, toNum } from "./excel";
 import { r2, round } from "./util";
 
 export const HEADS = ["taxable", "igst", "cgst", "sgst", "cess"] as const;
@@ -159,13 +159,12 @@ export function totals(rows: any[]): Heads {
   return t;
 }
 
-// Sales side: taxable (goods + transport) and tax, as entered in Tally
+// Sales side: taxable (transport is inside it) and tax, as on the bills
 export function billTotals(bills: any[]): Heads {
   const t = zero();
   for (const b of bills) {
-    t.taxable += (Number(b.taxable) || 0) + (Number(b.transport) || 0);
+    t.taxable += Number(b.taxable) || 0;
     for (const k of ["igst", "cgst", "sgst"] as const) t[k] += Number(b[k]) || 0;
-    for (const [k, v] of Object.entries(transportTax(b))) t[k as "cgst"] += v;
     t.cess += Number(b.cess) || 0;
   }
   for (const k of HEADS) t[k] = r2(t[k]);
@@ -187,67 +186,13 @@ export function explain(d: Partial<Heads>, left = "bills", right = "HSN"): strin
     .join(", ");
 }
 
-// ── transport (credit bills) ────────────────────────────────────────────────
+// Transport (credit bills) is inside the Excel's taxable value, so it is
+// already under the goods' HSN in the Excel's HSN sheet: nothing to add.
 
-export function transportChoices(bill: any, hsnRows: any[]): any[] {
-  const rate = transportRate(bill);
-  const same = hsnRows.filter((r) => Math.abs((Number(r.rate) || 0) - rate) < 0.01);
-  const seen = new Set<string>();
-  const out: any[] = [];
-  for (const r of same.length ? same : hsnRows) {
-    const k = `${r.hsn}|${r.uqc ?? ""}`;
-    if (!seen.has(k)) {
-      seen.add(k);
-      out.push(r);
-    }
-  }
-  return out;
-}
-
-// The HSN line the transport goes under: chosen on the bill, or the only one at that rate
-export function transportHsn(bill: any, hsnRows: any[]): any | null {
-  if (!((Number(bill.transport) || 0) > 0)) return null;
-  const ch = transportChoices(bill, hsnRows);
-  const want = String(bill.transport_hsn ?? "").trim();
-  if (want) return ch.find((r) => r.hsn === want) ?? hsnRows.find((r) => r.hsn === want) ?? { hsn: want, desc: "", uqc: "" };
-  const same = ch.filter((r) => Math.abs((Number(r.rate) || 0) - transportRate(bill)) < 0.01);
-  return new Set(same.map((r) => r.hsn)).size === 1 ? same[0] : null;
-}
-
+// The Excel's HSN sheet a memo's rows go to (b2b / b2c when it is split)
 export function kindFor(bill: any, kinds: Set<string>): string {
   if (kinds.has("b2b") || kinds.has("b2c")) return bill.party?.gstin ? "b2b" : "b2c";
   return "all";
-}
-
-export function transportRows(bills: any[], hsnRows: any[], kinds: Set<string>): [any[], string[]] {
-  const rows: any[] = [],
-    problems: string[] = [];
-  for (const b of bills) {
-    const amt = r2(b.transport);
-    if (amt <= 0) continue;
-    const h = transportHsn(b, hsnRows);
-    if (!h) {
-      problems.push(`${b.bill_no}: choose the HSN for the transport`);
-      continue;
-    }
-    const tt = transportTax(b);
-    rows.push({
-      hsn: h.hsn,
-      desc: h.desc ?? "",
-      uqc: h.uqc ?? "",
-      qty: 0,
-      rate: transportRate(b),
-      taxable: amt,
-      igst: tt.igst ?? 0,
-      cgst: tt.cgst ?? 0,
-      sgst: tt.sgst ?? 0,
-      cess: 0,
-      value: r2(amt + Object.values(tt).reduce((a, v) => a + v, 0)),
-      kind: kindFor(b, kinds),
-      from: `transport ${b.bill_no}`,
-    });
-  }
-  return [rows, problems];
 }
 
 // ── cash memos ──────────────────────────────────────────────────────────────
