@@ -9,6 +9,7 @@ declare module "next-auth" {
     canApproveBilling?: boolean 
     canFollowUpTasks?: boolean
     canViewDebtors?: boolean
+    canUseSgDesk?: boolean
     roleVersion: number
     sessionVersion: number
   }
@@ -23,6 +24,8 @@ declare module "next-auth" {
       canFollowUpTasks?: boolean
       // Admins, and partners switched on to see Debtors (docs/TALLY_DEBTORS.md)
       canViewDebtors?: boolean
+      // Staff allotted SG Desk by Admin (docs/SG_DESK.md); Admins always
+      canUseSgDesk?: boolean
     } & DefaultSession["user"]
   }
 }

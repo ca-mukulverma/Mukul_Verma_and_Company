@@ -20,9 +20,21 @@
 // GSTR-9 page, reads one company's masters (groups, ledgers, voucher types,
 // stock items) and its vouchers month by month, and gives them to that page.
 // Export requests only, built here: nothing is changed in Tally.
+//
+// SG Desk (docs/SG_DESK.md, from 1.5.0), from the app's SG Desk pages only:
+//   sg-tally-export  any Export request the page builds (reading SG's
+//                    company: masters, sales and receipt vouchers)
+//   sg-tally-import  one object into the company the page names, after a
+//                    person clicked: a voucher (Create, or Alter of a voucher
+//                    SG Desk entered, by its GUID), or a new ledger or stock
+//                    item. Delete / Cancel and every other master are refused.
 
 const APP_ORIGIN = "__APP_ORIGIN__";
 const HOSTS = ["127.0.0.1", "localhost"];
+
+function fromSgDesk(sender) {
+  return typeof sender.url === "string" && sender.url.startsWith(`${APP_ORIGIN}/dashboard/sg-desk`);
+}
 
 function fromApp(sender) {
   return sender.id === chrome.runtime.id && !!sender.tab && sender.frameId === 0 && typeof sender.url === "string" && sender.url.startsWith(`${APP_ORIGIN}/`);
@@ -30,6 +42,10 @@ function fromApp(sender) {
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (!fromApp(sender)) return false;
+  if (typeof message?.type === "string" && message.type.startsWith("sg-tally-") && !fromSgDesk(sender)) {
+    reply({ ok: false, error: "Only the SG Desk pages can ask this" });
+    return false;
+  }
   handle(message).then(reply, (error) => reply({ ok: false, error: String(error?.message ?? error) }));
   return true;
 });
@@ -48,6 +64,10 @@ async function handle(message) {
       return booksMasters(port, message);
     case "tally-books-vouchers":
       return booksVouchers(port, message);
+    case "sg-tally-export":
+      return sgExport(port, message);
+    case "sg-tally-import":
+      return sgImport(port, message);
     default:
       return { ok: false, error: "Unknown request" };
   }
@@ -827,4 +847,56 @@ async function booksVouchers(port, message) {
   } finally {
     clearInterval(keepAlive);
   }
+}
+
+
+// ─── SG Desk (docs/SG_DESK.md) ──────────────────────────────────────────────
+
+const timeoutOf = (value, max) => Math.min(Math.max(Number(value) || 60_000, 10_000), max);
+
+async function sgExport(port, message) {
+  const xml = message.xml;
+  if (typeof xml !== "string" || xml.length > 100_000) return { ok: false, error: "Bad request" };
+  if (!xml.includes("<TALLYREQUEST>Export</TALLYREQUEST>") || /<TALLYREQUEST>\s*Import/i.test(xml) || /<IMPORTDATA>/i.test(xml)) {
+    return { ok: false, error: "Only reading from Tally is allowed here" };
+  }
+  const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(() => undefined), 20_000);
+  try {
+    return { ok: true, text: await post(port, xml, timeoutOf(message.timeoutMs, 900_000)) };
+  } finally {
+    clearInterval(keepAlive);
+  }
+}
+
+// One voucher (Create / Alter by REMOTEID), or one new ledger / stock item
+function sgImportRefused(xml, company) {
+  if (typeof xml !== "string" || xml.length > 300_000) return "The request is too large";
+  if (!xml.includes("<TALLYREQUEST>Import Data</TALLYREQUEST>")) return "Not an import";
+  const report = /<REPORTNAME>([^<]*)<\/REPORTNAME>/.exec(xml)?.[1];
+  const target = /<SVCURRENTCOMPANY>([^<]*)<\/SVCURRENTCOMPANY>/.exec(xml);
+  if (!company || !target || key(unescape(target[1])) !== key(company)) return "The request is for another company";
+  if (/ACTION="(Delete|Cancel)"/i.test(xml) || /<(ISCANCELLED|ISDELETED)>\s*Yes/i.test(xml)) return "Deleting or cancelling in Tally is not allowed";
+  if (/<(TDL|TDLMESSAGE|COMPANY|GROUP|VOUCHERTYPE|STOCKGROUP|COSTCENTRE|COSTCATEGORY|UNIT|GODOWN|CURRENCY|BUDGET|EMPLOYEE)[\s>/]/.test(xml)) return "The request holds something SG Desk does not create";
+  const vouchers = [...xml.matchAll(/<VOUCHER\s[^>]*>/g)].map((m) => m[0]);
+  const ledgers = [...xml.matchAll(/<LEDGER\s[^>]*>/g)].map((m) => m[0]);
+  const items = [...xml.matchAll(/<STOCKITEM\s[^>]*>/g)].map((m) => m[0]);
+  if (report === "Vouchers") {
+    if (vouchers.length !== 1 || ledgers.length || items.length) return "Send one voucher at a time";
+    const action = /ACTION="([^"]*)"/.exec(vouchers[0])?.[1];
+    if (action === "Alter" && !/REMOTEID="[^"]+"/.test(vouchers[0])) return "A change must name the voucher";
+    if (action !== "Create" && action !== "Alter") return "Only entering or changing a voucher is allowed";
+    return null;
+  }
+  if (report === "All Masters") {
+    if (vouchers.length || ledgers.length + items.length !== 1) return "Send one ledger or stock item at a time";
+    if (!/ACTION="Create"/.test(ledgers[0] ?? items[0])) return "Only new ledgers and stock items can be created";
+    return null;
+  }
+  return "Not allowed";
+}
+
+async function sgImport(port, message) {
+  const refused = sgImportRefused(message.xml, String(message.company ?? ""));
+  if (refused) return { ok: false, error: refused };
+  return { ok: true, text: await post(port, message.xml, 150_000) };
 }

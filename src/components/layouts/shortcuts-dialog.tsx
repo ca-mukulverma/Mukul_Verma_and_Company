@@ -27,7 +27,7 @@ export function ShortcutsDialog({ open, onOpenChange, role }: { open: boolean; o
     { label: `${t("Search")} (2)`, keys: ["/"] },
     ...(isManager ? [{ label: t("New task"), keys: ["N"] }] : []),
     { label: t("Keyboard shortcuts"), keys: ["?"] },
-    ...navItems(role, { debtors: session?.user?.canViewDebtors })
+    ...navItems(role, { debtors: session?.user?.canViewDebtors, sgDesk: session?.user?.canUseSgDesk })
       .filter((item) => item.shortcut)
       .map((item) => ({ label: t(item.title), keys: ["G", item.shortcut!.toUpperCase()] })),
   ];
