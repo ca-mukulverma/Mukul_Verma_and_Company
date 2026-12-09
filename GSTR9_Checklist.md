@@ -12,12 +12,12 @@
 
 | # | Item | Data / document needed | Where to enter it (path in our GST download system) | Checks staff must do | Done ✓ / Remarks |
 |---|---|---|---|---|---|
-| 1.1 | GSTR-1 (JSON) | GSTR-1 JSON for all 12 months / quarters (April to March) | *[Path to be confirmed]* | All periods downloaded, none missing. GSTIN and FY are correct. | |
-| 1.2 | GSTR-1A | GSTR-1A for every period it was filed | *[Path to be confirmed]* | Check which periods have a GSTR-1A, and download each one. | |
-| 1.3 | GSTR-3B | GSTR-3B for all 12 months / quarters | *[Path to be confirmed]* | All periods downloaded. Filing status = Filed. Note the filing date of each. | |
-| 1.4 | GSTR-2B | GSTR-2B for all 12 months / quarters | *[Path to be confirmed]* | All periods downloaded, none missing. | |
-| 1.5 | Others ("everything") | *[To be confirmed: see the open questions below]* | *[Path to be confirmed]* | | |
-| 1.6 | Consolidation | All of the above in one place in the system | *[Path to be confirmed]* | Count of periods loaded = 12 (or 4 for quarterly filers) for each return. | |
+| 1.1 | GSTR-1 (JSON) | GSTR-1 JSON for all 12 months / quarters (April to March) | **Current year tab → Download** (system downloads automatically) | All periods downloaded, none missing. GSTIN and FY are correct. | |
+| 1.2 | GSTR-1A | GSTR-1A for every period it was filed | **Current year tab → Download** (system downloads automatically) | Check which periods have a GSTR-1A, and download each one. | |
+| 1.3 | GSTR-3B | GSTR-3B for all 12 months / quarters | **Current year tab → Download** (system downloads automatically) | All periods downloaded. Filing status = Filed. Note the filing date of each. | |
+| 1.4 | GSTR-2B | GSTR-2B for all 12 months / quarters | **Current year tab → Download** (system downloads automatically) | All periods downloaded, none missing. | |
+| 1.5 | Others ("everything") | *[To be confirmed: see the open questions below]* | **Current year tab → Download** (system downloads automatically) | | |
+| 1.6 | Consolidation | All of the above in one place in the system | **Current year tab → Download** (system downloads automatically) | Count of periods loaded = 12 (or 4 for quarterly filers) for each return. | |
 
 ---
 
@@ -31,4 +31,16 @@
 
 ---
 
-## Point 3: *(awaiting details)*
+## Point 3: Download next year's returns (April to October of the following year)
+
+> Example: for **FY 2025-26**, download returns for **April 2026 to October 2026**.
+> Why: amendments, missed invoices and ITC for the current FY that were reported in next year's returns are shown in **Tables 10, 11, 12, 13 and 14** of GSTR-9.
+
+| # | Item | Data / document needed | Where to enter it (our system) | Checks staff must do | Done ✓ / Remarks |
+|---|---|---|---|---|---|
+| 3.1 | Next-year returns | GSTR-1 / GSTR-1A, GSTR-3B and GSTR-2B for April to October of the next FY | **Next year tab → Download** (system downloads automatically) | All 7 months (April to October) are downloaded, none missing. FY on the tab = next FY. | |
+| 3.2 | Confirmation | — | Next year tab | Count of periods loaded = 7 for each return (or the matching quarters for quarterly filers). | |
+
+---
+
+## Point 4: *(awaiting details)*
