@@ -215,7 +215,10 @@ export class GkRuntime {
 
   // A file chosen in the window: into /data; returns its path for the engine
   putFile(rel, bytes) {
-    return this.web.put_file(rel, b64.enc(bytes));
+    const run = async () => this.web.put_file(rel, b64.enc(bytes));
+    const p = this.busy.then(run, run);
+    this.busy = p.catch(() => undefined);
+    return p;
   }
 
   // A file to show / download
