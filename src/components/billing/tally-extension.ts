@@ -96,7 +96,12 @@ function atLeast(version: string | null, wanted: string) {
 }
 export const extensionCanSync = (version: string | null) => atLeast(version, SYNC_EXTENSION_VERSION);
 export const extensionCanReadBooks = (version: string | null) => atLeast(version, BOOKS_EXTENSION_VERSION);
-export const extensionCanSg = (version: string | null) => atLeast(version, SG_EXTENSION_VERSION);
+// SG Desk in its own window (/accounts/sg) needs 1.6.0: 1.5.0 answers SG
+// requests from /dashboard/sg-desk only, and refuses the window's with
+// "Only the SG Desk pages can ask this"
+export const sgExtensionVersionNeeded = () =>
+  typeof window !== "undefined" && window.location.pathname.startsWith("/accounts/sg") ? GK_EXTENSION_VERSION : SG_EXTENSION_VERSION;
+export const extensionCanSg = (version: string | null) => atLeast(version, sgExtensionVersionNeeded());
 export const extensionCanGk = (version: string | null) => atLeast(version, GK_EXTENSION_VERSION);
 
 export interface SyncFirmInfo {

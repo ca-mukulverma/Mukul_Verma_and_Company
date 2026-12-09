@@ -9,7 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { TallyExtensionCard } from "@/components/billing/tally-extension-card";
-import { extensionCanSg, saveTallyPort, SG_EXTENSION_VERSION, tallyExtensionVersion, tallyPort } from "@/components/billing/tally-extension";
+import { extensionCanSg, sgExtensionVersionNeeded, saveTallyPort, tallyExtensionVersion, tallyPort } from "@/components/billing/tally-extension";
 import { RATE_MAP_KEYS } from "@/lib/sg-desk/learner";
 import { dmy, inr } from "@/lib/sg-desk/util";
 import { attempt, useDesk } from "./use-desk";
@@ -53,7 +53,7 @@ export function TallyTab() {
           <CardHeader className="pb-2">
             <CardTitle className="text-base">SG&apos;s TallyPrime</CardTitle>
             <CardDescription>
-              Work on the PC where TallyPrime runs, in Chrome with the MV Company Tally extension {SG_EXTENSION_VERSION} or later. On this computer:{" "}
+              Work on the PC where TallyPrime runs, in Chrome with the MV Company Tally extension {sgExtensionVersionNeeded()} or later. On this computer:{" "}
               {ext ? `version ${ext}${extensionCanSg(ext) ? "" : " – please update"}` : "not installed"}.
             </CardDescription>
           </CardHeader>
