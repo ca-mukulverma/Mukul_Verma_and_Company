@@ -3,6 +3,7 @@
 // (sg/services.py): match, plan, status, duplicates, HSN checks, months.
 // Pure functions over the loaded data, used in the browser and in tests.
 import { finalise } from "./excel";
+import { HsnRules, KINDS, TieOut, billKind, returnHsn, splitByBills } from "./gstr-hsn";
 import * as hsn from "./hsn";
 import { matchItem, matchParty, norm, similarity } from "./matcher";
 import { Tree } from "./tree";
@@ -265,23 +266,39 @@ export function cashHsnCheck(batch: Batch, kinds: Set<string> = new Set(["all"])
   return { ok: !bad.length, rows, sales: st, hsn: ht, diff: hsn.diffs(st, ht, 0.01), bad: bad.length, message };
 }
 
-export function hsnWorking(credit: Batch[], cash: Batch[]) {
+export function hsnWorking(credit: Batch[], cash: Batch[], rules: HsnRules = {}) {
   const cr = credit.map((b) => ({ batch: b, check: creditHsnCheck(b) }));
   const layout = credit.map((b) => b.info?.hsn).find(Boolean) ?? null;
-  const kinds = new Set<string>((layout?.sheets ?? []).map((x: any) => x.kind));
-  if (!kinds.size) kinds.add("all");
+  const kinds = new Set<string>(["b2b", "b2c"]);
   const ca = cash.map((b) => ({ batch: b, check: cashHsnCheck(b, kinds) }));
-  const rows = [...cr.flatMap((c) => c.check.rows), ...ca.flatMap((c) => c.check.rows)];
+  // credit lines from a single (not split) HSN sheet are shared out B2B / B2C by the bills
+  const creditRows = cr.flatMap((c) => splitByBills(c.check.rows, c.batch.bills));
+  const rows = [...creditRows, ...ca.flatMap((c) => c.check.rows)];
   const merged = hsn.merge(rows);
+  const ret = returnHsn(rows, rules);
   const sales: any = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
   for (const c of [...cr, ...ca]) for (const k of hsn.HEADS) sales[k] += c.check.sales[k] ?? 0;
   for (const k of hsn.HEADS) sales[k] = r2(sales[k]);
   const ht = hsn.totals(merged);
   const d = hsn.diffs(sales, ht);
+  // B2B / B2C each against its bills
+  const tie: TieOut[] = KINDS.map((kind) => {
+    const bills = [...credit, ...cash].flatMap((b) => b.bills).filter((b) => billKind(b) === kind);
+    const bt: Record<string, number> = hsn.billTotals(bills);
+    const ht2: Record<string, number> = hsn.totals(ret[kind]);
+    return { kind, bills: bt, hsn: ht2 };
+  });
+  const tieDiff = Object.fromEntries(tie.map((t) => [t.kind, hsn.diffs(t.bills, t.hsn)]));
+  const tieNotes = tie
+    .filter((t) => Object.keys(tieDiff[t.kind]).length)
+    .map((t) => `${t.kind.toUpperCase()}: ${hsn.explain(tieDiff[t.kind], "bills", "HSN")}} (bills with${t.kind === "b2b" ? "" : "out"} a GSTIN against the ${t.kind.toUpperCase()} HSN table). Check the GSTIN and HSN on those bills.`);
   return {
     credit: cr,
     cash: ca,
     rows: merged,
+    ret,
+    tie,
+    tieNotes,
     sales,
     hsn: ht,
     diff: d,

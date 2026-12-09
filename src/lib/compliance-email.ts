@@ -28,6 +28,8 @@ export interface OutgoingEmail {
   messageId?: string;
   // A hidden copy (Billing → Bill emails → Hidden copy, for bill emails)
   bcc?: string;
+  // Copied openly (SG Desk's month pack)
+  cc?: string[];
 }
 
 // Sends the emails over one connection; never throws. Returns, per email,
@@ -54,6 +56,7 @@ export async function sendComplianceEmails(
           ...(email.messageId && { messageId: `<${email.messageId}>` }),
           from: { name: senderName(mailbox, purpose), address: mailbox.address },
           to: email.to,
+          ...(email.cc?.length && { cc: email.cc }),
           ...(email.bcc && { bcc: email.bcc }),
           subject: email.subject,
           text: email.text,

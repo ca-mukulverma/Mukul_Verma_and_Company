@@ -189,10 +189,11 @@ export function explain(d: Partial<Heads>, left = "bills", right = "HSN"): strin
 // Transport (credit bills) is inside the Excel's taxable value, so it is
 // already under the goods' HSN in the Excel's HSN sheet: nothing to add.
 
-// The Excel's HSN sheet a memo's rows go to (b2b / b2c when it is split)
-export function kindFor(bill: any, kinds: Set<string>): string {
-  if (kinds.has("b2b") || kinds.has("b2c")) return bill.party?.gstin ? "b2b" : "b2c";
-  return "all";
+// The HSN table a memo's rows go to: B2B with a GSTIN, else B2C
+// (GSTR-1 Table 12 is always B2B / B2C now, so every memo goes to one of them)
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function kindFor(bill: any, kinds?: Set<string>): string {
+  return String(bill.party?.gstin ?? "").trim() ? "b2b" : "b2c";
 }
 
 // ── cash memos ──────────────────────────────────────────────────────────────

@@ -14,6 +14,7 @@ import { CheckPostTab } from "@/components/sg-desk/check-post-tab";
 import { TallyTab } from "@/components/sg-desk/tally-tab";
 import { SettingsTab } from "@/components/sg-desk/settings-tab";
 import { LogTab } from "@/components/sg-desk/log-tab";
+import { SendTab } from "@/components/sg-desk/send-tab";
 
 // SG Desk: S.G Industrial Traders' sales into their TallyPrime, for the MVC
 // staff Admin allotted it to (docs/SG_DESK.md). Data in Cloudflare R2; Tally
@@ -66,6 +67,7 @@ export default function SgDeskPage() {
             <TabsTrigger value="home">Home</TabsTrigger>
             <TabsTrigger value="bring">Bring in bills</TabsTrigger>
             <TabsTrigger value="check">Check &amp; Post</TabsTrigger>
+            <TabsTrigger value="send">Send to client</TabsTrigger>
             <TabsTrigger value="tally">Tally &amp; Pattern</TabsTrigger>
             <TabsTrigger value="settings">Settings</TabsTrigger>
             <TabsTrigger value="log">Log</TabsTrigger>
@@ -78,6 +80,9 @@ export default function SgDeskPage() {
           </TabsContent>
           <TabsContent value="check">
             <CheckPostTab />
+          </TabsContent>
+          <TabsContent value="send">
+            <SendTab />
           </TabsContent>
           <TabsContent value="tally">
             <TallyTab />
