@@ -92,6 +92,8 @@ export interface WorkingState {
   // GSTR-9 PDFs read: the portal's system-computed one of this year, and the
   // previous year's filed one (its tables 10–13 come into this year)
   portal?: { system?: PortalRead | null; prev?: PortalRead | null };
+  // The portal's Table 8A file read: 8A is taken from it
+  table8a?: Table8aSaved | null;
   // The rate GSTR-1A's figures (read from its PDF, not by rate) go to
   oneARate?: string | null;
   // Everything other than HSN finalised (then HSN is checked by Claude)
@@ -123,6 +125,20 @@ export interface PortalRead {
   by: string;
   // Rows not found in the PDF (typed in by staff if needed)
   unread: string[];
+}
+
+export interface Table8aSaved {
+  total: Values;
+  // B2B, B2BA, debit notes, credit notes (negative), amended notes, ECO
+  parts: Record<string, Values>;
+  documents: number;
+  notAvailable: { count: number; reasons: string[] };
+  gstin: string | null;
+  fy: string | null;
+  generatedAt: string | null;
+  fileName: string;
+  at: string;
+  by: string;
 }
 
 export interface ReviewPoint {
@@ -176,6 +192,7 @@ export function readState(raw: unknown): WorkingState {
     review: s.review ?? {},
     portal: s.portal ?? {},
     oneARate: s.oneARate ?? null,
+    table8a: s.table8a ?? null,
     final: s.final ?? null,
     booksHsn: Array.isArray(s.booksHsn) ? s.booksHsn : null,
     hsnClaude: s.hsnClaude ?? null,
@@ -481,8 +498,15 @@ export const GSTR9_TABLES: Table9[] = [
         label: "ITC as per GSTR-2B [Table 3(I) thereof]",
         cols: TAX,
         kind: "auto",
-        calc: (c) => (c.detail?.gstr2b.year8a ? toValues(c.detail.gstr2b.year8a.total, false) : hasTax(portalRow(c.state, "8A")) ? portalRow(c.state, "8A")! : toValues(c.itc2b, false)),
-        hint: "Bills dated in the year in the GSTR-2Bs of April to October next year: B2B invoices and debit notes less credit notes, ITC available, not RCM / ISD / imports (Rate-wise & HSN tab → Read the JSONs). Not read yet: the portal's PDF figure, else the year's 2B totals",
+        calc: (c) =>
+          c.state.table8a
+            ? pick(c.state.table8a.total, TAX)
+            : hasTax(portalRow(c.state, "8A"))
+              ? portalRow(c.state, "8A")!
+              : c.detail?.gstr2b.year8a
+                ? toValues(c.detail.gstr2b.year8a.total, false)
+                : toValues(c.itc2b, false),
+        hint: "From the portal's Table 8A file (GSTR-9 tab → Table 8A file → Read): the ITC it considers for 8A, credit notes taken off. Not read yet: the system-computed PDF's 8A, else worked out from the 2B JSONs",
       },
       { code: "8B", label: "ITC as per sum total of 6(B) above", cols: TAX, kind: "formula", calc: (c) => sumOf(c, TAX, ["6B-IP", "6B-CG", "6B-IS"]) },
       {
@@ -656,7 +680,8 @@ export function gstr9Checks(
     if (noAdd.length) checks.push({ level: "warn", text: `Books by rate don't add up to the books' total for ${noAdd.map((p) => label(p.period)).join(", ")}` });
   }
   if (y.missing3b.length) checks.push({ level: "error", text: `GSTR-3B not saved for ${y.missing3b.map(label).join(", ")}: tables 4G, 6, 7 and 9 are incomplete` });
-  const a8 = more?.detail?.gstr2b.year8a;
+  if (more?.state && !more.state.table8a) checks.push({ level: "warn", text: "8A is not from the portal's Table 8A file: upload it (Returns tab → Files for the year → Table 8A) and read it on the GSTR-9 tab" });
+  const a8 = more?.state?.table8a ? null : more?.detail?.gstr2b.year8a;
   if (more?.detail && !a8) checks.push({ level: "warn", text: "8A is not worked out from the 2B JSONs yet: press \"Read the JSONs\" on the Rate-wise & HSN tab" });
   if (a8 && periods.length) {
     const fy = Number(periods[0].key.slice(0, 4));
@@ -675,7 +700,7 @@ export function gstr9Checks(
     else {
       const ours6a = itcFrom3b(y);
       if (sys.rows["6A"] && Math.abs(taxOf(sys.rows["6A"]) - taxOf(ours6a)) >= 1) checks.push({ level: "warn", text: `6A on the portal ${rupees(taxOf(sys.rows["6A"]))} is not the GSTR-3Bs' 4A ${rupees(taxOf(ours6a))}: a GSTR-3B is missing or read wrong` });
-      if (sys.rows["8A"] && Math.abs(taxOf(sys.rows["8A"]) - totalTax(y2bOf(values))) >= 1) checks.push({ level: "warn", text: `8A on the portal ${rupees(taxOf(sys.rows["8A"]))} differs from the GSTR-2Bs saved ${rupees(totalTax(y2bOf(values)))}` });
+      if (sys.rows["8A"] && Math.abs(taxOf(sys.rows["8A"]) - totalTax(y2bOf(values))) >= 1) checks.push({ level: "warn", text: `8A on the portal ${rupees(taxOf(sys.rows["8A"]))} differs from 8A here ${rupees(totalTax(y2bOf(values)))}` });
       if (sys.unread.length) checks.push({ level: "warn", text: `Not found in the system-computed PDF: ${sys.unread.slice(0, 12).join(", ")}${sys.unread.length > 12 ? "…" : ""}: check them on the GSTR-9 tab` });
     }
     const prev = st.portal?.prev;

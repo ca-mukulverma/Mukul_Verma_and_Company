@@ -184,6 +184,39 @@ test("6B net of last year's ITC taken this year; last year's reversals out of 7H
 
 const round = (n) => Math.round(n * 100) / 100;
 
+test("Table 8A file: the ITC considered for 8A, credit notes taken off, and 8A from it", async () => {
+  const T = await jiti.import(path.join(root, "src/lib/gst-read/table8a.ts"));
+  const title = ["Goods and Services Tax  - GSTR-8A"];
+  const readMe = { name: "Read me", rows: [title, [null, "Financial Year", "Financial Year", "2025-26"], [null, "GSTIN", "GSTIN", GSTIN], [null, "Date of generation", "Date of generation", "09/12/2026 18:45:37"]] };
+  const b2bHead = ["GSTIN of supplier", "Trade/Legal name", "Invoice number", "Invoice type", "Invoice Date", "Invoice Value(₹)", "Place of supply", "Supply Attract Reverse Charge", "Taxable value (₹)", "Integrated tax(₹)", "Central tax(₹)", "State/UT tax(₹)", "Cess(₹)", "GSTR-1/IFF/GSTR-1A/GSTR-5 Period", "GSTR-1/IFF/GSTR-1A/GSTR-5 Filing Date", "GSTR-2B Period", "ITC Availability", "Integrated tax(₹)", "Central tax(₹)", "State/UT tax(₹)", "Cess(₹)", "Reason"];
+  const b2b = { name: "B2B", rows: [title, title, title, ["Taxable inward supplies"], b2bHead, b2bHead,
+    ["23AAAAA0000A1Z5", "A", "1", "R", "28/06/2025", 1180, "MP", "N", 1000, 0, 90, 90, 0, "JUN-25", "11/07/2025", "JUN-25", "Yes", 0, 90, 90, 0],
+    ["08AAAAA0000A1Z5", "B", "2", "R", "29/05/2025", 1180, "MP", "N", 1000, 180, 0, 0, 0, "MAY-25", "07/06/2025", "JUN-25", "Yes", 180, 0, 0, 0],
+    ["23AAAAA0000A1Z5", "C", "3", "R", "01/05/2025", 1180, "MP", "Y", 1000, 0, 90, 90, 0, "MAY-25", "07/06/2025", "JUN-25", "No", 0, 0, 0, 0, "Rev charge available."]] };
+  const noteHead = ["GSTIN of supplier", "Trade/Legal name", "Note number", "Note type", "Note supply type", "Note date", "Note value (₹)", "Place of supply", "Supply attract reverse charge ", "Taxable Value (₹)", "Integrated Tax(₹)", "Central Tax(₹)", "State/UT Tax(₹)", "Cess(₹)", "Whether ITC to be reduced (Taxpayer's Input)", "Integrated Tax(₹)", "Central Tax(₹)", "State/UT Tax(₹)", "Cess(₹)", "Period", "Filing Date", "GSTR-2B Period", "ITC Availability", "Integrated tax(₹)", "Central tax(₹)", "State/UT tax(₹)", "Cess(₹)", "Reason"];
+  const note = (no, type, igst) => ["08AAAAA0000A1Z5", "B", no, type, "R", "15/05/2025", 100, "MP", "N", 80, igst, 0, 0, 0, null, " ", " ", " ", " ", "MAY-25", "17/06/2025", "JUN-25", "Yes", igst, 0, 0, 0];
+  const cdnr = { name: "B2B-CDNR", rows: [title, title, title, ["Debit/Credit notes (Original)"], noteHead, noteHead, note("CN-1", "CN", 20), note("DN-1", "DN", 5)] };
+  const sheets = [readMe, b2b, { name: "B2BA", rows: [title] }, cdnr];
+  assert.ok(T.isTable8a(sheets));
+  const r = T.readTable8a(sheets);
+  assert.equal(r.gstin, GSTIN);
+  assert.equal(r.fy, "2025-26");
+  assert.equal(r.documents, 5);
+  assert.deepEqual(r.notAvailable, { count: 1, reasons: ["Rev charge available."] });
+  assert.equal(r.parts.creditNotes.igst, -20);
+  assert.equal(r.parts.debitNotes.igst, 5);
+  assert.deepEqual(r.total, { taxable: 0, igst: 165, cgst: 90, sgst: 90, cess: 0 });
+
+  // 8A is the file's figure, whatever else is read
+  const periods = W.buildPartyPeriods(docs, "2025-04", "2026-03");
+  const year = W.yearReturns(periods, docs);
+  const state = { ...W.emptyState(), table8a: { total: W.toValues(r.total, false), parts: {}, documents: 5, notAvailable: r.notAvailable, gstin: GSTIN, fy: "2025-26", generatedAt: null, fileName: "8a.zip", at: "", by: "" } };
+  const values = W.gstr9Values(year, W.year2b(periods, docs), state);
+  assert.deepEqual(values.get("8A").value, { central: 90, state: 90, integrated: 165, cess: 0 });
+  assert.ok(!W.gstr9Checks(values, year, null, { detail: null, rates: [], state }).some((c) => /Table 8A file/.test(c.text)));
+  assert.ok(W.gstr9Checks(values, year, null, { detail: null, rates: [], state: W.emptyState() }).some((c) => /Table 8A file/.test(c.text)));
+});
+
 test("8A from the 2B JSONs when read, before the portal's figure and the 2B totals", () => {
   const periods = W.buildPartyPeriods(docs, "2025-04", "2026-03");
   const year = W.yearReturns(periods, docs);

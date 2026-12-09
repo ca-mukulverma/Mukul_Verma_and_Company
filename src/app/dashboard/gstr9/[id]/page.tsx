@@ -21,7 +21,7 @@ import { ReturnsTab } from "@/components/gstr9/returns-tab";
 import { ChecksList, TablesTab } from "@/components/gstr9/tables-tab";
 import { STAGE_STYLE } from "@/components/gstr9/stage";
 import { monthLabel } from "@/lib/gst-read/working";
-import { R9C_LABELS, STAGE_LABELS, fyText } from "@/lib/gstr9";
+import { R9C_LABELS, STAGE_LABELS, fyLabel, fyText } from "@/lib/gstr9";
 import { ALL_ROWS, baseWorking, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { addHeads } from "@/lib/gst-read/types";
 import { rateRows } from "@/lib/gstr9-detail";
@@ -419,7 +419,7 @@ function JobPage() {
         <TabsContent value="gstr9">
           <div className="space-y-4">
             <FinalToggle state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} problems={problems} />
-            <PortalPdfs files={job.files} state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} gstin={job.gstin} />
+            <PortalPdfs files={job.files} state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} gstin={job.gstin} fy={fyLabel(job.financialYear)} />
             {job.year.missingPaid.length > 0 && !readOnly && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50/60 p-3 text-sm dark:bg-amber-950/20">
                 <span>Tax paid (GSTR-3B 6.1) not read yet for {job.year.missingPaid.map(monthLabel).join(", ")}: table 9 is short.</span>
