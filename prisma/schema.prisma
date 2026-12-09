@@ -185,6 +185,8 @@ model User {
   // Staff allotted the SG Desk module (S.G Industrial Traders' sales into
   // Tally, docs/SG_DESK.md). Admins always see it; nobody else does.
   canUseSgDesk                Boolean                    @default(false)
+  // Accounts desks Admin allotted, e.g. {"gudakesa":"reviewer"} (docs/ACCOUNTS.md)
+  accountsDesks               Json?
   tallyLedgerEvents           TallyLedgerEvent[]
   credentialsUpdated          Credential[]               @relation("CredentialUpdatedBy")
   gstr9PartiesCreated         Gstr9Party[]               @relation("Gstr9PartyCreatedBy")

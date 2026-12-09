@@ -1,5 +1,6 @@
 "use client";
 
+import { accountsFlags } from "@/lib/accounts/desks";
 import Link from "next/link";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useLanguage } from "@/components/language-provider";
@@ -27,7 +28,7 @@ export function ShortcutsDialog({ open, onOpenChange, role }: { open: boolean; o
     { label: `${t("Search")} (2)`, keys: ["/"] },
     ...(isManager ? [{ label: t("New task"), keys: ["N"] }] : []),
     { label: t("Keyboard shortcuts"), keys: ["?"] },
-    ...navItems(role, { debtors: session?.user?.canViewDebtors, sgDesk: session?.user?.canUseSgDesk })
+    ...navItems(role, { debtors: session?.user?.canViewDebtors, ...accountsFlags(session?.user) })
       .filter((item) => item.shortcut)
       .map((item) => ({ label: t(item.title), keys: ["G", item.shortcut!.toUpperCase()] })),
   ];

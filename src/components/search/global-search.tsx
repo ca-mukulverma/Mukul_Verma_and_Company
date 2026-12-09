@@ -1,5 +1,6 @@
 "use client";
 
+import { accountsFlags } from "@/lib/accounts/desks";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import axios from "axios";
@@ -70,7 +71,7 @@ export function GlobalSearch({ open, onOpenChange, role }: { open: boolean; onOp
   };
 
   const lower = query.trim().toLowerCase();
-  const pages = navItems(role, { debtors: session?.user?.canViewDebtors, sgDesk: session?.user?.canUseSgDesk }).filter((item) => !lower || t(item.title).toLowerCase().includes(lower) || item.title.toLowerCase().includes(lower));
+  const pages = navItems(role, { debtors: session?.user?.canViewDebtors, ...accountsFlags(session?.user) }).filter((item) => !lower || t(item.title).toLowerCase().includes(lower) || item.title.toLowerCase().includes(lower));
   const isManager = role === "ADMIN" || role === "PARTNER";
   const actions = [
     ...(isManager ? [{ label: t("New task"), href: "/dashboard/tasks/create", shortcut: "N" }] : []),

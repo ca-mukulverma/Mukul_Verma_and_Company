@@ -33,7 +33,12 @@ const APP_ORIGIN = "__APP_ORIGIN__";
 const HOSTS = ["127.0.0.1", "localhost"];
 
 function fromSgDesk(sender) {
-  return typeof sender.url === "string" && sender.url.startsWith(`${APP_ORIGIN}/dashboard/sg-desk`);
+  return typeof sender.url === "string" && (sender.url.startsWith(`${APP_ORIGIN}/dashboard/sg-desk`) || sender.url.startsWith(`${APP_ORIGIN}/accounts/sg`));
+}
+
+// Gudakesa Desk's own window (docs/ACCOUNTS.md)
+function fromGkDesk(sender) {
+  return typeof sender.url === "string" && sender.url.startsWith(`${APP_ORIGIN}/accounts/gudakesa`);
 }
 
 function fromApp(sender) {
@@ -44,6 +49,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (!fromApp(sender)) return false;
   if (typeof message?.type === "string" && message.type.startsWith("sg-tally-") && !fromSgDesk(sender)) {
     reply({ ok: false, error: "Only the SG Desk pages can ask this" });
+    return false;
+  }
+  if (typeof message?.type === "string" && message.type.startsWith("gk-tally-") && !fromGkDesk(sender)) {
+    reply({ ok: false, error: "Only the Gudakesa Desk window can ask this" });
     return false;
   }
   handle(message).then(reply, (error) => reply({ ok: false, error: String(error?.message ?? error) }));
@@ -68,6 +77,10 @@ async function handle(message) {
       return sgExport(port, message);
     case "sg-tally-import":
       return sgImport(port, message);
+    case "gk-tally-export":
+      return gkExport(port, message);
+    case "gk-tally-import":
+      return gkImport(port, message);
     default:
       return { ok: false, error: "Unknown request" };
   }
@@ -897,6 +910,56 @@ function sgImportRefused(xml, company) {
 
 async function sgImport(port, message) {
   const refused = sgImportRefused(message.xml, String(message.company ?? ""));
+  if (refused) return { ok: false, error: refused };
+  return { ok: true, text: await post(port, message.xml, 150_000) };
+}
+
+
+// ─── Gudakesa Desk (docs/ACCOUNTS.md) ───────────────────────────────────────
+// The desk's own engine builds the requests (the same as the desktop app).
+// Reading: any Export / Export Data request. Writing, only after a person
+// clicked Post: one voucher Create, or one new ledger. Never Alter, Delete or
+// Cancel; no other master.
+
+async function gkExport(port, message) {
+  const xml = message.xml;
+  if (typeof xml !== "string" || xml.length > 100_000) return { ok: false, error: "Bad request" };
+  if (!/<TALLYREQUEST>Export( Data)?<\/TALLYREQUEST>/.test(xml) || /<TALLYREQUEST>\s*Import/i.test(xml) || /<IMPORTDATA>/i.test(xml)) {
+    return { ok: false, error: "Only reading from Tally is allowed here" };
+  }
+  const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(() => undefined), 20_000);
+  try {
+    return { ok: true, text: await post(port, xml, timeoutOf(message.timeoutMs, 900_000)) };
+  } finally {
+    clearInterval(keepAlive);
+  }
+}
+
+function gkImportRefused(xml, company) {
+  if (typeof xml !== "string" || xml.length > 300_000) return "The request is too large";
+  if (!xml.includes("<TALLYREQUEST>Import Data</TALLYREQUEST>")) return "Not an import";
+  const report = /<REPORTNAME>([^<]*)<\/REPORTNAME>/.exec(xml)?.[1];
+  const target = /<SVCURRENTCOMPANY>([^<]*)<\/SVCURRENTCOMPANY>/.exec(xml);
+  if (!company || !target || key(unescape(target[1])) !== key(company)) return "The request is for another company";
+  if (/ACTION="(Delete|Cancel|Alter)"/i.test(xml) || /<(ISCANCELLED|ISDELETED)>\s*Yes/i.test(xml)) return "Changing, deleting or cancelling in Tally is not allowed";
+  if (/<(TDL|TDLMESSAGE|COMPANY|GROUP|VOUCHERTYPE|STOCKGROUP|STOCKITEM|COSTCENTRE|COSTCATEGORY|UNIT|GODOWN|CURRENCY|BUDGET|EMPLOYEE)[\s>/]/.test(xml)) return "The request holds something Gudakesa Desk does not create";
+  const vouchers = [...xml.matchAll(/<VOUCHER\s[^>]*>/g)].map((m) => m[0]);
+  const ledgers = [...xml.matchAll(/<LEDGER\s[^>]*>/g)].map((m) => m[0]);
+  if (report === "Vouchers") {
+    if (vouchers.length !== 1 || ledgers.length) return "Send one voucher at a time";
+    if (!/ACTION="Create"/.test(vouchers[0])) return "Only entering a new voucher is allowed";
+    return null;
+  }
+  if (report === "All Masters") {
+    if (vouchers.length || ledgers.length !== 1) return "Send one ledger at a time";
+    if (!/ACTION="Create"/.test(ledgers[0])) return "Only new ledgers can be created";
+    return null;
+  }
+  return "Not allowed";
+}
+
+async function gkImport(port, message) {
+  const refused = gkImportRefused(message.xml, String(message.company ?? ""));
   if (refused) return { ok: false, error: refused };
   return { ok: true, text: await post(port, message.xml, 150_000) };
 }

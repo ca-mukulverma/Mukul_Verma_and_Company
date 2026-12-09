@@ -1,0 +1,63 @@
+// The Accounts section: clients whose books MVC keeps, each with its own desk
+// that opens in a separate window (docs/ACCOUNTS.md). Shared by the menu, the
+// cards page, the allotment switches and the server checks.
+
+export type DeskLevel = "staff" | "reviewer";
+
+export interface AccountsDesk {
+  code: "sg" | "gudakesa";
+  name: string;
+  short: string;
+  // The window the desk works in
+  window: string;
+  // Launcher page inside the portal
+  page: string;
+  about: string;
+  // Has a second switch (Reviewer: may close a month)
+  hasReviewer: boolean;
+}
+
+export const ACCOUNTS_DESKS: AccountsDesk[] = [
+  {
+    code: "sg",
+    name: "SG Industrial Traders",
+    short: "SG",
+    window: "/accounts/sg",
+    page: "/dashboard/accounts/sg",
+    about: "Sales bills from Excel into SG's TallyPrime (SG Desk).",
+    hasReviewer: false,
+  },
+  {
+    code: "gudakesa",
+    name: "Gudakesa Technologies",
+    short: "Gudakesa",
+    window: "/accounts/gudakesa",
+    page: "/dashboard/accounts/gudakesa",
+    about: "Billing, bank, purchases & RCM, payroll, GST, TDS, MIS and month close (Gudakesa Desk).",
+    hasReviewer: true,
+  },
+];
+
+export const deskByCode = (code: string) => ACCOUNTS_DESKS.find((d) => d.code === code) ?? null;
+
+interface SessionLike {
+  role?: string;
+  canUseSgDesk?: boolean;
+  accountsDesks?: Record<string, string> | null;
+}
+
+// The level this person has on a desk: Admin always "admin"; null = not allotted
+export function deskLevel(user: SessionLike | null | undefined, code: string): DeskLevel | "admin" | null {
+  if (!user) return null;
+  if (user.role === "ADMIN") return "admin";
+  if (code === "sg") return user.canUseSgDesk ? "staff" : null;
+  const v = user.accountsDesks?.[code];
+  return v === "staff" || v === "reviewer" ? v : null;
+}
+
+// Menu switches from the session
+export function accountsFlags(user: SessionLike | null | undefined) {
+  const sgDesk = !!deskLevel(user, "sg");
+  const gudakesa = !!deskLevel(user, "gudakesa");
+  return { sgDesk, gudakesa, accounts: sgDesk || gudakesa };
+}

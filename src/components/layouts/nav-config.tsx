@@ -1,5 +1,7 @@
 import {
+  BookOpenCheck,
   Briefcase,
+  Building2,
   CalendarCheck,
   ClipboardList,
   FileSpreadsheet,
@@ -43,6 +45,10 @@ export interface NavFlags {
   debtors?: boolean;
   // SG Desk (docs/SG_DESK.md)
   sgDesk?: boolean;
+  // Gudakesa Desk (docs/ACCOUNTS.md)
+  gudakesa?: boolean;
+  // Any Accounts desk allotted (the Accounts cards page)
+  accounts?: boolean;
 }
 
 export interface NavGroup {
@@ -86,12 +92,20 @@ export function navGroups(role: string, flags: NavFlags = {}): NavGroup[] {
         // Sundry Debtors from Tally (docs/TALLY_DEBTORS.md)
         { title: "Debtors", href: "/dashboard/debtors", icon: Landmark, roles: MANAGERS, shortcut: "r", partnerNeeds: "debtors" },
         // S.G Industrial Traders' sales into their Tally, for the staff allotted it (docs/SG_DESK.md)
-        { title: "SG Desk", href: "/dashboard/sg-desk", icon: Flame, roles: STAFF_ROLES, shortcut: "j", allottedOnly: "sgDesk" },
         // Sales from MVC's and B Edge's Tally, with the year before (docs/TALLY_DEBTORS.md)
         { title: "Sales", href: "/dashboard/sales", icon: TrendingUp, roles: ["ADMIN"], shortcut: "l" },
         // Everyone sees their own work; Admin and the partners allowed see everyone's
         { title: "Work done", href: "/dashboard/work-done", icon: ListChecks, roles: STAFF_ROLES, shortcut: "k" },
         { title: "Dashboard", href: roleDashboardPath(role), icon: LayoutDashboard, roles: STAFF_ROLES, shortcut: "d" },
+      ],
+    },
+    {
+      // Clients' books kept by MVC; each desk opens in its own window (docs/ACCOUNTS.md)
+      title: "Accounts",
+      items: [
+        { title: "Accounts", href: "/dashboard/accounts", icon: BookOpenCheck, roles: STAFF_ROLES, shortcut: "y", allottedOnly: "accounts" },
+        { title: "SG Industrial Traders", href: "/dashboard/accounts/sg", icon: Flame, roles: STAFF_ROLES, shortcut: "j", allottedOnly: "sgDesk" },
+        { title: "Gudakesa Technologies", href: "/dashboard/accounts/gudakesa", icon: Building2, roles: STAFF_ROLES, shortcut: "g", allottedOnly: "gudakesa" },
       ],
     },
     {
