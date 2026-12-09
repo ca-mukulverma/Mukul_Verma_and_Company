@@ -225,6 +225,13 @@ TABLE_8A, PREV_R9_PDF). Last year's comes only if the portal's GSTR-9 box
 says Filed (else "Not filed on the portal"). A newer Table 8A than the one
 read lights up **Read the newer file** on the GSTR-9 tab.
 
+All three are **read by themselves**: on opening the GSTR-9, and when one is
+saved (by the queue or uploaded, ZIP or Excel for 8A), each file not read yet
+or saved after the last read is read in the browser and the working is saved
+(unless there is unsaved typing: then it is only marked to save). A file for
+another GSTIN or financial year is not used by itself (a warning says so);
+the buttons on the GSTR-9 tab read it again and ask before using it.
+
 The portal steps for these three are **not taught yet**: until the admin has
 recorded them on the real portal (Chrome Recorder after login + a sanitised
 HAR, as in stage 0 of docs/GST_PORTAL_EXTENSION_PLAN.md), each comes back as
@@ -263,7 +270,8 @@ input and the final summary.
 - **DIFFERENCE ITC**: GSTR-3B vs books (ITC and RCM), with previous year's ITC
   taken this year and this year's ITC taken next year, to the net difference.
 - **GSTR 9 BASE WORKING**: adjusted output and input (3B ± previous-year
-  adjustments) vs books.
+  adjustments) vs books; the input part also shows 6B by inputs, capital
+  goods and input services, their total (= 8B) and the difference 6B – books.
 - **GSTR 9 SUMMARY / GSTR 9C SUMMARY**: replaced by the full portal-layout
   screens (§8, §9); the Excel keeps the firm's summary sheets as well.
 
@@ -300,7 +308,9 @@ line where the form has one. A rate block with no figures is hidden.
 
 ### 7.5 Books from Tally, rate-wise, HSN and next year
 
-**Read the JSONs** (Rate-wise & HSN tab, a button): the server reads every
+**Read the JSONs** (by itself on opening the GSTR-9 when none has been read
+or a JSON was saved after the last read; the button on the Rate-wise & HSN
+tab reads again): the server reads every
 stored GSTR-1 / 1A / 2B JSON of the year and of the next year up to the
 October return (`src/lib/gstr9-detail-server.ts`, `src/lib/gst-read/detail.ts`)
 into a register of documents: a later return or amendment replaces the

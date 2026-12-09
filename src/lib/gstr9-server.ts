@@ -12,6 +12,7 @@ import { allFiled, allMonths, billDescription, FILE_KINDS, files9c, fyLabel, isM
 import { defaultBillType, getBillingManagerIds, notifyBillingUsers } from "@/lib/billing";
 import { readDetail } from "@/lib/gstr9-detail";
 import { readJobBooks } from "@/lib/gstr9-books";
+import { jsonFiles } from "@/lib/gstr9-detail-server";
 
 // GSTR 9 & 9C on the server (docs/GSTR9.md): loading jobs and the returns
 // their working is built from. Regular clients' returns come from their
@@ -158,7 +159,7 @@ export async function loadJob(id: string) {
   });
   if (!job) return null;
   // The job's history and the party's (password viewed, portal opened)
-  const [returns, events] = await Promise.all([
+  const [returns, events, jsons] = await Promise.all([
     jobReturns(job),
     prisma.gstr9Event.findMany({
       where: { OR: [{ jobId: id }, ...(job.partyId ? [{ partyId: job.partyId, jobId: null }] : [])] },
@@ -166,6 +167,7 @@ export async function loadJob(id: string) {
       take: 50,
       select: { id: true, action: true, note: true, createdAt: true, user: { select: { name: true } } },
     }),
+    jsonFiles(job),
   ]);
   const { gstPassword, ...party } = job.party ?? ({} as NonNullable<typeof job.party>);
   return {
@@ -174,6 +176,8 @@ export async function loadJob(id: string) {
     state: job.state,
     version: job.version,
     detail: readDetail(job.detail),
+    // The JSONs the detail is read from (read again when a newer one is saved)
+    jsons,
     books: readJobBooks(job.books),
     savedBy: job.savedBy?.name ?? null,
     removePassword: job.removePassword,

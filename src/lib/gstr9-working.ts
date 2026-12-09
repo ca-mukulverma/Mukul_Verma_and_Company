@@ -983,6 +983,7 @@ export function baseWorking(values: Map<string, RowResult>, y: YearReturns, book
   const prev12 = prev("12");
   const adjustedItc = addHeads(subHeads(subHeads(net3b, a1), next12), next13, prev12 ?? zero);
   const bookItc = books.total.itc;
+  const total6b = addHeads(g("6B-IP"), g("6B-CG"), g("6B-IS"));
 
   return [
     {
@@ -1018,6 +1019,11 @@ export function baseWorking(values: Map<string, RowResult>, y: YearReturns, book
         { label: "ITC as per the books (net of reversals)", h: hasBooks ? bookItc : null, strong: true },
         { label: "of which ITC reversed in the books by journal", h: hasBooks ? books.total.itcReversed : null },
         { label: "Difference returns – books", h: hasBooks ? subHeads(adjustedItc, bookItc) : null, difference: true },
+        { label: "GSTR-9 6B: inputs", h: g("6B-IP") },
+        { label: "GSTR-9 6B: capital goods", h: g("6B-CG") },
+        { label: "GSTR-9 6B: input services", h: g("6B-IS") },
+        { label: "Total 6B (inputs + capital goods + input services, = 8B)", h: total6b, strong: true },
+        { label: "Difference 6B – books", h: hasBooks ? subHeads(total6b, bookItc) : null, difference: true },
         { label: "ITC as per GSTR-2B (8A)", h: g("8A") },
         { label: "8D: 2B – (6B + 8C)", h: g("8D"), difference: true },
       ],
