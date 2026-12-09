@@ -57,4 +57,26 @@
 
 ---
 
-## Point 5: *(awaiting details)*
+## Point 5: Verify the books summary against Tally
+
+> After the JSON from Claude is uploaded, go to the **same tab (Books → Tally)** and scroll down to the **Summary** section.
+> Match each figure in the Summary with Tally. Any difference must be found and corrected (or explained in Remarks) **before** the final review.
+
+| # | Figure in Summary | Compare with (in Tally) | Tally path *(TallyPrime)* | Summary amount | Tally amount | Difference | Done ✓ / Remarks |
+|---|---|---|---|---|---|---|---|
+| 5.1 | Total sales / turnover (taxable value) | Sales register / Sales accounts | Gateway → Display More Reports → Account Books → Sales Register | | | | |
+| 5.2 | Output tax: IGST, CGST, SGST, Cess (separately) | Output GST ledger balances | Gateway → Trial Balance → Duties & Taxes | | | | |
+| 5.3 | Exempt / nil-rated / non-GST sales | The respective sales ledgers | Gateway → Display More Reports → Account Books → Ledger | | | | |
+| 5.4 | Credit notes and debit notes (sales side) | Credit / debit note registers | Display More Reports → Account Books → Credit Note / Debit Note Register | | | | |
+| 5.5 | Total purchases / expenses with GST | Purchase register | Display More Reports → Account Books → Purchase Register | | | | |
+| 5.6 | Input tax credit: IGST, CGST, SGST, Cess (separately) | Input GST ledger balances | Gateway → Trial Balance → Duties & Taxes | | | | |
+| 5.7 | ITC on capital goods / inputs / input services (split) | The respective ledgers / groups | Gateway → Display More Reports → Account Books → Ledger | | | | |
+| 5.8 | RCM (reverse charge) liability and ITC | RCM ledgers | Gateway → Display More Reports → Account Books → Ledger | | | | |
+| 5.9 | Ineligible / blocked ITC and reversals | The respective ledgers | Gateway → Display More Reports → Account Books → Ledger | | | | |
+| 5.10 | Overall cross-check | Tally's own GST reports | Display More Reports → GST Reports → GSTR-1 / GSTR-3B (for the full FY) | | | | |
+
+**Sign-off:** All Summary figures match Tally (or the differences are explained above) ☐
+
+---
+
+## Point 6: *(awaiting details)*
