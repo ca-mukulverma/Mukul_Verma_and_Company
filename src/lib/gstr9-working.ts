@@ -1,4 +1,4 @@
-import { addHeads, Gstr2bRead, Gstr3bRead, Heads, isNil, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
+import { addHeads, addPayments, Gstr2bRead, Gstr3bRead, Heads, isNil, Payment3b, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
 import { buildPeriod, DocRead, monthLabel, PeriodResult, RowKey, sumRows } from "@/lib/gst-read/working";
 import { bookRatesOf, claimedTotal, gstr1Rates, YEAR_KEY, type BookRates, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
 import { addRateTables, RateTable, rateTableTotal, ROUND_OFF } from "@/lib/gstr9-rates";
@@ -52,7 +52,7 @@ export interface BookMonth {
   itcReversed?: Heads;
 }
 
-export const COLS = ["taxable", "central", "state", "integrated", "cess", "payable", "cash", "itc", "paid", "interest", "penalty", "fee"] as const;
+export const COLS = ["taxable", "central", "state", "integrated", "cess", "payable", "cash", "itc", "itcCentral", "itcState", "itcIntegrated", "itcCess", "paid", "interest", "penalty", "fee"] as const;
 export type Col = (typeof COLS)[number];
 export type Values = Partial<Record<Col, number>>;
 
@@ -192,6 +192,10 @@ export const COL_LABELS: Record<Col, string> = {
   payable: "Tax payable",
   cash: "Paid in cash",
   itc: "Paid through ITC",
+  itcCentral: "ITC used: Central tax",
+  itcState: "ITC used: State / UT tax",
+  itcIntegrated: "ITC used: Integrated tax",
+  itcCess: "ITC used: Cess",
   paid: "Paid",
   interest: "Interest",
   penalty: "Penalty",
@@ -200,7 +204,9 @@ export const COL_LABELS: Record<Col, string> = {
 
 const TV: Col[] = ["taxable", "central", "state", "integrated", "cess"];
 const TAX: Col[] = ["central", "state", "integrated", "cess"];
-const PAY: Col[] = ["payable", "cash", "itc"];
+// Table 9: paid through ITC by the credit used, as on the portal
+const PAY: Col[] = ["payable", "cash", "itcCentral", "itcState", "itcIntegrated", "itcCess"];
+const PAY_CASH: Col[] = ["payable", "cash"];
 const PAID: Col[] = ["payable", "paid"];
 const DEMAND: Col[] = ["central", "state", "integrated", "cess", "interest", "penalty", "fee"];
 
@@ -238,6 +244,12 @@ export interface YearReturns {
     reversed: Heads;
     ineligible: Heads;
   };
+  // GSTR-3B table 6.1 for the year: tax payable and how it was paid, with
+  // interest and late fee. Payable of a GSTR-3B whose 6.1 isn't read is its
+  // 3.1 (a), (b) and (d); its payment is not known
+  paid: Payment3b;
+  // Periods whose GSTR-3B 6.1 isn't read (read before it was, or not found)
+  missingPaid: string[];
   // Periods whose GSTR-3B / GSTR-2B is not saved
   missing3b: string[];
   missing2b: string[];
@@ -245,11 +257,21 @@ export interface YearReturns {
 
 export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearReturns {
   const byId = new Map(docs.map((d) => [d.id, d.read]));
-  const reads3b = periods
-    .map((p) => p.files.find((f) => f.kind === "GSTR3B_PDF" && f.docId))
-    .map((f) => (f?.docId ? byId.get(f.docId) : undefined))
-    .filter((r): r is Gstr3bRead => r?.form === "GSTR3B");
+  const withPeriod = periods
+    .map((p) => {
+      const f = p.files.find((x) => x.kind === "GSTR3B_PDF" && x.docId);
+      const read = f?.docId ? byId.get(f.docId) : undefined;
+      return read?.form === "GSTR3B" ? { start: p.start, read } : null;
+    })
+    .filter((x): x is { start: string; read: Gstr3bRead } => !!x);
+  const reads3b = withPeriod.map((x) => x.read);
   const sum = (pick: (r: Gstr3bRead) => Heads) => addHeads(...reads3b.map(pick));
+  // Payable of a GSTR-3B without 6.1: its 3.1 (a), (b), (d), nothing paid
+  const payableOnly = (r: Gstr3bRead): Payment3b => {
+    const h = addHeads(r.outward, r.zeroRated, r.rcmInward);
+    const z = { itcIgst: 0, itcCgst: 0, itcSgst: 0, itcCess: 0, cash: 0, interest: 0, fee: 0 };
+    return { igst: { ...z, payable: h.igst }, cgst: { ...z, payable: h.cgst }, sgst: { ...z, payable: h.sgst }, cess: { ...z, payable: h.cess } };
+  };
   return {
     rows: sumRows(periods),
     b3: {
@@ -266,6 +288,8 @@ export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearRetur
       reversed: sum((r) => addHeads(r.itc.reversedRules, r.itc.reversedOthers)),
       ineligible: sum((r) => r.itc.ineligible),
     },
+    paid: addPayments(...reads3b.map((r) => r.payment ?? payableOnly(r))),
+    missingPaid: withPeriod.filter((x) => !x.read.payment).map((x) => x.start),
     missing3b: periods.filter((p) => !p.files.some((f) => f.kind === "GSTR3B_PDF" && f.docId)).map((p) => p.start),
     missing2b: periods.filter((p) => p.files.some((f) => f.kind === "GSTR2B_JSON" && !f.docId)).map((p) => p.start),
   };
@@ -312,6 +336,12 @@ export interface Table9 {
 export const portalRow = (state: WorkingState, code: string): Values | null => state.portal?.system?.rows?.[code] ?? null;
 const prevRow = (state: WorkingState, code: string): Values | null => state.portal?.prev?.rows?.[code] ?? null;
 const hasTax = (x: Values | null) => !!x && Object.values(x).some((n) => Math.abs(n ?? 0) >= 0.01);
+// The previous year's ITC reversed in this year's GSTR-3B: last year's
+// GSTR-9 table 12. It sits in this year's 4B but was reported last year
+const prevReversed = (state: WorkingState): Values => {
+  const p = prevRow(state, "12");
+  return hasTax(p) ? pick(p!, TAX) : {};
+};
 export const itcFrom3b = (y: YearReturns) => toValues(addHeads(y.b3.importGoods, y.b3.importServices, y.b3.rcm, y.b3.isd, y.b3.other), false);
 
 const pick = (x: Values, cols: Col[]): Values => Object.fromEntries(cols.map((k) => [k, x[k] ?? 0]));
@@ -320,6 +350,12 @@ const exportsTaxed = (y: YearReturns) => {
   const e = addHeads(y.rows.g1_exp, y.rows.a_exp);
   return totalTax(e) > 0 ? e : null;
 };
+
+const PAID_HEADS = ["igst", "cgst", "sgst", "cess"] as const;
+const paidRow = (p: Payment3b["igst"]): Values => ({ payable: p.payable, cash: p.cash, itcCentral: p.itcCgst, itcState: p.itcSgst, itcIntegrated: p.itcIgst, itcCess: p.itcCess });
+const cashOnly = (n: number): Values => ({ payable: round2(n), cash: round2(n) });
+// Paid through ITC, all credits together
+export const itcUsed = (x: Values) => round2(v(x, "itcCentral") + v(x, "itcState") + v(x, "itcIntegrated") + v(x, "itcCess"));
 
 export const GSTR9_TABLES: Table9[] = [
   {
@@ -385,7 +421,14 @@ export const GSTR9_TABLES: Table9[] = [
         hint: "Previous year's bills in this year's 2B ticked as claimed (Next year tab); none ticked: the previous year's GSTR-9 table 13",
       },
       { code: "6A2", label: "Net ITC of the financial year (A - A1)", cols: TAX, kind: "formula", calc: (c) => minus(TAX, c.get("6A"), c.get("6A1")) },
-      { code: "6B-IP", label: "6B Inward supplies (other than imports and RCM): Inputs", cols: TAX, kind: "auto", calc: (c) => minus(TAX, toValues(c.y.b3.other, false), c.get("6B-CG"), c.get("6B-IS")), hint: "GSTR-3B 4A(5) less what is typed for capital goods and input services" },
+      {
+        code: "6B-IP",
+        label: "6B Inward supplies (other than imports and RCM): Inputs",
+        cols: TAX,
+        kind: "auto",
+        calc: (c) => minus(TAX, toValues(c.y.b3.other, false), c.get("6A1"), c.get("6B-CG"), c.get("6B-IS")),
+        hint: "GSTR-3B 4A(5) of the year, less the previous year's ITC taken this year (6A1), less capital goods and input services: net, so 6J stays nil",
+      },
       { code: "6B-CG", label: "6B Inward supplies: Capital Goods", cols: TAX, kind: "typed" },
       { code: "6B-IS", label: "6B Inward supplies: Input Services", cols: TAX, kind: "typed" },
       { code: "6C", label: "Inward supplies received from unregistered persons liable to reverse charge on which tax is paid & ITC availed", cols: TAX, kind: "typed" },
@@ -422,8 +465,8 @@ export const GSTR9_TABLES: Table9[] = [
         label: "Other reversals (specify)",
         cols: TAX,
         kind: "auto",
-        calc: (c) => minus(TAX, toValues(c.y.b3.reversed, false), ...["7A", "7A1", "7A2", "7B", "7C", "7D", "7E", "7F", "7G"].map((x) => c.get(x))),
-        hint: "GSTR-3B 4B total less the reversals typed by rule above: type each rule's share",
+        calc: (c) => minus(TAX, toValues(c.y.b3.reversed, false), prevReversed(c.state), ...["7A", "7A1", "7A2", "7B", "7C", "7D", "7E", "7F", "7G"].map((x) => c.get(x))),
+        hint: "GSTR-3B 4B total, less the previous year's ITC reversed this year (last year's GSTR-9 table 12, shown there already), less the reversals typed by rule above",
       },
       { code: "7I", label: "Total ITC Reversed (Sum of A to H above)", cols: TAX, kind: "formula", calc: (c) => sumOf(c, TAX, ["7A", "7A1", "7A2", "7B", "7C", "7D", "7E", "7F", "7G", "7H1"]) },
       { code: "7J", label: "Net ITC Available for Utilization (6O - 7I)", cols: TAX, kind: "formula", calc: (c) => minus(TAX, c.get("6O"), c.get("7I")) },
@@ -433,7 +476,14 @@ export const GSTR9_TABLES: Table9[] = [
     no: "8",
     title: "Other ITC related information",
     rows: [
-      { code: "8A", label: "ITC as per GSTR-2B [Table 3(I) thereof]", cols: TAX, kind: "auto", calc: (c) => portalRow(c.state, "8A") ?? toValues(c.itc2b, false), hint: "Auto-filled by the portal and not editable: the system-computed PDF's figure when read, else the year's GSTR-2Bs (other than RCM)" },
+      {
+        code: "8A",
+        label: "ITC as per GSTR-2B [Table 3(I) thereof]",
+        cols: TAX,
+        kind: "auto",
+        calc: (c) => (c.detail?.gstr2b.year8a ? toValues(c.detail.gstr2b.year8a.total, false) : hasTax(portalRow(c.state, "8A")) ? portalRow(c.state, "8A")! : toValues(c.itc2b, false)),
+        hint: "Bills dated in the year in the GSTR-2Bs of April to October next year: B2B invoices and debit notes less credit notes, ITC available, not RCM / ISD / imports (Rate-wise & HSN tab → Read the JSONs). Not read yet: the portal's PDF figure, else the year's 2B totals",
+      },
       { code: "8B", label: "ITC as per sum total of 6(B) above", cols: TAX, kind: "formula", calc: (c) => sumOf(c, TAX, ["6B-IP", "6B-CG", "6B-IS"]) },
       {
         code: "8C",
@@ -458,14 +508,14 @@ export const GSTR9_TABLES: Table9[] = [
     no: "9",
     title: "Details of tax paid as declared in returns filed during the financial year",
     rows: [
-      { code: "9-IGST", label: "Integrated Tax", cols: PAY, kind: "auto", calc: (c) => ({ payable: round2(c.y.b3.outward.igst + c.y.b3.zeroRated.igst + c.y.b3.rcmInward.igst) }), hint: "Payable from GSTR-3B 3.1; type what was paid in cash and through ITC (6.1)" },
-      { code: "9-CGST", label: "Central Tax", cols: PAY, kind: "auto", calc: (c) => ({ payable: round2(c.y.b3.outward.cgst + c.y.b3.zeroRated.cgst + c.y.b3.rcmInward.cgst) }) },
-      { code: "9-SGST", label: "State / UT Tax", cols: PAY, kind: "auto", calc: (c) => ({ payable: round2(c.y.b3.outward.sgst + c.y.b3.zeroRated.sgst + c.y.b3.rcmInward.sgst) }) },
-      { code: "9-CESS", label: "Cess", cols: PAY, kind: "auto", calc: (c) => ({ payable: round2(c.y.b3.outward.cess + c.y.b3.zeroRated.cess + c.y.b3.rcmInward.cess) }) },
-      { code: "9-INT", label: "Interest", cols: PAY, kind: "typed" },
-      { code: "9-FEE", label: "Late fee", cols: PAY, kind: "typed" },
-      { code: "9-PEN", label: "Penalty", cols: PAY, kind: "typed" },
-      { code: "9-OTH", label: "Other", cols: PAY, kind: "typed" },
+      { code: "9-IGST", label: "Integrated Tax", cols: PAY, kind: "auto", calc: (c) => paidRow(c.y.paid.igst), hint: "GSTR-3B 6.1 of the year: payable, paid in cash and the credit used to pay it" },
+      { code: "9-CGST", label: "Central Tax", cols: PAY, kind: "auto", calc: (c) => paidRow(c.y.paid.cgst), hint: "GSTR-3B 6.1" },
+      { code: "9-SGST", label: "State / UT Tax", cols: PAY, kind: "auto", calc: (c) => paidRow(c.y.paid.sgst), hint: "GSTR-3B 6.1" },
+      { code: "9-CESS", label: "Cess", cols: PAY, kind: "auto", calc: (c) => paidRow(c.y.paid.cess), hint: "GSTR-3B 6.1" },
+      { code: "9-INT", label: "Interest", cols: PAY_CASH, kind: "auto", calc: (c) => cashOnly(PAID_HEADS.reduce((s, k) => s + c.y.paid[k].interest, 0)), hint: "Interest paid in cash, GSTR-3B 6.1" },
+      { code: "9-FEE", label: "Late fee", cols: PAY_CASH, kind: "auto", calc: (c) => cashOnly(PAID_HEADS.reduce((s, k) => s + c.y.paid[k].fee, 0)), hint: "Late fee paid in cash, GSTR-3B 6.1" },
+      { code: "9-PEN", label: "Penalty", cols: PAY_CASH, kind: "typed" },
+      { code: "9-OTH", label: "Other", cols: PAY_CASH, kind: "typed" },
     ],
   },
   {
@@ -606,6 +656,17 @@ export function gstr9Checks(
     if (noAdd.length) checks.push({ level: "warn", text: `Books by rate don't add up to the books' total for ${noAdd.map((p) => label(p.period)).join(", ")}` });
   }
   if (y.missing3b.length) checks.push({ level: "error", text: `GSTR-3B not saved for ${y.missing3b.map(label).join(", ")}: tables 4G, 6, 7 and 9 are incomplete` });
+  const a8 = more?.detail?.gstr2b.year8a;
+  if (more?.detail && !a8) checks.push({ level: "warn", text: "8A is not worked out from the 2B JSONs yet: press \"Read the JSONs\" on the Rate-wise & HSN tab" });
+  if (a8 && periods.length) {
+    const fy = Number(periods[0].key.slice(0, 4));
+    const need = Array.from({ length: 19 }, (_, i) => {
+      const d = new Date(Date.UTC(fy, 3 + i, 1));
+      return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
+    });
+    const gaps = need.filter((m) => !a8.months.includes(m));
+    if (gaps.length) checks.push({ level: "warn", text: `8A: GSTR-2B JSON not read for ${gaps.map(monthLabel).join(", ")} (8A takes the year's bills from the 2Bs of April to October next year)` });
+  }
   if (y.missing2b.length) checks.push({ level: "warn", text: `GSTR-2B not saved for ${y.missing2b.map(label).join(", ")}: 8A is incomplete` });
   const st = more?.state;
   if (st) {
@@ -629,7 +690,7 @@ export function gstr9Checks(
         if (Math.abs(net) >= 1) checks.push({ level: "warn", text: `Last year's GSTR-9 tables 10 – 11: ${rupees(net)} of last year's supplies are in this year's returns: take them out when matching with the books (GSTR 9 working)` });
       }
       const p12 = prev.rows["12"];
-      if (p12 && Math.abs(taxOf(p12)) >= 1) checks.push({ level: "warn", text: `Last year's GSTR-9 table 12: ITC of ${rupees(taxOf(p12))} of last year reversed in this year's GSTR-3B: it is in this year's 4B, not this year's reversal` });
+      if (p12 && Math.abs(taxOf(p12)) >= 1) checks.push({ level: "ok", text: `Last year's GSTR-9 table 12: ITC of ${rupees(taxOf(p12))} of last year reversed in this year's GSTR-3B is kept out of 7H1` });
     }
   }
   if (books && Math.abs(totalTax(books.total.itcReversed)) >= 1) {
@@ -648,12 +709,12 @@ export function gstr9Checks(
   const reversed = toValues(y.b3.reversed, false);
   const typedRules = ["7A", "7A1", "7A2", "7B", "7C", "7D", "7E", "7F", "7G"].some((x) => Math.abs(taxOf(g(x))) >= 1);
   if (Math.abs(taxOf(reversed)) >= 1 && !typedRules) checks.push({ level: "warn", text: `GSTR-3B 4B reversals of ${rupees(taxOf(reversed))} are all in 7H1: split them by rule` });
+  if (y.missingPaid.length) checks.push({ level: "warn", text: `GSTR-3B 6.1 (tax paid) not read for ${y.missingPaid.map(label).join(", ")}: table 9 is short. Press "Read tax paid from the GSTR-3Bs" on the GSTR-9 tab, or type it` });
   for (const head of ["CGST", "SGST", "IGST", "CESS"] as const) {
     const row = g(`9-${head}`);
-    const paid = round2(v(row, "cash") + v(row, "itc"));
-    if (v(row, "payable") >= 1 && paid === 0) {
-      checks.push({ level: "warn", text: `Table 9 ${head === "CESS" ? "Cess" : head}: type the tax paid in cash and through ITC (GSTR-3B 6.1)` });
-      break;
+    const gap = round2(v(row, "payable") - v(row, "cash") - itcUsed(row));
+    if (!y.missingPaid.length && Math.abs(gap) >= 1) {
+      checks.push({ level: "warn", text: `Table 9 ${head === "CESS" ? "Cess" : head}: payable is not what was paid in cash and through ITC (short by ${rupees(gap)})` });
     }
   }
   if (Math.abs(v(g("4A"), "central") - v(g("4A"), "state")) >= 1 || Math.abs(v(g("4B"), "central") - v(g("4B"), "state")) >= 1) {
@@ -954,7 +1015,7 @@ export function baseWorking(values: Map<string, RowResult>, y: YearReturns, book
       lines: [
         { label: "Tax payable (table 9)", h: { taxable: 0, igst: v(values.get("9-IGST")?.value ?? {}, "payable"), cgst: v(values.get("9-CGST")?.value ?? {}, "payable"), sgst: v(values.get("9-SGST")?.value ?? {}, "payable"), cess: v(values.get("9-CESS")?.value ?? {}, "payable") } },
         { label: "Paid in cash", h: { taxable: 0, igst: v(values.get("9-IGST")?.value ?? {}, "cash"), cgst: v(values.get("9-CGST")?.value ?? {}, "cash"), sgst: v(values.get("9-SGST")?.value ?? {}, "cash"), cess: v(values.get("9-CESS")?.value ?? {}, "cash") } },
-        { label: "Paid through ITC", h: { taxable: 0, igst: v(values.get("9-IGST")?.value ?? {}, "itc"), cgst: v(values.get("9-CGST")?.value ?? {}, "itc"), sgst: v(values.get("9-SGST")?.value ?? {}, "itc"), cess: v(values.get("9-CESS")?.value ?? {}, "itc") } },
+        { label: "Paid through ITC", h: { taxable: 0, igst: itcUsed(values.get("9-IGST")?.value ?? {}), cgst: itcUsed(values.get("9-CGST")?.value ?? {}), sgst: itcUsed(values.get("9-SGST")?.value ?? {}), cess: itcUsed(values.get("9-CESS")?.value ?? {}) } },
         { label: "Differential tax on next year's items (table 14)", h: { taxable: 0, igst: v(values.get("14A")?.value ?? {}, "payable"), cgst: v(values.get("14B")?.value ?? {}, "payable"), sgst: v(values.get("14C")?.value ?? {}, "payable"), cess: v(values.get("14D")?.value ?? {}, "payable") } },
       ],
     },

@@ -109,13 +109,108 @@ test("checks and books", () => {
   assert.equal(books.months, 1);
   const checks = W.gstr9Checks(values, year, books);
   assert.ok(checks.some((c) => /split them by rule/.test(c.text)));
-  assert.ok(checks.some((c) => /Table 9/.test(c.text)));
+  assert.ok(checks.some((c) => /GSTR-3B 6\.1 \(tax paid\) not read/.test(c.text)));
   assert.ok(checks.some((c) => /differs from the books/.test(c.text)));
   const cmp = W.comparisons(periods, state);
   const g1Books = cmp[0].lines.find((l) => l.key === "g1_books");
   // April: GSTR-1 net 115000 against books 115000
   assert.equal(g1Books.values[0].taxable, 0);
   assert.equal(g1Books.values[1], null);
+});
+
+const P3B = await jiti.import(path.join(root, "src/lib/gst-read/gstr3b.ts"));
+
+// Table 6.1 of a filed GSTR-3B PDF, as pdf.js gives its lines
+const lines61 = [
+  "6.1 Payment of tax",
+  "Description Total tax payable Tax paid through ITC Tax paid in cash Interest paid in cash Late fee paid in cash",
+  "Integrated tax Central tax State/UT tax Cess",
+  "(A) Other than reverse charge",
+  "Integrated tax 1,500.00 1,000.00 300.00 200.00 - 0.00 0.00 -",
+  "Central tax 10,350.00 2,000.00 4,000.00 - - 4,350.00 50.00 25.00",
+  "State/UT tax 10,350.00 1,000.00 - 4,000.00 - 5,350.00 50.00 25.00",
+  "Cess 0.00 - - - 0.00 0.00 0.00 -",
+  "(B) Reverse charge",
+  "Integrated tax 0.00 - - - - 0.00 - -",
+  "Central tax 90.00 - - - - 90.00 - -",
+  "State/UT tax 90.00 - - - - 90.00 - -",
+  "Cess 0.00 - - - - 0.00 - -",
+  "Breakup of tax liability declared (for interest computation)",
+];
+
+test("GSTR-3B 6.1: tax paid through ITC, in cash, interest and late fee", () => {
+  const p = P3B.readPayment(lines61);
+  assert.deepEqual(p.igst, { payable: 1500, itcIgst: 1000, itcCgst: 300, itcSgst: 200, itcCess: 0, cash: 0, interest: 0, fee: 0 });
+  assert.deepEqual(p.cgst, { payable: 10440, itcIgst: 2000, itcCgst: 4000, itcSgst: 0, itcCess: 0, cash: 4440, interest: 50, fee: 25 });
+  assert.equal(p.sgst.itcSgst, 4000);
+  assert.equal(p.sgst.cash, 5440);
+  assert.equal(P3B.readPayment(["4. Eligible ITC"]), null);
+});
+
+test("table 9 from GSTR-3B 6.1, and what is left without it", () => {
+  const paid = P3B.readPayment(lines61);
+  const withPaid = docs.map((d) => (d.read.form === "GSTR3B" ? { ...d, read: { ...d.read, payment: paid } } : d));
+  const periods = W.buildPartyPeriods(withPaid, "2025-04", "2026-03");
+  const year = W.yearReturns(periods, withPaid);
+  assert.deepEqual(year.missingPaid, []);
+  const values = W.gstr9Values(year, W.year2b(periods, withPaid), W.emptyState());
+  const get = (code) => values.get(code).value;
+  assert.deepEqual(get("9-CGST"), { payable: 125280, cash: 53280, itcCentral: 48000, itcState: 0, itcIntegrated: 24000, itcCess: 0 });
+  assert.deepEqual(get("9-IGST"), { payable: 18000, cash: 0, itcCentral: 3600, itcState: 2400, itcIntegrated: 12000, itcCess: 0 });
+  assert.deepEqual(get("9-INT"), { payable: 1200, cash: 1200 });
+  assert.deepEqual(get("9-FEE"), { payable: 600, cash: 600 });
+  assert.ok(!W.gstr9Checks(values, year, null).some((c) => /6\.1|Table 9/.test(c.text)));
+  // One 3B without 6.1: its 3.1 counts as payable, the period is listed
+  const one = withPaid.map((d) => (d.read.form === "GSTR3B" && d.read.month === "2025-04" ? { ...d, read: { ...d.read, payment: undefined } } : d));
+  const y1 = W.yearReturns(W.buildPartyPeriods(one, "2025-04", "2026-03"), one);
+  assert.deepEqual(y1.missingPaid, ["2025-04"]);
+  assert.equal(y1.paid.cgst.payable, round(125280 - 10440 + 10350));
+});
+
+test("6B net of last year's ITC taken this year; last year's reversals out of 7H1", () => {
+  const periods = W.buildPartyPeriods(docs, "2025-04", "2026-03");
+  const year = W.yearReturns(periods, docs);
+  const state = { ...W.emptyState(), portal: { prev: { rows: { 13: { central: 1500, state: 1500, integrated: 0, cess: 0 }, 12: { central: 60, state: 60, integrated: 0, cess: 0 } }, fileName: "prev.pdf", at: "", by: "", unread: [] } } };
+  const values = W.gstr9Values(year, W.year2b(periods, docs), state);
+  const get = (code) => values.get(code).value;
+  assert.equal(get("6A").central, 48000);
+  assert.equal(get("6A1").central, 1500);
+  assert.equal(get("6A2").central, 46500);
+  assert.equal(get("6B-IP").central, 46500);
+  assert.equal(get("6J").central, 0);
+  assert.equal(get("7H1").central, 40);
+  assert.deepEqual(values.get("6B-IP").changed, []);
+});
+
+const round = (n) => Math.round(n * 100) / 100;
+
+test("8A from the 2B JSONs when read, before the portal's figure and the 2B totals", () => {
+  const periods = W.buildPartyPeriods(docs, "2025-04", "2026-03");
+  const year = W.yearReturns(periods, docs);
+  const Zh = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
+  const year8a = { total: { ...Zh, cgst: 51000, sgst: 51000 }, invoices: Zh, debitNotes: Zh, creditNotes: Zh, months: ["2025-04", "2026-10"] };
+  const detail = { gstr1: { missing: [], later: [], nextYear: { added: Zh, reduced: Zh } }, gstr2b: { prevYear: [], nextYear: [], year8a } };
+  const values = W.gstr9Values(year, W.year2b(periods, docs), W.emptyState(), detail);
+  assert.equal(values.get("8A").value.central, 51000);
+  const checks = W.gstr9Checks(values, year, null, { detail, rates: [], periods: W.workPeriods(periods) });
+  assert.ok(checks.some((c) => /8A: GSTR-2B JSON not read for May 2025/.test(c.text)));
+  // Not read: the portal's figure when it has one, else the 2B totals
+  assert.equal(W.gstr9Values(year, W.year2b(periods, docs), W.emptyState()).get("8A").value.central, 50400);
+});
+
+test("GSTR-9 PDF in the form's layout", async () => {
+  const P = await jiti.import(path.join(root, "src/lib/gstr9-pdf.ts"));
+  const periods = W.buildPartyPeriods(docs, "2025-04", "2026-03");
+  const year = W.yearReturns(periods, docs);
+  const values = W.gstr9Values(year, W.year2b(periods, docs), W.emptyState());
+  const data = P.gstr9Pdf({ gstin: GSTIN, fy: 2025, legalName: "C Traders", tradeName: null, values, hsn: [], final: true });
+  const text = Buffer.from(data).toString("latin1");
+  assert.match(text, /^%PDF-/);
+  assert.match(text, /FORM GSTR-9/);
+  assert.doesNotMatch(text, /DRAFT/);
+  assert.match(Buffer.from(P.gstr9Pdf({ gstin: GSTIN, fy: 2025, legalName: "C", tradeName: null, values, hsn: [], final: false })).toString("latin1"), /DRAFT/);
+  assert.equal(P.indian(1234567.5), "12,34,567.50");
+  assert.equal(P.gstr9PdfName("C/D", GSTIN, 2025), `GSTR-9 C D ${GSTIN} FY 2025-26.pdf`);
 });
 
 test("Excel sheets", () => {

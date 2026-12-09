@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import axios from "axios";
 import { toast } from "sonner";
-import { ArrowLeft, FileSpreadsheet, Loader2, Save, Trash2 } from "lucide-react";
+import { ArrowLeft, FileSpreadsheet, FileText, Loader2, Save, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiError } from "@/components/compliance/types";
@@ -69,6 +69,9 @@ function JobPage() {
   const [tab, setTab] = useState<Tab>("returns");
   const [detail, setDetail] = useState<JobDetail | null>(null);
   const [reading, setReading] = useState(false);
+  const [readingPaid, setReadingPaid] = useState(false);
+  // GSTR-3B 6.1 read once a page: the job and its periods still missing it
+  const paidTried = useRef("");
 
   const load = useCallback(
     async (keepState = false) => {
@@ -161,6 +164,37 @@ function JobPage() {
     }
   };
 
+  // Tax paid (GSTR-3B 6.1) of 3Bs saved before it was read: read from their
+  // PDFs and kept, then table 9 is filled from it
+  const readPaid = useCallback(
+    async (quiet: boolean) => {
+      if (!job) return;
+      setReadingPaid(true);
+      try {
+        const { readTaxPaid } = await import("@/components/gstr9/tax-paid");
+        const r = await readTaxPaid(job);
+        if (r.read) await load(true);
+        if (!quiet || r.notFound.length)
+          (r.notFound.length ? toast.warning : toast.success)(
+            `${r.read ? `Tax paid read from ${r.read} GSTR-3B(s)` : "No tax paid read"}${r.notFound.length ? `; not found in ${r.notFound.map(monthLabel).join(", ")}: type table 9 for those` : ""}`,
+            { duration: 8000 }
+          );
+      } catch (e) {
+        if (!quiet) toast.error(apiError(e, "Could not read the tax paid from the GSTR-3Bs"));
+      } finally {
+        setReadingPaid(false);
+      }
+    },
+    [job, load]
+  );
+  useEffect(() => {
+    if (!job || job.bill || !job.year.missingPaid.length) return;
+    const key = `${job.id}|${job.year.missingPaid.join(",")}`;
+    if (paidTried.current === key) return;
+    paidTried.current = key;
+    readPaid(true);
+  }, [job, readPaid]);
+
   const months = useMemo(() => job?.periods.flatMap((p) => p.months) ?? [], [job]);
   // The return periods (a quarter for quarterly returns)
   const periods = useMemo(() => workPeriods(job?.periods ?? []), [job]);
@@ -195,6 +229,32 @@ function JobPage() {
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not make the Excel");
+    }
+  };
+
+  // GSTR-9 in the form's layout, from the figures on the GSTR-9 tab
+  const exportPdf = async () => {
+    if (!job || !values) return;
+    try {
+      const { gstr9Pdf, gstr9PdfName } = await import("@/lib/gstr9-pdf");
+      const data = gstr9Pdf({
+        gstin: job.gstin,
+        fy: job.financialYear,
+        legalName: job.party?.legalName ?? job.client?.name ?? job.name,
+        tradeName: job.party?.tradeName ?? null,
+        values,
+        hsn: state.hsn ?? detail?.gstr1.hsn ?? [],
+        final: !!state.final,
+      });
+      const url = URL.createObjectURL(new Blob([data], { type: "application/pdf" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = gstr9PdfName(job.name, job.gstin, job.financialYear);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      if (dirty) toast.info("The PDF has the figures on screen: save the working too");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not make the PDF");
     }
   };
 
@@ -275,6 +335,9 @@ function JobPage() {
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={exportExcel}>
             <FileSpreadsheet className="mr-1 h-4 w-4" /> Excel
+          </Button>
+          <Button variant="outline" onClick={exportPdf} title={state.final ? "GSTR-9 in the form's layout" : "Stamped DRAFT until the working is marked final"}>
+            <FileText className="mr-1 h-4 w-4" /> GSTR-9 PDF
           </Button>
           {!readOnly && (
             <Button onClick={save} disabled={!dirty || saving}>
@@ -357,6 +420,15 @@ function JobPage() {
           <div className="space-y-4">
             <FinalToggle state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} problems={problems} />
             <PortalPdfs files={job.files} state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} gstin={job.gstin} />
+            {job.year.missingPaid.length > 0 && !readOnly && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50/60 p-3 text-sm dark:bg-amber-950/20">
+                <span>Tax paid (GSTR-3B 6.1) not read yet for {job.year.missingPaid.map(monthLabel).join(", ")}: table 9 is short.</span>
+                <Button size="sm" variant="outline" disabled={readingPaid} onClick={() => readPaid(false)}>
+                  {readingPaid && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}
+                  Read tax paid from the GSTR-3Bs
+                </Button>
+              </div>
+            )}
             <TablesTab values={values} state={state} onChange={change} checks={checks} readOnly={readOnly} />
             <FinalReview
               state={state}

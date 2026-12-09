@@ -95,6 +95,25 @@ test("2B: previous year's and next year's documents", () => {
   assert.equal(total.igst, 18);
 });
 
+test("2B: 8A is the year's bills in the 2Bs of April to October next year", () => {
+  const inv = (inum, dt, igst, extra = {}) => ({ inum, dt, igst, cgst: 0, sgst: 0, cess: 0, txval: igst * 10, rev: "N", itcavl: "Y", ...extra });
+  const file = (rtnprd, docdata) => ({ fileName: "2b.json", createdAt: "2026-01-01T00:00:00Z", data: { data: { gstin: GSTIN, rtnprd, docdata } } });
+  const { detail } = D.buildGstr2bDetail(2025, [
+    // Last year's bill in this year's 2B: not 8A
+    file("042025", { b2b: [{ ctin: BUYER, inv: [inv("P-1", "25-03-2025", 50), inv("A-1", "10-04-2025", 100)] }] }),
+    // RCM and ITC not available: not 8A; a credit note is taken off
+    file("092025", { b2b: [{ ctin: BUYER, inv: [inv("A-2", "05-09-2025", 200), inv("A-3", "06-09-2025", 70, { rev: "Y" }), inv("A-4", "07-09-2025", 30, { itcavl: "N" })] }], cdnr: [{ ctin: BUYER, nt: [{ ntnum: "CN-1", dt: "20-09-2025", typ: "C", igst: 20, cgst: 0, sgst: 0, cess: 0, txval: 200, rev: "N", itcavl: "Y" }] }] }),
+    // The year's bill in next year's 2B (to October): in 8A; November is not
+    file("102026", { b2b: [{ ctin: BUYER, inv: [inv("A-5", "31-03-2026", 40), inv("B-1", "01-04-2026", 60)] }] }),
+    file("112026", { b2b: [{ ctin: BUYER, inv: [inv("A-6", "15-03-2026", 9)] }] }),
+  ]);
+  const a = detail.year8a;
+  assert.equal(a.invoices.igst, 340);
+  assert.equal(a.creditNotes.igst, -20);
+  assert.equal(a.total.igst, 320);
+  assert.deepEqual(a.months, ["2025-04", "2025-09", "2026-10"]);
+});
+
 // ── Tally ──
 
 const xmlOf = (vouchers) => `<ENVELOPE><BODY><DATA><COLLECTION>${vouchers.join("")}</COLLECTION></DATA></BODY></ENVELOPE>`;

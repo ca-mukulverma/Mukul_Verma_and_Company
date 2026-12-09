@@ -416,6 +416,21 @@ export interface Gstr2bDetail {
   prevYear: PurchaseDoc[];
   // The year's documents in April – October next year's 2B (8C / 13)
   nextYear: PurchaseDoc[];
+  // GSTR-9 8A: ITC available in GSTR-2B table 3(I) (B2B invoices and debit
+  // notes, less credit notes, amendments taken; not RCM, ISD or imports) of
+  // documents dated in the year, from the 2Bs of April to October next year
+  // (left out: read before 8A was worked out)
+  year8a?: Year8a;
+}
+
+export interface Year8a {
+  total: Heads;
+  invoices: Heads;
+  debitNotes: Heads;
+  // Negative
+  creditNotes: Heads;
+  // The 2B months it is from (April of the year to October next year)
+  months: string[];
 }
 
 export const isGstr2bData = (data: any) => {
@@ -477,11 +492,21 @@ export function buildGstr2bDetail(fy: number, files: ReturnFile[]): { detail: Gs
   }
   const list = [...latest.values()];
   const inYearMonth = (m: string) => m >= `${fy}-04` && m <= `${fy + 1}-03`;
+  const in8a = list.filter((p) => p.m >= `${fy}-04` && p.m <= `${fy + 1}-10` && fyOf(p.d) === fy && p.av && !p.rc && (p.t === "inv" || p.t === "C" || p.t === "D"));
+  const sumOf = (t: PurchaseDoc["t"]) => addHeads(...in8a.filter((p) => p.t === t).map((p) => p.h));
+  const year8a: Year8a = {
+    total: addHeads(...in8a.map((p) => p.h)),
+    invoices: sumOf("inv"),
+    debitNotes: sumOf("D"),
+    creditNotes: sumOf("C"),
+    months: [...months].filter((m) => m >= `${fy}-04` && m <= `${fy + 1}-10`).sort(),
+  };
   return {
     detail: {
       monthsRead: [...months].sort(),
       prevYear: list.filter((p) => inYearMonth(p.m) && fyOf(p.d) < fy).sort((a, b) => a.d.localeCompare(b.d)),
       nextYear: list.filter((p) => p.m > `${fy + 1}-03` && fyOf(p.d) === fy).sort((a, b) => a.d.localeCompare(b.d)),
+      year8a,
     },
     docs: list.filter((p) => inYearMonth(p.m)),
   };
