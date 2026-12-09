@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -95,8 +95,6 @@ function JobPage() {
       .catch(() => undefined);
   }, [load]);
 
-  // Files saved from the GST portal: the returns change, the typing stays
-  useOnGstSaved(() => load(true));
 
   // Leaving with unsaved typing: the browser asks first
   useEffect(() => {
@@ -148,18 +146,50 @@ function JobPage() {
 
   // The year's GSTR-1 / 2B JSONs (and next year's to October) read in full
   // on the server: rate-wise, HSN, amendments, next-year items
-  const readJsons = async () => {
-    setReading(true);
-    try {
-      const { data } = await axios.post(`/api/gstr9/jobs/${id}/detail`);
-      setDetail(readDetail(data.detail));
-      toast.success("The JSONs are read");
-    } catch (e) {
-      toast.error(apiError(e, "Could not read the JSONs"));
-    } finally {
-      setReading(false);
-    }
-  };
+  // One read at a time; files saved during a read are read once it ends
+  const readingRef = useRef(false);
+  const readAgain = useRef(false);
+  const readJsons = useCallback(
+    async (quiet = false) => {
+      if (readingRef.current) {
+        readAgain.current = true;
+        return;
+      }
+      readingRef.current = true;
+      setReading(true);
+      try {
+        do {
+          readAgain.current = false;
+          const { data } = await axios.post(`/api/gstr9/jobs/${id}/detail`);
+          setDetail(readDetail(data.detail));
+        } while (readAgain.current);
+        if (!quiet) toast.success("The JSONs are read");
+      } catch (e) {
+        toast.error(apiError(e, "Could not read the JSONs"));
+      } finally {
+        readingRef.current = false;
+        setReading(false);
+      }
+    },
+    [id]
+  );
+
+  // Files saved from the GST portal: the returns change, the typing stays.
+  // The JSONs are read again on their own (a few seconds after the last file
+  // saved), so the months downloaded show as read without pressing "Read the
+  // JSONs again" (e.g. next year's GSTR-2B on the Next year tab).
+  const rereadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useOnGstSaved(() => {
+    load(true);
+    if (rereadTimer.current) clearTimeout(rereadTimer.current);
+    rereadTimer.current = setTimeout(() => {
+      rereadTimer.current = null;
+      readJsons(true);
+    }, 4000);
+  });
+  useEffect(() => () => {
+    if (rereadTimer.current) clearTimeout(rereadTimer.current);
+  }, []);
 
   const months = useMemo(() => job?.periods.flatMap((p) => p.months) ?? [], [job]);
   // The return periods (a quarter for quarterly returns)
@@ -343,12 +373,12 @@ function JobPage() {
             values={values}
             aato={job.prevYearAato ?? job.panTurnover ?? null}
             readOnly={readOnly}
-            onRead={readJsons}
+            onRead={() => readJsons()}
             reading={reading}
           />
         </TabsContent>
         <TabsContent value="next">
-          <NextYearTab job={job} detail={detail} state={state} onChange={change} readOnly={readOnly} />
+          <NextYearTab job={job} detail={detail} state={state} onChange={change} readOnly={readOnly} onRead={() => readJsons()} reading={reading} />
         </TabsContent>
         <TabsContent value="differences">
           <DifferencesTab comparisons={cmp} periodNames={periods.map((p) => p.label)} />

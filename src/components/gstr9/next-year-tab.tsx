@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { Download } from "lucide-react";
+import { Download, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useGstDownloads } from "@/components/compliance/gst-download-queue";
 import { addHeads, Heads } from "@/lib/gst-read/types";
@@ -174,12 +174,17 @@ export function NextYearTab({
   state,
   onChange,
   readOnly,
+  onRead,
+  reading,
 }: {
   job: Gstr9JobDetail;
   detail: JobDetail | null;
   state: WorkingState;
   onChange: (next: WorkingState) => void;
   readOnly: boolean;
+  // Reads the stored JSONs again: what shows as read here comes from that
+  onRead: () => void;
+  reading: boolean;
 }) {
   const queue = useGstDownloads();
   // A quarterly filer files GSTR-1 (and gets a quarterly 2B) for June and
@@ -236,14 +241,20 @@ export function NextYearTab({
             {party
               ? "An outside party's GSTR-1 JSON is uploaded on the Returns tab (Upload returns); the 2B can be downloaded here."
               : "The client's files are saved in Compliance. The GSTR-1 JSON is asked for on the portal and collected in about 20 minutes (the bar at the bottom)."}{" "}
-            After downloading, press &quot;Read the JSONs again&quot; on the Rate-wise &amp; HSN tab.
+            Files downloaded here are read on their own a few seconds after they are saved; files uploaded by hand need &quot;Read the JSONs again&quot;.
           </p>
         </div>
-        {queue && (missing.b2.length > 0 || (!party && missing.g1.length > 0)) && (
-          <Button onClick={download}>
-            <Download className="mr-1 h-4 w-4" /> Download the missing files
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={onRead} disabled={reading}>
+            {reading ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-1 h-4 w-4" />}
+            {reading ? "Reading the JSONs…" : detail ? "Read the JSONs again" : "Read the JSONs"}
           </Button>
-        )}
+          {queue && (missing.b2.length > 0 || (!party && missing.g1.length > 0)) && (
+            <Button onClick={download} disabled={reading}>
+              <Download className="mr-1 h-4 w-4" /> Download the missing files
+            </Button>
+          )}
+        </div>
       </div>
 
       {!detail ? (
