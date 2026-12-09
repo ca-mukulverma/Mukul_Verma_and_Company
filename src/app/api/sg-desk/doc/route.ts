@@ -30,9 +30,9 @@ export async function POST(req: NextRequest) {
     const input = parsed.data;
     if (input.op === "put") {
       if (input.name === "settings" && !user.isAdmin) {
-        // Staff may change the Tally company only; firm details are Admin's
+        // Staff may change the Tally company and the month pack's emails only; firm details are Admin's
         const cur: any = (await readJson(key("settings.json")))?.data ?? {};
-        input.data = { ...cur, company: input.data?.company ?? cur.company, learn_days: input.data?.learn_days ?? cur.learn_days };
+        input.data = { ...cur, company: input.data?.company ?? cur.company, learn_days: input.data?.learn_days ?? cur.learn_days, pack: input.data?.pack ?? cur.pack };
       }
       if (JSON.stringify(input.data ?? null).length > 3_000_000) return bad("Too large");
       await writeJson(key(`${input.name}.json`), input.data, undefined);

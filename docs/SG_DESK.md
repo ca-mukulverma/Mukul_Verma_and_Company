@@ -34,6 +34,8 @@ All SG data is JSON in the portal's existing R2 bucket, under `sg-desk/`:
 | `sg-desk/batches/<id>.json` | One file brought in (GSTR-1 Excel or cash memo scan) with its bills |
 | `sg-desk/files/...` | The uploaded Excel / PDF |
 | `sg-desk/log/<yyyy-mm>.json` | Everything sent to Tally: who, when, Tally's answer |
+| `sg-desk/pack/<yyyy-mm>.json` | The month pack to the client: its files and every mail sent |
+| `sg-desk/pack/<yyyy-mm>/...` | The pack's files: HSN summary, sales register, Tally data zip |
 
 How saving works:
 
@@ -86,7 +88,10 @@ Python, in `src/lib/sg-desk/`:
 | File | What |
 |---|---|
 | `excel.ts` | GSTR-1 Excel (sheet with *Invoice Number* / *Invoice Value*, two heading rows, continuation rows), transport, `finalise` |
-| `hsn.ts` | HSN sheet reading, credit/cash HSN match, cash memo HSN rows, HSN working Excel |
+| `hsn.ts` | HSN sheet reading, credit/cash HSN match, cash memo HSN rows |
+| `gstr-hsn.ts` | The HSN summary as GSTR-1 Table 12 wants it (rules below), and its Excel |
+| `register.ts` | The columnar sales register from Tally's vouchers, and its Excel |
+| `pack.ts` | The month pack: files, mails, client's email |
 | `matcher.ts` | GSTIN check, party / item matching |
 | `learner.ts` | Learns SG's pattern from its vouchers (memo series, rate map, transport ledgers, receipts) |
 | `voucher.ts` | The plan (ledger lines) and the Tally XML: sales with GST registration, cash receipt, ledger, item |
@@ -131,6 +136,57 @@ on the bill by default).
 - Close names offered as choices show their % too.
 - The ledger's GSTIN in Tally is shown beside the bill's GSTIN, with a plain answer:
   matches, does NOT match, or one of them has none.
+
+## HSN summary for the return (GSTR-1 Table 12)
+
+Check & Post → **HSN summary (B2B + B2C)**, and the month pack. One Excel with
+the sheets `hsn(b2b)`, `hsn(b2c)` (the GST offline tool's layout) and `Check`.
+The rules (`src/lib/sg-desk/gstr-hsn.ts`):
+
+1. Two tables. B2B = bills to a GSTIN, B2C = all others. Cash memos go by the
+   memo's GSTIN. When the GSTR-1 Excel's HSN sheet is one table, each of its
+   lines is shared B2B / B2C by the credit bills' lines of that HSN and rate
+   (else by their value at that rate); the totals stay the sheet's.
+2. **One line per HSN + rate** in each table, whatever units or descriptions
+   the bills used. The description of the biggest part is kept.
+3. Units become GST UQC (Nos → NOS, Kg → KGS, Mtr → MTR ...); a unit not on
+   the GST list becomes OTH. When one HSN + rate was sold in more than one unit,
+   the line takes the unit with the most value and its quantity, and the other
+   quantity is listed to convert by hand.
+4. Services (HSN starting 99): UQC NA, quantity 0.
+5. HSN digits only, 4, 6 or 8 long. At least 4 digits in B2B (turnover up to
+   ₹5 crore), or 6 in both tables above ₹5 crore (Send to client → *SG's
+   turnover last year*).
+6. The rate must be a GST rate; tax about taxable × rate and CGST = SGST are
+   checked (points to look at).
+7. B2B and B2C totals are compared with their bills.
+
+Things that must be corrected before filing are shown in red; the rest are
+points to look at. Both are on the Check sheet too.
+
+## Month pack to the client (Send to client tab)
+
+When the month is complete from our side, SG gets three files:
+
+| File | How it is made |
+|---|---|
+| HSN summary (B2B + B2C) | From the month's bills, as above. Any computer. |
+| Columnar sales register | Read from Tally through the extension: one row per sales voucher (not cancelled / optional), one column per ledger (sales ledgers, then duties & taxes, then the rest), Gross Total, a total row. Tally PC. |
+| Tally data (zip) | SG's Tally company folder (e.g. `...\TallyPrime\data\10000`), zipped in Chrome. The folder is chosen once and remembered on that PC; Chrome asks for permission again after a restart. Tally PC. If Tally holds a file, close the company in Tally and try again. |
+
+- **Prepare all** makes the three, each one that can be made on that computer.
+  Each can also be made on its own, or replaced with **Choose a ready file**
+  (e.g. a register exported from Tally by hand).
+- The files are kept in R2, so the pack can be downloaded or mailed later from
+  any computer.
+- **Download all (zip)**: one zip with the three files.
+- **Mail to client**: from the firm's MVC mailbox (`BILLING_EMAIL_PASSWORD`),
+  to the address saved on the tab (copy-to optional), subject and text
+  editable. Files up to 18 MB together are attached; a larger one (usually the
+  Tally data) goes as a download link that works 7 days. Every mail is recorded
+  in the pack.
+- Staff can change the client's email and the HSN digit rule; firm details stay
+  Admin's.
 
 ## Working on SG's PC
 

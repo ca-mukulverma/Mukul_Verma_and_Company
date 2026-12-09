@@ -9,6 +9,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import * as D from "@/lib/sg-desk/desk";
+import * as G from "@/lib/sg-desk/gstr-hsn";
 import * as H from "@/lib/sg-desk/hsn";
 import type { Batch, Bill } from "@/lib/sg-desk/types";
 import { dmy, inr, monthName } from "@/lib/sg-desk/util";
@@ -152,7 +153,7 @@ export function CheckPostTab() {
               <ShieldCheck className="mr-1 h-4 w-4" /> Check against Tally
             </Button>
             <Button size="sm" variant="outline" onClick={() => setHsnOpen(true)}>
-              <FileSpreadsheet className="mr-1 h-4 w-4" /> HSN working
+              <FileSpreadsheet className="mr-1 h-4 w-4" /> HSN summary (B2B + B2C)
             </Button>
             <Button size="sm" variant="outline" disabled={!live} onClick={() => live && attempt(async () => download(await desk.batchXml(live.id), `SG_${live.kind}_${live.id}.xml`))}>
               <Download className="mr-1 h-4 w-4" /> Tally import file
@@ -244,7 +245,7 @@ function HsnDialog({ open, onOpenChange, months, month }: { open: boolean; onOpe
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-5xl">
         <DialogHeader>
-          <DialogTitle>HSN working for the GST return</DialogTitle>
+          <DialogTitle>HSN summary for GSTR-1 (Table 12, B2B and B2C)</DialogTitle>
         </DialogHeader>
         <div className="flex items-center gap-2 text-sm">
           Month
@@ -260,7 +261,7 @@ function HsnDialog({ open, onOpenChange, months, month }: { open: boolean; onOpe
               {w.ok ? "Bills and HSN match" : "Does not match yet"}
             </Badge>
           )}
-          <Button size="sm" className="ml-auto" disabled={!w?.rows.length} onClick={() => attempt(async () => download(await desk.hsnSave(mm), `HSN_${mm}.xlsx`), "Saved")}>
+          <Button size="sm" className="ml-auto" disabled={!w?.rows.length} onClick={() => attempt(async () => download(await desk.hsnSave(mm), `SG_HSN_B2B_B2C_${mm}.xlsx`), "Saved")}>
             <Download className="mr-1 h-4 w-4" /> Save Excel
           </Button>
         </div>
@@ -276,11 +277,26 @@ function HsnDialog({ open, onOpenChange, months, month }: { open: boolean; onOpe
                 </div>
               ))}
             {Object.keys(w.diff).length > 0 && <div className="text-destructive">{H.explain(w.diff, "bills", "HSN")}</div>}
+            {w.ret.problems.length > 0 && (
+              <div className="rounded border border-destructive p-2 text-destructive">
+                <div className="font-medium">To correct before filing</div>
+                {w.ret.problems.map((p, i) => (
+                  <div key={i}>{p}</div>
+                ))}
+              </div>
+            )}
+            {[...w.tieNotes, ...w.ret.notes].length > 0 && (
+              <details className="rounded border p-2 text-amber-700 dark:text-amber-300">
+                <summary>{w.tieNotes.length + w.ret.notes.length} point(s) to look at</summary>
+                {[...w.tieNotes, ...w.ret.notes].map((p, i) => (
+                  <div key={i}>{p}</div>
+                ))}
+              </details>
+            )}
             <div className="max-h-[55vh] overflow-auto">
               <table className="w-full text-xs">
                 <thead className="sticky top-0 bg-background text-left text-muted-foreground">
                   <tr>
-                    <th>Sheet</th>
                     <th>HSN</th>
                     <th>Description</th>
                     <th>UQC</th>
@@ -292,38 +308,49 @@ function HsnDialog({ open, onOpenChange, months, month }: { open: boolean; onOpe
                     <th className="text-right">SGST</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {w.rows.map((r: Record<string, number | string>, i: number) => (
-                    <tr key={i} className="border-t">
-                      <td>{r.kind}</td>
-                      <td>{r.hsn}</td>
-                      <td className="max-w-[14rem] truncate">{r.desc}</td>
-                      <td>{r.uqc}</td>
-                      <td className="text-right">{r.qty}</td>
-                      <td className="text-right">{r.rate}%</td>
-                      <td className="text-right">{f(Number(r.taxable))}</td>
-                      <td className="text-right">{f(Number(r.igst))}</td>
-                      <td className="text-right">{f(Number(r.cgst))}</td>
-                      <td className="text-right">{f(Number(r.sgst))}</td>
-                    </tr>
-                  ))}
-                  <tr className="border-t font-medium">
-                    <td colSpan={6}>Total HSN</td>
-                    {(["taxable", "igst", "cgst", "sgst"] as const).map((k) => (
-                      <td key={k} className="text-right">
-                        {f(w.hsn[k])}
-                      </td>
-                    ))}
-                  </tr>
-                  <tr className="font-medium">
-                    <td colSpan={6}>Total bills</td>
-                    {(["taxable", "igst", "cgst", "sgst"] as const).map((k) => (
-                      <td key={k} className="text-right">
-                        {f(w.sales[k])}
-                      </td>
-                    ))}
-                  </tr>
-                </tbody>
+                {G.KINDS.map((kind) => {
+                  const lines = w.ret[kind];
+                  const t = G.lineTotals(lines);
+                  const b = w.tie.find((x) => x.kind === kind)?.bills ?? {};
+                  return (
+                    <tbody key={kind}>
+                      <tr className="border-t bg-muted/50 font-medium">
+                        <td colSpan={9}>
+                          {G.KIND_NAMES[kind]} – {lines.length} line(s)
+                        </td>
+                      </tr>
+                      {lines.map((r, i) => (
+                        <tr key={i} className={cn("border-t", r.notes.length && "text-amber-700 dark:text-amber-300")} title={r.notes.join("; ")}>
+                          <td>{r.hsn || "—"}</td>
+                          <td className="max-w-[14rem] truncate">{r.desc}</td>
+                          <td>{r.uqc}</td>
+                          <td className="text-right">{r.qty}</td>
+                          <td className="text-right">{r.rate}%</td>
+                          <td className="text-right">{f(r.taxable)}</td>
+                          <td className="text-right">{f(r.igst)}</td>
+                          <td className="text-right">{f(r.cgst)}</td>
+                          <td className="text-right">{f(r.sgst)}</td>
+                        </tr>
+                      ))}
+                      <tr className="border-t font-medium">
+                        <td colSpan={5}>Total {kind.toUpperCase()} HSN</td>
+                        {(["taxable", "igst", "cgst", "sgst"] as const).map((k) => (
+                          <td key={k} className="text-right">
+                            {f(t[k])}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr className="font-medium text-muted-foreground">
+                        <td colSpan={5}>{kind.toUpperCase()} bills</td>
+                        {(["taxable", "igst", "cgst", "sgst"] as const).map((k) => (
+                          <td key={k} className="text-right">
+                            {f(b[k] ?? 0)}
+                          </td>
+                        ))}
+                      </tr>
+                    </tbody>
+                  );
+                })}
               </table>
             </div>
           </div>

@@ -11,12 +11,18 @@ import { CASH_MEMO_PROMPT, memoToBill, parseJsonReply } from "@/lib/sg-desk/cash
 import * as D from "@/lib/sg-desk/desk";
 import { finalise, gstr1Bills, readSheets } from "@/lib/sg-desk/excel";
 import * as H from "@/lib/sg-desk/hsn";
+import { HsnRules, returnXlsx } from "@/lib/sg-desk/gstr-hsn";
 import { learn } from "@/lib/sg-desk/learner";
+import { Pack, PackSlot, monthLong } from "@/lib/sg-desk/pack";
+import { buildRegister, registerXlsx, salesOnlyTypes } from "@/lib/sg-desk/register";
 import { gstinValid, norm, partyMemoryKeys, stateFromGstin } from "@/lib/sg-desk/matcher";
 import { TallyClient, TallyError, Voucher } from "@/lib/sg-desk/tally";
 import type { Batch, BatchSummary, Bill, LogEntry, Masters, Memory, Profile, Settings } from "@/lib/sg-desk/types";
 import { addDays, dmy, inr, r2, stampDmy, todayIso } from "@/lib/sg-desk/util";
 import * as V from "@/lib/sg-desk/voucher";
+import { tallyFolder, zipFolder } from "./tally-folder";
+
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 export const DeskError = D.DeskError;
 export const PROMPT = CASH_MEMO_PROMPT;
@@ -315,26 +321,100 @@ export class SgDesk {
     return D.creditHsnCheck(await this.batch(batchId));
   }
 
+  hsnRules(): HsnRules {
+    return { digits: this.settings.pack?.hsn_digits === 6 ? 6 : 4 };
+  }
+
   async hsnWorking(month: string) {
     const ids = D.batchesOfMonth(this.index, month);
     const all = await Promise.all(ids.map((b) => this.batch(b.id)));
     return D.hsnWorking(
       all.filter((b) => b.kind === "credit"),
-      all.filter((b) => b.kind === "cash")
+      all.filter((b) => b.kind === "cash"),
+      this.hsnRules()
     );
   }
 
+  // GSTR-1 Table 12: hsn(b2b), hsn(b2c) and a Check sheet in one Excel
   async hsnSave(month: string): Promise<Blob> {
     const w = await this.hsnWorking(month);
-    if (!w.rows.length) throw new D.DeskError("Nothing to save: no HSN lines yet.");
-    const src = w.credit.find((c) => c.batch.info?.hsn);
-    let bytes: ArrayBuffer | null = null;
-    if (src?.batch.info?.hsn_file) {
-      const res = await axios.get("/api/sg-desk/files", { params: { key: src.batch.info.hsn_file, as: "bytes" }, responseType: "arraybuffer" });
-      bytes = res.data;
+    if (!w.ret.b2b.length && !w.ret.b2c.length) throw new D.DeskError("Nothing to save: no HSN lines yet for this month.");
+    const out = await returnXlsx(w.ret, { firm: this.settings.seller.name || "S.G Industrial Traders", gstin: this.settings.seller.gstin, period: monthLong(month), tie: w.tie });
+    return new Blob([out], { type: XLSX });
+  }
+
+  // ── the month pack to the client ─────────────────────────────────────────
+
+  async pack(month: string): Promise<{ pack: Pack; links: Record<string, string>; mailReady: boolean }> {
+    return (await axios.get("/api/sg-desk/pack", { params: { month } })).data;
+  }
+
+  async packPut(month: string, slot: PackSlot, blob: Blob, name: string, progress: (m: string) => void = () => undefined): Promise<Pack> {
+    const { data } = await axios.post("/api/sg-desk/pack", { op: "upload", month, slot, name });
+    progress(`Saving ${name} (${(blob.size / 1024 / 1024).toFixed(1)} MB)`);
+    const up = await fetch(data.url, { method: "PUT", body: blob, headers: { "Content-Type": data.contentType } });
+    if (!up.ok) throw new D.DeskError(`${name} could not be saved (storage said ${up.status}). Try again.`);
+    return (await axios.post("/api/sg-desk/pack", { op: "done", month, slot, key: data.key, name })).data.pack;
+  }
+
+  async packRemove(month: string, slot: PackSlot): Promise<Pack> {
+    return (await axios.post("/api/sg-desk/pack", { op: "remove", month, slot })).data.pack;
+  }
+
+  async packHsn(month: string) {
+    return this.packPut(month, "hsn", await this.hsnSave(month), `SG_HSN_B2B_B2C_${month}.xlsx`);
+  }
+
+  // The month's sales vouchers from Tally, as the columnar register
+  async salesRegister(month: string, progress: (m: string) => void = () => undefined): Promise<Blob> {
+    const [y, m] = month.split("-").map(Number);
+    const from = `${month}-01`;
+    const to = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    const t = this.tally();
+    let vtypes = this.masters?.vtypes ?? [];
+    if (!vtypes.length) {
+      progress("Reading voucher types from Tally");
+      vtypes = await t.voucherTypes();
     }
-    const out = await H.saveXlsx(src?.batch.info?.hsn ?? null, bytes, w.rows);
-    return new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const types = salesOnlyTypes(vtypes);
+    if (!types.size) throw new D.DeskError("No sales voucher type found in Tally. Read everything from Tally first (Tally & Pattern).");
+    progress(`Reading sales vouchers of ${monthLong(month)} from Tally`);
+    const vouchers = await t.salesVouchers(from, to, types, progress);
+    if (!vouchers.length) throw new D.DeskError(`Tally has no sales vouchers in ${monthLong(month)} (company ${this.settings.company || "as open in Tally"}).`);
+    const reg = buildRegister(vouchers, this.masters);
+    return new Blob([await registerXlsx(reg, { company: this.settings.company || this.settings.seller.name, from, to })], { type: XLSX });
+  }
+
+  async packRegister(month: string, progress: (m: string) => void = () => undefined) {
+    return this.packPut(month, "register", await this.salesRegister(month, progress), `SG_Sales_Register_${month}.xlsx`, progress);
+  }
+
+  // The Tally company folder, zipped in the browser (the folder is chosen once
+  // and remembered on this computer)
+  async packTally(month: string, progress: (m: string) => void = () => undefined, pick = false, folder: any = null) {
+    const dir = folder ?? (await tallyFolder(pick));
+    const blob = await zipFolder(dir, progress);
+    return this.packPut(month, "tally", blob, `SG_Tally_${dir.name}_${month}.zip`, progress);
+  }
+
+  // Every file of the pack in one zip, for staff to keep or send themselves
+  async packZip(month: string, progress: (m: string) => void = () => undefined): Promise<Blob> {
+    const { pack, links } = await this.pack(month);
+    const JSZip = (await import("jszip")).default;
+    const zip = new JSZip();
+    for (const [slot, f] of Object.entries(pack.files)) {
+      if (!f) continue;
+      progress(`Getting ${f.name}`);
+      const res = await fetch(links[slot]);
+      if (!res.ok) throw new D.DeskError(`${f.name} could not be read back (${res.status}).`);
+      zip.file(f.name, await res.blob(), { compression: f.name.endsWith(".zip") ? "STORE" : "DEFLATE" });
+    }
+    progress("Making the zip");
+    return zip.generateAsync({ type: "blob" });
+  }
+
+  async packMail(month: string, mail: { to: string[]; cc: string[]; subject: string; text: string }) {
+    return (await axios.post("/api/sg-desk/pack", { op: "mail", month, ...mail })).data;
   }
 
   // ── Tally ───────────────────────────────────────────────────────────────

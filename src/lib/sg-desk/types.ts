@@ -3,6 +3,7 @@
 // Bills keep the desktop app's field names (snake_case) so the logic ports
 // one to one.
 export type { Tree } from "./tree";
+import type { PackSettings } from "./pack";
 
 export type Kind = "credit" | "cash";
 
@@ -156,6 +157,8 @@ export interface Settings {
   company: string;
   learn_days: number;
   seller: Seller;
+  // the month pack to the client: emails, HSN digits (docs/SG_DESK.md)
+  pack?: PackSettings;
 }
 
 export interface LogEntry {
