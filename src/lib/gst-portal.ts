@@ -95,7 +95,7 @@ export function isGstPortalLogin(title: string) {
 // for the GST portal)
 export const isGstLogin = (c: { kind: string; title: string }) => c.kind === "GST" || (c.kind === "OTHER" && isGstPortalLogin(c.title));
 
-export const fileKey = (f: Pick<PortalFileRow, "kind" | "month">) => `${f.kind}:${f.month}`;
+export const fileKey = (f: { kind: string; month: string }) => `${f.kind}:${f.month}`;
 
 // ── A filed GSTR-1 / GSTR-3B item's own files (the item popup and the sheet) ──
 
@@ -115,8 +115,8 @@ export function itemMonths(periodStart: string, frequency: string): string[] {
 // GSTR-1: its JSON and PDF (and a filed GSTR-1A's PDF) for the return month,
 // a quarter's last (the first two months' IFF are files of their own);
 // GSTR-3B: its PDF and every month's GSTR-2B of the period
-export function isItemFile(file: Pick<PortalFileRow, "kind" | "month">, kind: string, months: string[]): boolean {
-  if (kind === "GSTR1") return RETURN_OF[file.kind] === "GSTR1" && file.month === months[months.length - 1];
+export function isItemFile(file: { kind: string; month: string }, kind: string, months: string[]): boolean {
+  if (kind === "GSTR1") return RETURN_OF[file.kind as PortalFile] === "GSTR1" && file.month === months[months.length - 1];
   if (kind === "GSTR3B") return (file.kind === "GSTR3B_PDF" || file.kind === "GSTR2B_JSON") && months.includes(file.month);
   return false;
 }

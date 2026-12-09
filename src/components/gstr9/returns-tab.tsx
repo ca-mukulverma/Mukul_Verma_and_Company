@@ -16,6 +16,7 @@ import type { Gstr9JobDetail } from "@/lib/gstr9-server";
 import { cn } from "@/lib/utils";
 import { HeadsTd, HeadsTh } from "./cells";
 import { savePortalFiles, uploadGstr9File } from "./upload";
+import { YearDownloads } from "./year-downloads";
 
 // The year's returns, period by period (docs/GSTR9.md §6): which files are
 // there, the main figures, and how to get what is missing. A regular
@@ -195,10 +196,12 @@ export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onC
         </table>
       </div>
 
+      <YearDownloads job={job} onChanged={onChanged} />
+
       <div className="space-y-2 rounded-md border p-3">
         <div className="text-sm font-semibold">Files for the year</div>
         <p className="text-xs text-muted-foreground">
-          The portal&apos;s system-computed GSTR-9, table 8A, last year&apos;s filed GSTR-9 / 9C and anything else. Downloading these from the portal comes later: upload them for now.
+          The portal&apos;s system-computed GSTR-9, table 8A, last year&apos;s filed GSTR-9 / 9C and anything else. Download them from the portal above, or upload them here.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Select value={annualKind} onValueChange={(v) => setAnnualKind(v as Gstr9FileKind)}>

@@ -6,7 +6,8 @@ import { toast } from "sonner";
 import { Check, ChevronDown, ChevronUp, Clock, Download, KeyRound, Loader2, LogOut, PanelTop, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { fileKey, type PortalFile } from "@/lib/gst-portal";
+import { fileKey } from "@/lib/gst-portal";
+import { YEAR_PORTAL_FILES, type AnyPortalFile } from "@/lib/gst-read/working";
 import type { PortalSettings } from "@/lib/gst-portal-settings";
 import {
   canFetch,
@@ -40,12 +41,23 @@ import { apiError } from "./types";
 // browser asks first while it runs. GSTR-1 JSON is only asked for on a first
 // pass; the bar then offers to collect it once the portal has made it.
 
-export const KIND_LABELS: Record<PortalFile, string> = {
+export const KIND_LABELS: Record<AnyPortalFile, string> = {
   GSTR1_JSON: "GSTR-1 JSON",
   GSTR1_PDF: "GSTR-1 PDF",
   GSTR1A_PDF: "GSTR-1A PDF",
   GSTR3B_PDF: "GSTR-3B PDF",
   GSTR2B_JSON: "GSTR-2B JSON",
+  R9_SYSTEM_PDF: "GSTR-9 system-computed PDF",
+  R9_TABLE_8A: "GSTR-9 Table 8A",
+  R9_FILED_PDF: "Filed GSTR-9",
+};
+
+// A year file's row says the financial year, not a month
+const YEAR_FILES: readonly string[] = YEAR_PORTAL_FILES;
+const rowLabel = (kind: AnyPortalFile, month: string) => {
+  if (!YEAR_FILES.includes(kind)) return `${KIND_LABELS[kind]} ${monthText(month)}`;
+  const end = Number(month.slice(0, 4));
+  return `${KIND_LABELS[kind]} FY ${end - 1}-${String(end % 100).padStart(2, "0")}`;
 };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -56,7 +68,7 @@ const timeText = (at: number) => new Date(at).toLocaleTimeString("en-IN", { hour
 type FetchState = "waiting" | "fetching" | "saving" | "saved" | "check" | "downloaded" | "not-filed" | "not-available" | "requested" | "pending" | "not-taught" | "skipped" | "error";
 
 export interface FetchRow {
-  kind: PortalFile;
+  kind: AnyPortalFile;
   month: string;
   label: string;
   state: FetchState;
@@ -94,7 +106,7 @@ const BUSY_ROW: FetchState[] = ["waiting", "fetching", "saving"];
 // GSTR-1 JSON first (it is asked for and collected later), then the files
 // that stay on the Returns Dashboard (GSTR-3B PDF), then those that open
 // another page (GSTR-1 PDF, GSTR-2B): fewer page changes. Oldest first.
-const PORTAL_FILE_ORDER: PortalFile[] = ["GSTR1_JSON", "GSTR3B_PDF", "GSTR1_PDF", "GSTR1A_PDF", "GSTR2B_JSON"];
+const PORTAL_FILE_ORDER: AnyPortalFile[] = ["GSTR1_JSON", "GSTR3B_PDF", "GSTR1_PDF", "GSTR1A_PDF", "GSTR2B_JSON", "R9_FILED_PDF", "R9_SYSTEM_PDF", "R9_TABLE_8A"];
 const fetchOrder = (f: Pick<FetchRow, "kind" | "month">) => `${PORTAL_FILE_ORDER.indexOf(f.kind)}|${f.month}`;
 
 // ─── GSTR-1 JSON asked for on the portal, to collect later ──────────────────
@@ -165,8 +177,12 @@ export interface DownloadJob {
 // A party that is not a client (GSTR 9 & 9C): its own login route, and its
 // own place to save the files fetched
 export interface DownloadTarget {
-  loginUrl: string;
-  save: (files: File[]) => Promise<PortalSaved[] | null>;
+  // Left out: the client's own login
+  loginUrl?: string;
+  // The file asked for comes with them (a GSTR-9's year files are kept by kind)
+  save: (files: File[], asked: { kind: AnyPortalFile; month: string }) => Promise<PortalSaved[] | null>;
+  // Jobs of a client are merged only with the same key (or none)
+  key?: string;
 }
 
 export const jobActive = (j: DownloadJob) => j.state !== "done" && j.state !== "failed";
@@ -176,7 +192,7 @@ interface Enqueue {
   clientName: string;
   gstin: string;
   // None: only log in, to work in the portal by hand
-  files: { kind: PortalFile; month: string }[];
+  files: { kind: AnyPortalFile; month: string }[];
   target?: DownloadTarget;
 }
 
@@ -376,7 +392,7 @@ export function GstDownloadProvider({ workTypes, children }: { workTypes: WorkTy
           const fetched = (got.files ?? []).map((x, i) => toFile(x, `${f.kind}_${job.gstin}_${period}${(got.files?.length ?? 0) > 1 ? `_${i + 1}` : ""}`));
           patchRow(runId, key, { state: "saving", message: null });
           saves.push(
-            (job.target ? job.target.save(fetched) : save(job.clientId, fetched, party)).then(
+            (job.target ? job.target.save(fetched, { kind: f.kind, month: f.month }) : save(job.clientId, fetched, party)).then(
               (placed) => {
                 const held = placed?.filter((p) => !p.ok) ?? [];
                 patchRow(
@@ -489,10 +505,10 @@ export function GstDownloadProvider({ workTypes, children }: { workTypes: WorkTy
       }
     }
     const rows: FetchRow[] = files
-      .map((f) => ({ kind: f.kind, month: f.month, label: `${KIND_LABELS[f.kind]} ${monthText(f.month)}`, state: "waiting" as const, message: null }))
+      .map((f) => ({ kind: f.kind, month: f.month, label: rowLabel(f.kind, f.month), state: "waiting" as const, message: null }))
       .sort((a, b) => fetchOrder(a).localeCompare(fetchOrder(b)));
     // Added to this client's job that hasn't started yet
-    const waiting = jobsRef.current.find((j) => j.state === "queued" && j.clientId === clientId);
+    const waiting = jobsRef.current.find((j) => j.state === "queued" && j.clientId === clientId && j.target?.key === target?.key);
     if (waiting && rows.length) {
       const have = new Set(waiting.rows.map(fileKey));
       const merged = [...waiting.rows, ...rows.filter((r) => !have.has(fileKey(r)))].sort((a, b) => fetchOrder(a).localeCompare(fetchOrder(b)));

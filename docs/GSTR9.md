@@ -213,6 +213,27 @@ Upload slots on the job, each optional:
   (yearly document, FY 2024);
 - anything else (notices, the client's own working).
 
+### 6.6 The year's GSTR-9 files from the portal
+
+Returns tab → **From the GST portal: the year's GSTR-9 files**: this year's
+system-computed GSTR-9 PDF and Table 8A file, and last year's GSTR-9 as
+filed, ticked when not saved yet. They go through the same GST download
+queue and login as the monthly returns (`R9_SYSTEM_PDF`, `R9_TABLE_8A`,
+`R9_FILED_PDF` in `YEAR_PORTAL_FILES`, asked with the financial year's March
+as their month) and are kept on the job under their kind (system PDF,
+TABLE_8A, PREV_R9_PDF). Last year's comes only if the portal's GSTR-9 box
+says Filed (else "Not filed on the portal"). A newer Table 8A than the one
+read lights up **Read the newer file** on the GSTR-9 tab.
+
+The portal steps for these three are **not taught yet**: until the admin has
+recorded them on the real portal (Chrome Recorder after login + a sanitised
+HAR, as in stage 0 of docs/GST_PORTAL_EXTENSION_PLAN.md), each comes back as
+"Download by hand" and is uploaded under Files for the year. The recipes
+then go in `src/lib/gst-portal-settings.ts` (tile `GSTR9`); the extension
+needs to learn an annual period (financial year only) and, inside the
+GSTR-9 box only, the button that opens the GSTR-9 page, which today's
+never-click list refuses.
+
 ## 7. The working
 
 The page follows the firm's Excel working sheet for sheet, so it looks

@@ -107,6 +107,13 @@ export interface Issue {
 export const PORTAL_FILES = ["GSTR1_JSON", "GSTR1_PDF", "GSTR1A_PDF", "GSTR3B_PDF", "GSTR2B_JSON"] as const;
 export type PortalFile = (typeof PORTAL_FILES)[number];
 
+// The year's GSTR-9 files on the portal (docs/GSTR9.md): fetched for a
+// GSTR-9, not part of a month's files. Their "month" is the financial year's
+// March ("2026-03" for FY 2025-26), so the extension picks that year.
+export const YEAR_PORTAL_FILES = ["R9_SYSTEM_PDF", "R9_TABLE_8A", "R9_FILED_PDF"] as const;
+export type YearPortalFile = (typeof YEAR_PORTAL_FILES)[number];
+export type AnyPortalFile = PortalFile | YearPortalFile;
+
 // One saved document behind a file (a GSTR-2B summary and its parts, every
 // GSTR-1 JSON part or re-download), newest first
 export interface FileDoc {
