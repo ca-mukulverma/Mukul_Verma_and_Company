@@ -21,7 +21,6 @@ import {
   Tabs,
   Text,
   copyText,
-  inr,
   pickFiles,
   upload,
   useDesk,

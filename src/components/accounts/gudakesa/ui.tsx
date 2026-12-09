@@ -40,6 +40,8 @@ export const CSS = `
 .gk-btn.danger { color: ${BAD}; }
 .gk-in { background: white; border: 1px solid #CBD5E1; border-radius: 7px; padding: 5px 8px; font-size: 13.5px; font-family: inherit; }
 .gk-in:focus { outline: none; border: 1.5px solid ${ACCENT}; }
+.gk-cell { background: white; border: 1px solid transparent; border-radius: 4px; padding: 3px 5px; font-size: 13px; font-family: inherit; box-sizing: border-box; }
+.gk-cell:focus { outline: none; border: 1.5px solid ${ACCENT}; }
 .gk-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .gk-stretch { flex: 1; }
 .gk-tablewrap { background: white; border: 1px solid #E3E8F0; border-radius: 10px; overflow: auto; min-height: 120px; }
@@ -72,7 +74,9 @@ export function inr(v: unknown): string {
   const n = Number(v ?? 0);
   if (!isFinite(n)) return String(v);
   const neg = n < 0;
-  let [whole, frac] = Math.abs(n).toFixed(2).split(".");
+  const parts = Math.abs(n).toFixed(2).split(".");
+  let whole = parts[0];
+  const frac = parts[1];
   if (whole.length > 3) {
     let head = whole.slice(0, -3);
     const tail = whole.slice(-3);
@@ -606,9 +610,15 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): [T | null, (
     let gone = false;
     setBusy(true);
     fn().then(
-      (r) => !gone && setV(r),
-      (e) => !gone && info("Problem", String((e as Error)?.message ?? e))
-    ).finally(() => !gone && setBusy(false));
+      (r) => {
+        if (!gone) setV(r);
+      },
+      (e) => {
+        if (!gone) info("Problem", String((e as Error)?.message ?? e));
+      }
+    ).finally(() => {
+      if (!gone) setBusy(false);
+    });
     return () => {
       gone = true;
     };

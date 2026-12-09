@@ -42,7 +42,7 @@ export class GkEngine {
     });
   }
 
-  private async message(m: { type: string; id?: number; text?: string; kind?: string; payload?: Record<string, unknown> } & Partial<Done>) {
+  private async message(m: { type: string; id?: number; text?: string; kind?: string; payload?: Record<string, unknown> } & Partial<Omit<Done, "type">>) {
     if (m.type === "progress") return this.onProgress(m.text ?? "");
     if (m.type === "done" && m.id) {
       const w = this.waiting.get(m.id);

@@ -444,6 +444,7 @@ def reprint(db, rid: int) -> str | None:
     st = db.settings()
     tmp = dict(src)
     tmp["status"] = "DRAFT"
+    tmp["bill_date"] = r["date"]                 # worked out on the posted date (GST rate of that day)
     if r["source_table"] == "orders":
         c = db.one("SELECT * FROM customers WHERE ledger=?", (src["customer"],))
         inv = B.order_invoice(tmp, c, st)
@@ -452,8 +453,6 @@ def reprint(db, rid: int) -> str | None:
         c = db.one("SELECT * FROM customers WHERE ledger=?", (res["customer"],))
         inv = B.resource_invoice(tmp, res, c, st)
     inv.number = r["number"]
-    inv.date = dt.date.fromisoformat(r["date"])
-    B.compute(inv, st.get("State Code") or "08")
     from . import pdfinv
     pdfinv.render(inv, st, r["pdf_path"], db.stamp)
     return r["pdf_path"]
@@ -879,7 +878,7 @@ def run_mis(db, d1: str, d2: str, progress=None) -> dict:
 
 
 # ------------------------------------------------------------------ Masters (EditGrid)
-MASTER_TABLES = {"customers": "ledger", "resources": "active DESC, name", "bank_accounts": "id", "bank_rules": "keyword",
+MASTER_TABLES = {"employees": "active DESC, code", "customers": "ledger", "resources": "active DESC, name", "bank_accounts": "id", "bank_rules": "keyword",
                  "vendor_tds": "confirmed, ledger", "recurring_bills": "active DESC, customer"}
 
 
@@ -1003,3 +1002,336 @@ def send_support(db, note: str, progress=None) -> str:
 # ------------------------------------------------------------------ Activity log (LogPage)
 def log_rows(db) -> list[dict]:
     return db.q("SELECT * FROM log ORDER BY id DESC LIMIT 2000")
+
+
+# ------------------------------------------------------------------ Suspense (gk/ui/automation_pages.py SuspensePage)
+SUSPENSE_FILTERS = {"Open": None, "Ask client": ("ASK",), "Answered": ("ANSWERED",), "Cleared": ("CLEARED",),
+                    "Explained": ("EXPLAINED",), "All": None}
+
+
+def suspense_list(db, flt: str = "Open") -> dict:
+    from . import suspense as SU
+    f = SU.OPEN if flt == "Open" else SUSPENSE_FILTERS.get(flt)
+    a = SU.ageing(db)
+    return {"rows": SU.items(db, f), "open": list(SU.OPEN),
+            "ageing": "Open:  " + "   ".join(f"{k} days: {n} (₹ {B.inr(s)})" for k, (n, s) in a.items()),
+            "test": S.is_test_copy(db)}
+
+
+def suspense_message(db, progress=None) -> dict | None:
+    from . import suspense as SU
+    f = SU.ask_files(db, force=True)
+    if not f:
+        return None
+    how = ("It has the PHONE LINK - the client taps it, chooses, presses Send." if f.get("link") else
+           "No phone link (the Desk is not connected to the MV Company app) - attach the Excel.")
+    return {"text": f["text"], "xlsx": f["xlsx"],
+            "info": f"Message copied - paste it in the Gudakesa group. {how}\n\nThe Excel (to attach if needed) is "
+                    f"downloaded to this computer.\n\n{f['text'][:700]}"}
+
+
+def suspense_from_tally(db, progress=None) -> int:
+    from . import suspense as SU
+    a, _ = B.fy_bounds(dt.date.today())
+    _, _, tables = S._pull(db, dt.date(a.year - 1, 4, 1), dt.date.today(), progress)
+    return SU.import_tally_suspense(db, tables)
+
+
+def suspense_set_ledger(db, item_id: int, ledger: str) -> None:
+    from . import suspense as SU
+    r = db.one("SELECT status FROM suspense_items WHERE id=?", (item_id,))
+    if r and r["status"] != "CLEARED":
+        db.update("suspense_items", item_id, {"ledger": ledger,
+                                              "status": "ANSWERED" if r["status"] in SU.OPEN else r["status"]})
+
+
+def suspense_clear(db, ids: list[int], progress=None) -> list[list]:
+    from . import suspense as SU
+    return [[x["ok"], x["msg"]] for x in SU.clear(db, ids, progress=progress)]
+
+
+# ------------------------------------------------------------------ Daily check (ChecksPage)
+def checks_list(db, flt: str = "Open") -> dict:
+    from . import checks as CK
+    if flt == "Open":
+        rows = CK.open_list(db)
+    else:
+        rows = db.q("SELECT * FROM exceptions ORDER BY day DESC, id DESC LIMIT 2000")
+        for r in rows:
+            r["what"] = CK.LABELS.get(r["check_key"], r["check_key"])
+            r["level"] = "red" if r["check_key"] in CK.RED else "yellow"
+    s = CK.summary(db)
+    return {"rows": rows, "state": f"Last day checked: {s['last_day'] or 'never'}   •   open {s['open']}, red {s['red']}"}
+
+
+def run_check(db, day: str | None = None, progress=None) -> str:
+    from . import checks as CK
+    r = S.run_daily_check(db, [_d(day)] if day else None, progress=progress)
+    return "New: " + (", ".join(f"{CK.LABELS.get(k, k)}: {n}" for k, n in (r or {}).items()) or "nothing")
+
+
+# ------------------------------------------------------------------ Month close (ClosePage)
+def close_months() -> list[list[str]]:
+    t = dt.date.today().replace(day=1)
+    out = []
+    m = t
+    for _ in range(12):
+        m = (m - dt.timedelta(days=1)).replace(day=1)
+        out.append([m.strftime("%Y-%m"), m.strftime("%B %Y")])
+    return out
+
+
+def close_view(db, ym: str) -> dict:
+    from . import close as CL
+    r = CL.row(db, ym)
+    items = [{"ok": "✔" if i["ok"] else "✖", "text": i["text"] + ("  (tick)" if i["manual"] else ""),
+              "detail": i["detail"], "by": "", "key": i["key"], "manual": i["manual"], "_ok": i["ok"]}
+             for i in CL.checklist(db, ym)]
+    if r["status"] == "CLOSED":
+        state, closed = f"CLOSED by {r['closed_by']} on {(r['closed_at'] or '')[:16]}", True
+    else:
+        state, closed = "Open" + (f" (reopened: {r.get('reason')})" if r["status"] == "REOPENED" else ""), False
+    return {"items": items, "state": state, "closed": closed}
+
+
+def close_month(db, ym: str, progress=None) -> str:
+    from . import close as CL
+    from .db import is_reviewer
+    if not is_reviewer():
+        raise PermissionError("Only a reviewer or Admin can close a month.")
+    return CL.close_month(db, ym, progress=progress)
+
+
+def reopen_month(db, ym: str, reason: str) -> None:
+    from . import close as CL
+    from .db import is_admin
+    if not is_admin():
+        raise PermissionError("Only Admin (MV) can reopen a closed month.")
+    CL.reopen(db, ym, reason)
+
+
+# ------------------------------------------------------------------ WhatsApp inbox (InboxPage)
+def inbox(db, waiting: bool = True) -> dict:
+    from . import intake as IN
+    return {"rows": IN.listing(db, waiting), "kinds": IN.KINDS,
+            "state": f"Last collected: {db.settings().get('_intake_last') or 'never'}"}
+
+
+def inbox_fetch(db, progress=None) -> str:
+    from . import intake as IN
+    r = IN.fetch(db, progress=progress)
+    return f"{r['received']} new, {r['used']} used automatically."
+
+
+# ------------------------------------------------------------------ Payroll (gk/ui/payroll_page.py)
+RUN_COLS = [("code", "Code", 55, False), ("name", "Name", 140, False), ("days_in_month", "Days", 42, False),
+            ("gross_fixed", "Monthly salary", 95, False),
+            ("lop", "LOP days", 65, True), ("arrears", "Arrears", 75, True), ("bonus", "Bonus", 75, True),
+            ("advance", "Advance recovery", 100, True), ("other_ded", "Other deduction", 95, True),
+            ("pt_override", "PT (own figure)", 95, True), ("tds_override", "TDS (own figure)", 105, True),
+            ("paid_days", "Paid days", 65, False), ("gross", "Gross", 90, False), ("ee_pf", "PF", 65, False),
+            ("ee_esic", "ESIC", 55, False), ("pt", "PT", 50, False), ("tds_suggested", "TDS suggested", 90, False),
+            ("tds", "TDS", 70, False), ("net", "Net pay", 95, False), ("notes", "Notes", 420, False)]
+
+
+def payroll_months(db) -> list[str]:
+    ms = [r["month"] for r in db.q("SELECT month FROM payroll_runs ORDER BY month DESC")]
+    today = dt.date.today()
+    last = (today.replace(day=1) - dt.timedelta(days=1)).strftime("%Y-%m")
+    for m in (today.strftime("%Y-%m"), last):
+        if m not in ms:
+            ms.append(m)
+    return sorted(set(ms), reverse=True)
+
+
+def payroll_view(db, month: str) -> dict:
+    from . import payroll as P
+    run = db.one("SELECT * FROM payroll_runs WHERE month=?", ((month or "").strip(),))
+    rows = S.payroll_rows(db, run["id"]) if run else []
+    lines = [{**l, "code": e["code"], "name": e["name"], "gross_fixed": P.fixed_gross(e)} for e, l in rows]
+    if not run:
+        state, level = "Not started", "amber"
+    elif run["status"] == "POSTED":
+        state, level = f"✔ POSTED to Tally {(run['posted_at'] or '')[:16]} by {run['posted_by']}", "green"
+    else:
+        state, level = "DRAFT - not posted yet", "amber"
+    summ = ""
+    if rows:
+        t = P.totals([l for _, l in rows])
+        admin = P.pf_admin(db, [l for _, l in rows], run["month"])
+        summ = (f"{len(rows)} employees   •   Gross ₹ {B.inr(t['gross'])}   •   Net pay ₹ {B.inr(t['net'])}"
+                f"   •   PF challan ₹ {B.inr(t['ee_pf'] + t['er_epf'] + t['er_eps'] + t['edli'] + admin)}"
+                f"   •   ESIC ₹ {B.inr(t['ee_esic'] + t['er_esic'])}   •   TDS ₹ {B.inr(t['tds'])}")
+    elif run:
+        summ = "No employees in this month yet."
+    return {"run": run, "lines": lines, "state": state, "level": level, "summary": summ,
+            "posted": bool(run and run["status"] == "POSTED"),
+            "cols": [list(c) for c in RUN_COLS]}
+
+
+def payroll_start(db, month: str) -> int:
+    return S.start_payroll(db, month.strip())
+
+
+def payroll_save(db, month: str, inputs: list[list]) -> list[dict]:
+    """RunTab.save: [[line id, {lop, arrears, ...}], ...] -> problems found by the recalculation."""
+    run = db.one("SELECT * FROM payroll_runs WHERE month=?", (month.strip(),))
+    if not run:
+        raise ValueError("Press 'Start' first.")
+    if run["status"] == "POSTED":
+        raise ValueError("This month is already posted to Tally and cannot be changed.")
+    edit = [k for k, _, _, e in RUN_COLS if e]
+    for lid, upd in inputs:
+        clean = {}
+        for k in edit:
+            t = str(upd.get(k) if upd.get(k) is not None else "").replace(",", "").strip()
+            try:
+                clean[k] = (float(t) if t else None) if k in ("tds_override", "pt_override") else (float(t) if t else 0)
+            except ValueError:
+                raise ValueError(f"Please check the numbers typed: '{t}'")
+        db.update("payroll_lines", int(lid), clean)
+    return S.recalc_payroll(db, run["id"])
+
+
+def payroll_files(db, month: str, which: list[str], progress=None) -> list[str]:
+    """The files to download: payslips come as one zip."""
+    import zipfile
+    run = db.one("SELECT * FROM payroll_runs WHERE month=?", (month.strip(),))
+    out = S.payroll_files(db, run["id"], tuple(which))
+    paths = [out[k] for k in ("register", "ecr", "esic") if k in out]
+    if "payslips" in out:
+        z = os.path.join(db.data_dir, "outbox", "Payslips", f"Payslips_{run['month']}.zip")
+        with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
+            for p in out["payslips"]:
+                zf.write(p, os.path.basename(p))
+        paths.append(z)
+    return paths
+
+
+def salary_ledgers_text(rows: list[dict]) -> str:
+    return "\n".join(f"{'✔' if r['status'] != 'MISSING' else '✖'}  {r['code']} {r['name']}: "
+                     f"{r['ledger'] or 'no ledger in Tally - use Create missing'}" for r in rows) or "No active employees."
+
+
+def find_salary_ledgers(db, progress=None) -> str:
+    return salary_ledgers_text(S.propose_employee_ledgers(db, progress=progress))
+
+
+# ------------------------------------------------------------------ Rules (gk/ui/rules_page.py)
+SRC_WORDS = {"built-in": "Built into the app", "central": "From MVC Control Centre", "local": "Changed in this office"}
+
+
+def _show_rule(v) -> str:
+    if isinstance(v, list):
+        if v and isinstance(v[0], list) and len(v[0]) == 2 and any(isinstance(x, str) for r in v for x in r):
+            return ";  ".join(f"{a}: {b}" for a, b in v)
+        if v and isinstance(v[0], list) and len(v[0]) == 2:
+            out, low = [], 0
+            for up, rate in v:
+                out.append(f"{low:,}–{up:,}: {rate}%" if up is not None else f"above {low:,}: {rate}%")
+                low = up or low
+            return ";  ".join(out)
+        if v and isinstance(v[0], list):
+            return ";  ".join(f"from {a:,}: {b}/month (Feb {c})" for a, b, c in v)
+        return "none" if not v else json.dumps(v)
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return f"{v:,}" if abs(v) >= 1000 else f"{v:g}"
+    return str(v)
+
+
+def rules_view(db, on: str, q: str = "") -> dict:
+    from . import rules as R
+    q = (q or "").strip().lower()
+    out = []
+    for r in R.in_force(db, on):
+        r["shown"] = _show_rule(json.loads(r["value"]))
+        r["src"] = SRC_WORDS.get(r["source"], r["source"])
+        if r["source"] == "local" and r.get("changed_by"):
+            r["src"] += f" ({r['changed_by']})"
+        if not q or q in f"{r['key']} {r.get('label')} {r['shown']}".lower():
+            out.append(r)
+    last = db.settings().get("_central_last_pull")
+    return {"rows": out, "central": f"Last update from MVC Control Centre: {last}" if last else
+            "Not connected to MVC Control Centre yet"}
+
+
+def rule_head(r: dict) -> str:
+    return (f"Rule {r['key']}   •   now {_show_rule(json.loads(r['value']))} {r.get('unit') or ''}   •   "
+            f"{SRC_WORDS.get(r['source'], r['source'])}")
+
+
+def rule_change(db, key: str, value_text: str, eff: str, note: str) -> None:
+    from . import rules as R
+    try:
+        value = json.loads(value_text.strip())
+    except ValueError:
+        raise ValueError("The value is not in the right format. Example: 12   or   [[400000, 0], [800000, 5]]")
+    if not note.strip():
+        raise ValueError("Please write the reason for the change.")
+    R.set_local(db, key, value, eff, note.strip(), user_name())
+    db.log("RULE", f"{key} = {json.dumps(value)} from {eff} (local): {note}")
+
+
+def rule_undo(db, rid: int, key: str) -> None:
+    from . import rules as R
+    R.remove_local(db, rid)
+    db.log("RULE", f"office change to {key} removed")
+
+
+def rule_history(db, key: str) -> str:
+    hist = db.q("SELECT * FROM rules WHERE key=? ORDER BY effective_from DESC, source", (key,))
+    return "\n".join(f"{h['effective_from']}   {_show_rule(json.loads(h['value']))}   "
+                     f"[{SRC_WORDS.get(h['source'], h['source'])}{', ' + h['changed_by'] if h.get('changed_by') else ''}]"
+                     f"   {h.get('notes') or ''}" for h in hist)
+
+
+# ------------------------------------------------------------------ Users & admin (gk/ui/admin_page.py)
+# In the portal the people and their level (Staff / Reviewer) are given by the Admin in Accounts; the sign-in is
+# the portal's own. The admin screen keeps the data editor and 'Clear trial data'.
+def _admin():
+    from .db import is_admin
+    if not is_admin():
+        raise PermissionError("Admin only.")
+
+
+def admin_tables(db) -> list[str]:
+    from . import auth as A
+    _admin()
+    return A.tables(db)
+
+
+def admin_table(db, name: str) -> dict:
+    from . import auth as A
+    _admin()
+    cols, rows = A.table_rows(db, name)
+    hidden = sorted(A.EDITABLE_EXCLUDE.get(name, set()))
+    for r in rows:
+        for c in hidden:
+            r[c] = "(hidden)"
+    return {"cols": cols, "rows": rows, "hidden": hidden}
+
+
+def admin_save_cell(db, name: str, rowid: int, col: str, value: str) -> None:
+    from . import auth as A
+    _admin()
+    A.save_cell(db, name, rowid, col, value)
+
+
+def admin_delete_row(db, name: str, rowid: int) -> None:
+    from . import auth as A
+    _admin()
+    A.delete_row(db, name, rowid)
+
+
+def fresh_counts(db) -> str:
+    from . import fresh
+    _admin()
+    return ", ".join(f"{k.replace('_', ' ')} {n}" for k, n in fresh.counts(db).items() if n)
+
+
+def fresh_clear(db, employees: bool, desk_memory: bool) -> list[list]:
+    from . import fresh
+    _admin()
+    r = fresh.clear(db, employees=employees, desk_memory=desk_memory)
+    return ([[True, f"Backup: {r['backup']}"]] + ([[True, f"Trial files moved to: {r['files']}"]] if r["files"] else [])
+            + [[True, "The Desk is ready for real work."]])

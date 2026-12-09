@@ -300,11 +300,13 @@ function Window({ engine, me, text, settings, setSettings }: { engine: GkEngine;
         </div>
         <div style={{ flex: 1, overflow: "auto" }}>{P ? <P key={`${page}-${n}`} /> : null}</div>
       </div>
-      {modals.map((m) => (
-        <React.Fragment key={m.id}>{m.node}</React.Fragment>
-      ))}
+      <div className="gk">
+        {modals.map((m) => (
+          <React.Fragment key={m.id}>{m.node}</React.Fragment>
+        ))}
+      </div>
       {busy && (
-        <div className="gk-modal-bg" style={{ zIndex: 80 }}>
+        <div className="gk-modal-bg gk" style={{ zIndex: 80 }}>
           <div className="gk-card" style={{ minWidth: 420, maxWidth: 640 }}>
             <h2 className="gk-h2">Please wait</h2>
             <div>{progress || tw(busy)}</div>
@@ -315,7 +317,7 @@ function Window({ engine, me, text, settings, setSettings }: { engine: GkEngine;
           </div>
         </div>
       )}
-      {toastText && <div className="gk-toast">{toastText}</div>}
+      {toastText && <div className="gk gk-toast">{toastText}</div>}
     </DeskContext.Provider>
   );
 }

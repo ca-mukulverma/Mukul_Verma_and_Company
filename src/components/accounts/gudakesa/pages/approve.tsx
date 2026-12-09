@@ -102,8 +102,8 @@ export function ApprovePage() {
             <Btn text="Post selected to Tally" kind="good" onClick={post} />
           </Row>
         </div>
-        <div style={{ flex: 5, minWidth: 380, display: "flex" }}>
-          <PdfPreview path={pdf} />
+        <div style={{ flex: 5, minWidth: 320, display: "flex" }}>
+          <PdfPreview path={pdf} minWidth={0} />
         </div>
       </div>
     </Page>
@@ -180,8 +180,8 @@ export function OutboxPage() {
             <Btn text="Re-print PDF" onClick={reprint} />
           </Row>
         </div>
-        <div style={{ flex: 5, minWidth: 380, display: "flex" }}>
-          <PdfPreview key={pdfKey} path={pdf} />
+        <div style={{ flex: 5, minWidth: 320, display: "flex" }}>
+          <PdfPreview key={pdfKey} path={pdf} minWidth={0} />
         </div>
       </div>
     </Page>

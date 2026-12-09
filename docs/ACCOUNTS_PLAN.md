@@ -1,6 +1,10 @@
 # Accounts section and Gudakesa Desk in the portal: plan
 
-Status: **plan approved by MV on 9-Dec-2026. Nothing built yet.**
+Status: **plan approved by MV on 9-Dec-2026. Built the same day (all stages at once, MV: "Code everything at
+once"). What was actually built, and how to run and test it: `docs/ACCOUNTS.md`.** Two changes from this plan:
+(1) the engine is **not** rewritten in TypeScript: the desktop app's own Python runs unchanged in the browser
+(Pyodide), so section 5.4 is replaced by ACCOUNTS.md section 2; (2) **no parallel month** (section 8): Gudakesa
+has not started on the desktop app, so work starts directly on the web desk.
 Covers: (A) a new **Accounts** section in the MVC portal for clients whose books MVC keeps,
 (B) moving **SG Desk** into it, (C) rebuilding **Gudakesa Desk** (the Windows app, repo
 `ca-mukulverma/gudakesa-desk`, version 1.4.1) inside the portal, screen for screen.
@@ -406,6 +410,9 @@ same md → docx tool used for Gudakesa Desk).
 ---
 
 ## 8. Parallel month and retiring the desktop app
+
+**Dropped (9-Dec-2026):** MV has not started using the desktop app for Gudakesa, so the web desk is used from
+day one. The steps below are kept only for reference.
 
 1. For one month, the daily work is done in the web desk and also in the desktop app, but **posted to Tally
    from one of them only** (the web desk). The desktop app runs in "check only" mode, with no Post clicks.
