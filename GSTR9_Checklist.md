@@ -21,4 +21,14 @@
 
 ---
 
-## Point 2: *(awaiting details)*
+## Point 2: Pre-filled GSTR-9 and previously filed GSTR-9
+
+| # | Item | Download from (GST portal) | Upload to (our system) | Checks staff must do | Done ✓ / Remarks |
+|---|---|---|---|---|---|
+| 2.1 | Pre-filled GSTR-9 (system computed) | GST portal → Login → **Services → Returns → Annual Return** → select FY → **GSTR-9: Prepare Online** → answer the questionnaire → **Download GSTR-9 System Computed Summary (PDF)** and/or **Download JSON** | **Return tab → GSTR-9 → Pre-filled option** | Correct GSTIN and FY. The file opens or imports without error. Download date is noted (the pre-filled data changes if any return or amendment is filed later). | |
+| 2.2 | Previously filed GSTR-9 *(only if one exists)* | GST portal → **Services → Returns → Annual Return** → select FY → **GSTR-9 → View** → **Download (PDF)**. *Alternative:* Services → Returns → **Track Return Status** → Return type: GSTR-9 → FY → View | **Return tab → GSTR-9 → same location** (upload the PDF) | Note the ARN and date of filing. If there is no filed GSTR-9, write "Not applicable" in Remarks. | |
+| 2.3 | Confirmation | — | Return tab → GSTR-9 | Both files are visible in the system against the correct client and FY. | |
+
+---
+
+## Point 3: *(awaiting details)*
