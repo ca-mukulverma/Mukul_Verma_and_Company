@@ -43,4 +43,18 @@
 
 ---
 
-## Point 4: *(awaiting details)*
+## Point 4: Import books data from Tally *(only if the client's books are in Tally)*
+
+> If the client's books are **not** in Tally, write "Not applicable – books in ________" in Remarks and move on.
+
+| # | Step | Where (our system) | What to do | Checks staff must do | Done ✓ / Remarks |
+|---|---|---|---|---|---|
+| 4.1 | Connect the company | **Books → Tally → Add a company → Connect company** | Tally must be open, with the client's company loaded. | The company name and GSTIN match the client. The FY in Tally = the FY being filed. Books for the year are complete (all entries passed). | |
+| 4.2 | Read the data | **Books → Tally → Read from company** | Wait until reading is complete. | No error message. The period read covers the full FY (April to March). | |
+| 4.3 | Mapping | **Books → Tally → Mapping** | Click and follow the steps the app shows. | Every ledger / head is mapped and nothing is left unmapped. | |
+| 4.4 | Process through Claude | *[Step to be confirmed]* | The mapped figures go to Claude, and Claude returns a **JSON file**. | The JSON file is received and saved in the client's folder. | |
+| 4.5 | Upload the JSON | *[Path to be confirmed]* | Upload the JSON file returned by Claude back into the software. | The software reads the file without error. The books figures are visible in the system. | |
+
+---
+
+## Point 5: *(awaiting details)*
