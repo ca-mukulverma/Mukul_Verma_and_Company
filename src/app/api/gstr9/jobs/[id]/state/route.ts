@@ -77,6 +77,21 @@ const schema = z.object({
         )
         .optional(),
       portal: z.object({ system: portalRead, prev: portalRead }).optional(),
+      table8a: z
+        .object({
+          total: values,
+          parts: z.record(z.string().max(20), values),
+          documents: z.number().int().min(0),
+          notAvailable: z.object({ count: z.number().int().min(0), reasons: z.array(z.string().max(300)).max(50) }),
+          gstin: z.string().max(20).nullable(),
+          fy: z.string().max(10).nullable(),
+          generatedAt: z.string().max(40).nullable(),
+          fileName: z.string().max(300),
+          at,
+          by,
+        })
+        .nullable()
+        .optional(),
       oneARate: rateKey.nullable().optional(),
       final: z.object({ at, by }).nullable().optional(),
       booksHsn: z.array(z.object({ hsn: z.string().max(20), rate: rateKey, taxable: cell, qty: cell })).max(5000).nullable().optional(),
