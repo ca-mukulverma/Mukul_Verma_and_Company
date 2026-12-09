@@ -13,7 +13,7 @@
 // (or "FILE GSTR3B" once submitted) where a filed one has "View" /
 // "Download", so a click by position would press a filing button.
 
-import type { PortalFile } from "@/lib/gst-read/working";
+import type { AnyPortalFile } from "@/lib/gst-read/working";
 
 // Something on a portal page: visible text (a regular expression's source,
 // matched case-insensitively against the whole label) or CSS
@@ -49,7 +49,7 @@ export interface PortalStep {
 }
 
 export interface PortalRecipe {
-  tile: "GSTR1" | "GSTR3B" | "GSTR2B";
+  tile: "GSTR1" | "GSTR3B" | "GSTR2B" | "GSTR9";
   // The box must show "Status - Filed" (GSTR-1, GSTR-3B; GSTR-2B has no status)
   filed: boolean;
   steps: PortalStep[];
@@ -92,7 +92,10 @@ export interface PortalSettings {
   tiles: Record<PortalRecipe["tile"], string>;
   // A filed return's box: "Status- Filed"
   filedStatus: string;
-  files: Partial<Record<PortalFile, PortalRecipe>>;
+  // A file without a recipe is "not taught": staff download it by hand. The
+  // GSTR-9 files (system-computed PDF, Table 8A, a filed GSTR-9) get theirs
+  // once the admin has recorded them on the real portal (docs/GSTR9.md §6.6)
+  files: Partial<Record<AnyPortalFile, PortalRecipe>>;
   texts: {
     // Pop-ups closed whenever they show ("Remind me later" on the Aadhaar
     // pop-up comes once a session, so it is never a step of its own)
@@ -140,6 +143,7 @@ export const BUILT_IN_SETTINGS: PortalSettings = {
     GSTR1: "^\\s*(GSTR-?1|Invoice Furnishing Facility)\\s*$",
     GSTR3B: "^\\s*GSTR-?3BQ?\\s*$",
     GSTR2B: "^\\s*GSTR-?2BQ?\\s*$",
+    GSTR9: "^\\s*GSTR-?9\\s*$",
   },
   filedStatus: "status\\s*-?\\s*filed\\b(?!\\s*-\\s*invalid)",
   files: {

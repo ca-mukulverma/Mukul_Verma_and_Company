@@ -166,7 +166,7 @@ export function PortalPdfs({
         <Box which="system" title="This year's system-computed GSTR-9 (portal)" list={system} note="6A and 8A are taken from it as the portal fills them (they can't be changed there); every other row shows the portal's figure under ours, red where they differ." />
         <Box which="prev" title="Last year's filed GSTR-9" list={prev} note="Upload it only if last year's GSTR-9 was actually filed. Its tables 10–13 are last year's items that sit in this year's returns: 13 goes to 6A1 here (unless bills are ticked on the Next year tab), and 10 / 11 / 12 are taken out when matching this year's returns with the books." />
       </div>
-      <Table8aBox list={t8a} saved={state.table8a ?? null} busy={busy === "8a"} disabled={!!busy} readOnly={readOnly} onRead={read8a} />
+      <Table8aBox list={t8a} saved={state.table8a ?? null} newer={!!state.table8a && !!t8a[0] && t8a[0].createdAt > state.table8a.at} busy={busy === "8a"} disabled={!!busy} readOnly={readOnly} onRead={read8a} />
       {(state.portal?.prev || prev.length > 0) && (
         <div className="overflow-x-auto rounded-md border">
           <div className="border-b bg-muted/50 px-3 py-2 text-sm font-semibold">From last year&apos;s GSTR-9 (can be typed or corrected)</div>
@@ -238,7 +238,24 @@ export function FinalToggle({ state, onChange, readOnly, userName, problems }: {
 }
 
 // The Table 8A file: read, and what 8A is made of
-function Table8aBox({ list, saved, busy, disabled, readOnly, onRead }: { list: FileRow[]; saved: Table8aSaved | null; busy: boolean; disabled: boolean; readOnly: boolean; onRead: (f: FileRow) => void }) {
+function Table8aBox({
+  list,
+  saved,
+  newer,
+  busy,
+  disabled,
+  readOnly,
+  onRead,
+}: {
+  list: FileRow[];
+  saved: Table8aSaved | null;
+  // A file saved after the one read (downloaded again)
+  newer: boolean;
+  busy: boolean;
+  disabled: boolean;
+  readOnly: boolean;
+  onRead: (f: FileRow) => void;
+}) {
   const cols: Col[] = ["integrated", "central", "state", "cess"];
   return (
     <div className="space-y-2 rounded-md border p-3 text-xs">
@@ -246,9 +263,9 @@ function Table8aBox({ list, saved, busy, disabled, readOnly, onRead }: { list: F
         <div className="text-sm font-semibold">Table 8A file (portal)</div>
         {!readOnly &&
           (list.length ? (
-            <Button size="sm" variant="outline" disabled={disabled} onClick={() => onRead(list[0])}>
+            <Button size="sm" variant={newer || !saved ? "default" : "outline"} disabled={disabled} onClick={() => onRead(list[0])}>
               {busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <FileSearch className="mr-1 h-3.5 w-3.5" />}
-              {saved ? "Read again" : "Read the file"}
+              {newer ? "Read the newer file" : saved ? "Read again" : "Read the file"}
             </Button>
           ) : (
             <span className="text-amber-700 dark:text-amber-400">Upload it on the Returns tab (Files for the year → Table 8A): the ZIP or the Excel as downloaded</span>
