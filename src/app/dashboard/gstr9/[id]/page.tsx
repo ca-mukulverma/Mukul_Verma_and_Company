@@ -28,7 +28,7 @@ import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
 import { BaseWorkingTab } from "@/components/gstr9/base-working";
 import { FinalReview } from "@/components/gstr9/final-review";
-import { FinalToggle, PortalPdfs } from "@/components/gstr9/portal-pdfs";
+import { FinalToggle, PortalPdfs, portalNote, portalPdfOf, table8aNote, table8aOf, unreadFile } from "@/components/gstr9/portal-pdfs";
 import { readDetail, type JobDetail } from "@/lib/gstr9-detail";
 import type { Gstr9JobDetail } from "@/lib/gstr9-server";
 import { cn } from "@/lib/utils";
@@ -151,18 +151,88 @@ function JobPage() {
 
   // The year's GSTR-1 / 2B JSONs (and next year's to October) read in full
   // on the server: rate-wise, HSN, amendments, next-year items
-  const readJsons = async () => {
-    setReading(true);
-    try {
-      const { data } = await axios.post(`/api/gstr9/jobs/${id}/detail`);
-      setDetail(readDetail(data.detail));
-      toast.success("The JSONs are read");
-    } catch (e) {
-      toast.error(apiError(e, "Could not read the JSONs"));
-    } finally {
-      setReading(false);
-    }
-  };
+  const readJsons = useCallback(
+    async (quiet = false) => {
+      setReading(true);
+      try {
+        const { data } = await axios.post(`/api/gstr9/jobs/${id}/detail`);
+        setDetail(readDetail(data.detail));
+        toast.success(quiet ? "GSTR-1 / 2B JSONs read" : "The JSONs are read");
+      } catch (e) {
+        toast.error(apiError(e, "Could not read the JSONs"));
+      } finally {
+        setReading(false);
+      }
+    },
+    [id]
+  );
+  // Read by themselves: none read yet, or a JSON saved after the last read
+  const jsonsTried = useRef("");
+  useEffect(() => {
+    if (!job || job.bill || !job.jsons.count || reading) return;
+    if (job.detail && job.jsons.latestAt && job.jsons.latestAt <= job.detail.builtAt) return;
+    const key = `${job.id}|${job.jsons.count}|${job.jsons.latestAt}`;
+    if (jsonsTried.current === key) return;
+    jsonsTried.current = key;
+    readJsons(true);
+  }, [job, reading, readJsons]);
+
+  // The portal's GSTR-9 PDFs and the Table 8A file, read by themselves when
+  // saved (or saved again), then the working is saved
+  const [autoSave, setAutoSave] = useState(false);
+  const portalTried = useRef(new Set<string>());
+  useEffect(() => {
+    if (!job || job.bill) return;
+    const user = session?.user?.name ?? "";
+    const of = (kind: string) => job.files.filter((f) => f.kind === kind);
+    const todo = [
+      { which: "system" as const, f: unreadFile(of("R9_SYSTEM_PDF"), state.portal?.system) },
+      { which: "prev" as const, f: unreadFile(of("PREV_R9_PDF"), state.portal?.prev) },
+      { which: "8a" as const, f: unreadFile(of("TABLE_8A"), state.table8a) },
+    ].filter((t): t is { which: "system" | "prev" | "8a"; f: NonNullable<typeof t.f> } => !!t.f && !portalTried.current.has(t.f.id));
+    if (!todo.length) return;
+    todo.forEach((t) => portalTried.current.add(t.f.id));
+    const wasDirty = dirty;
+    (async () => {
+      let any = false;
+      for (const t of todo) {
+        try {
+          if (t.which === "8a") {
+            const { saved, gstin, fy } = await table8aOf(t.f, user);
+            if ((gstin && gstin !== job.gstin) || (fy && fy !== fyLabel(job.financialYear))) {
+              toast.warning(`${t.f.fileName} is for ${gstin || job.gstin}, FY ${fy || fyLabel(job.financialYear)}: not used. Read it on the GSTR-9 tab to use it anyway.`, { duration: 10_000 });
+              continue;
+            }
+            setState((s) => ({ ...s, table8a: saved }));
+            toast.success(table8aNote(saved));
+          } else {
+            const { read, gstin } = await portalPdfOf(t.which, t.f, user);
+            if (gstin && gstin !== job.gstin) {
+              toast.warning(`${t.f.fileName} is for ${gstin}, not ${job.gstin}: not used. Read it on the GSTR-9 tab to use it anyway.`, { duration: 10_000 });
+              continue;
+            }
+            setState((s) => ({ ...s, portal: { ...s.portal, [t.which]: read } }));
+            toast.success(`${t.which === "system" ? "System-computed GSTR-9" : "Last year's GSTR-9"}: ${portalNote(read)}`);
+          }
+          any = true;
+        } catch (e) {
+          toast.error(`${t.f.fileName}: ${e instanceof Error ? e.message : "couldn't be read"}`, { duration: 10_000 });
+        }
+      }
+      if (!any) return;
+      setDirty(true);
+      // Typing not saved yet: saved with it by hand
+      if (!wasDirty) setAutoSave(true);
+      else toast.info("Save the working: the files read are in it");
+    })();
+    // The state is read only for what was read last; the files decide
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job]);
+  useEffect(() => {
+    if (!autoSave || saving) return;
+    setAutoSave(false);
+    save();
+  }, [autoSave, saving, save]);
 
   // Tax paid (GSTR-3B 6.1) of 3Bs saved before it was read: read from their
   // PDFs and kept, then table 9 is filled from it
@@ -406,7 +476,7 @@ function JobPage() {
             values={values}
             aato={job.prevYearAato ?? job.panTurnover ?? null}
             readOnly={readOnly}
-            onRead={readJsons}
+            onRead={() => readJsons()}
             reading={reading}
           />
         </TabsContent>

@@ -49,6 +49,14 @@ async function storedFiles(job: { id: string; clientId: string | null; financial
   return files.map((f) => ({ storageKey: f.storageKey, gzipped: f.gzipped, fileName: f.fileName, createdAt: f.createdAt, kind: f.kind === "GSTR2B_JSON" ? "2b" : "sales" }));
 }
 
+// The GSTR-1 / 1A / 2B JSON files the detail is read from: how many, and
+// when the last was saved (a detail read before that is out of date)
+export async function jsonFiles(job: { id: string; clientId: string | null; financialYear: number }) {
+  const stored = await storedFiles(job);
+  const latest = stored.reduce<Date | null>((a, f) => (!a || f.createdAt > a ? f.createdAt : a), null);
+  return { count: stored.length, latestAt: latest ? latest.toISOString() : null };
+}
+
 // The JSON(s) in a stored file: a JSON, or a portal ZIP holding JSONs
 async function jsonsOf(f: Stored): Promise<ReturnFile[]> {
   let bytes = await readObject(f.storageKey);

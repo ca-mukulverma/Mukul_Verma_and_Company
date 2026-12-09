@@ -16,7 +16,7 @@ import { AmountInput, money } from "./cells";
 // and last year's filed GSTR-9 (its tables 10–13 are last year's items in
 // this year's returns). Read in the browser; what can't be read is typed.
 
-type FileRow = { id: string; kind: Gstr9FileKind; fileName: string; createdAt: string };
+export type FileRow = { id: string; kind: Gstr9FileKind; fileName: string; createdAt: string };
 
 async function readPdf(fileId: string) {
   const res = await fetch(`/api/gstr9/files/${fileId}`);
@@ -53,6 +53,46 @@ async function readTable8aFile(fileId: string, fileName: string) {
   return readTable8a(sheets);
 }
 
+// A portal GSTR-9 PDF read: this year's system-computed or last year's filed
+export async function portalPdfOf(which: "system" | "prev", f: FileRow, userName: string) {
+  const r = await readPdf(f.id);
+  if (!Object.keys(r.rows).length) throw new Error("No GSTR-9 figures found in this PDF: is it the GSTR-9 PDF from the portal?");
+  const read: PortalRead = { rows: r.rows, fileName: f.fileName, at: new Date().toISOString(), by: userName, unread: which === "prev" ? r.unread.filter((c) => ["8C", "10", "11", "12", "13"].includes(c)) : r.unread };
+  return { read, gstin: r.gstin };
+}
+
+export const portalNote = (read: PortalRead) =>
+  `${Object.keys(read.rows).length} rows read from ${read.fileName}${read.unread.length ? `; not found: ${read.unread.slice(0, 8).join(", ")}${read.unread.length > 8 ? "…" : ""} (type them if needed)` : ""}`;
+
+// The Table 8A file read, as kept in the working
+export async function table8aOf(f: FileRow, userName: string) {
+  const r = await readTable8aFile(f.id, f.fileName);
+  const saved: Table8aSaved = {
+    total: toValues(r.total, false),
+    parts: Object.fromEntries(TABLE8A_PARTS.map((p) => [p, toValues(r.parts[p], false)])),
+    documents: r.documents,
+    notAvailable: r.notAvailable,
+    gstin: r.gstin,
+    fy: r.fy,
+    generatedAt: r.generatedAt,
+    fileName: f.fileName,
+    at: new Date().toISOString(),
+    by: userName,
+  };
+  return { saved, gstin: r.gstin, fy: r.fy };
+}
+
+export const table8aNote = (saved: Table8aSaved) =>
+  `Table 8A read: ${saved.documents} documents${saved.notAvailable.count ? `, ${saved.notAvailable.count} with ITC not available` : ""}. 8A is taken from it.`;
+
+// The file still to read: none read yet, or a newer one saved since
+export function unreadFile(list: FileRow[], read: { fileName: string; at: string } | null | undefined) {
+  const f = list[0];
+  if (!f) return null;
+  if (!read) return f;
+  return f.createdAt > read.at ? f : null;
+}
+
 const PREV_ROWS: { code: string; label: string; cols: Col[] }[] = [
   { code: "8C", label: "8C: ITC of last year taken this year (as shown last year)", cols: ["central", "state", "integrated", "cess"] },
   { code: "10", label: "10: last year's supplies declared in this year's returns (+)", cols: ["taxable", "central", "state", "integrated", "cess"] },
@@ -87,23 +127,11 @@ export function PortalPdfs({
   const read8a = async (f: FileRow) => {
     setBusy("8a");
     try {
-      const r = await readTable8aFile(f.id, f.fileName);
-      if (r.gstin && r.gstin !== gstin && !confirm(`This Table 8A is for ${r.gstin}, not ${gstin}. Use it anyway?`)) return;
-      if (fy && r.fy && r.fy !== fy && !confirm(`This Table 8A is for FY ${r.fy}, not ${fy}. Use it anyway?`)) return;
-      const saved: Table8aSaved = {
-        total: toValues(r.total, false),
-        parts: Object.fromEntries(TABLE8A_PARTS.map((p) => [p, toValues(r.parts[p], false)])),
-        documents: r.documents,
-        notAvailable: r.notAvailable,
-        gstin: r.gstin,
-        fy: r.fy,
-        generatedAt: r.generatedAt,
-        fileName: f.fileName,
-        at: new Date().toISOString(),
-        by: userName,
-      };
+      const { saved, gstin: g, fy: y } = await table8aOf(f, userName);
+      if (g && g !== gstin && !confirm(`This Table 8A is for ${g}, not ${gstin}. Use it anyway?`)) return;
+      if (fy && y && y !== fy && !confirm(`This Table 8A is for FY ${y}, not ${fy}. Use it anyway?`)) return;
       onChange({ ...state, table8a: saved });
-      toast.success(`Table 8A read: ${r.documents} documents${r.notAvailable.count ? `, ${r.notAvailable.count} with ITC not available` : ""}. 8A is taken from it. Save the working.`);
+      toast.success(table8aNote(saved));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't read the Table 8A file", { duration: 10_000 });
     } finally {
@@ -114,12 +142,10 @@ export function PortalPdfs({
   const read = async (which: "system" | "prev", f: FileRow) => {
     setBusy(which);
     try {
-      const r = await readPdf(f.id);
-      if (!Object.keys(r.rows).length) throw new Error("No GSTR-9 figures found in this PDF: is it the GSTR-9 PDF from the portal?");
-      if (r.gstin && r.gstin !== gstin && !confirm(`This PDF is for ${r.gstin}, not ${gstin}. Use it anyway?`)) return;
-      const read: PortalRead = { rows: r.rows, fileName: f.fileName, at: new Date().toISOString(), by: userName, unread: which === "prev" ? r.unread.filter((c) => ["8C", "10", "11", "12", "13"].includes(c)) : r.unread };
+      const { read, gstin: g } = await portalPdfOf(which, f, userName);
+      if (g && g !== gstin && !confirm(`This PDF is for ${g}, not ${gstin}. Use it anyway?`)) return;
       onChange({ ...state, portal: { ...state.portal, [which]: read } });
-      toast.success(`${Object.keys(r.rows).length} rows read${read.unread.length ? `; not found: ${read.unread.slice(0, 8).join(", ")}${read.unread.length > 8 ? "…" : ""} (type them if needed)` : ""}. Save the working.`);
+      toast.success(portalNote(read));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't read the PDF", { duration: 10_000 });
     } finally {
@@ -166,7 +192,7 @@ export function PortalPdfs({
         <Box which="system" title="This year's system-computed GSTR-9 (portal)" list={system} note="6A and 8A are taken from it as the portal fills them (they can't be changed there); every other row shows the portal's figure under ours, red where they differ." />
         <Box which="prev" title="Last year's filed GSTR-9" list={prev} note="Upload it only if last year's GSTR-9 was actually filed. Its tables 10–13 are last year's items that sit in this year's returns: 13 goes to 6A1 here (unless bills are ticked on the Next year tab), and 10 / 11 / 12 are taken out when matching this year's returns with the books." />
       </div>
-      <Table8aBox list={t8a} saved={state.table8a ?? null} newer={!!state.table8a && !!t8a[0] && t8a[0].createdAt > state.table8a.at} busy={busy === "8a"} disabled={!!busy} readOnly={readOnly} onRead={read8a} />
+      <Table8aBox list={t8a} saved={state.table8a ?? null} newer={!!state.table8a && !!unreadFile(t8a, state.table8a)} busy={busy === "8a"} disabled={!!busy} readOnly={readOnly} onRead={read8a} />
       {(state.portal?.prev || prev.length > 0) && (
         <div className="overflow-x-auto rounded-md border">
           <div className="border-b bg-muted/50 px-3 py-2 text-sm font-semibold">From last year&apos;s GSTR-9 (can be typed or corrected)</div>
