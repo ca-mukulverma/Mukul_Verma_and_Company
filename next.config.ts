@@ -21,6 +21,10 @@ const nextConfig: NextConfig = {
     // This allows builds to complete even with ESLint errors
     ignoreDuringBuilds: true,
   },
+  // The Gudakesa Desk engine (Python, run in the desk window) is served from these files (docs/ACCOUNTS.md)
+  outputFileTracingIncludes: {
+    "/api/accounts/gudakesa/engine": ["./accounts-engine/gudakesa/**/*"],
+  },
   // Add package optimizations
   experimental: {
     optimizePackageImports: [

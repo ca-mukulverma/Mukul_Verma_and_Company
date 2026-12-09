@@ -10,6 +10,8 @@ declare module "next-auth" {
     canFollowUpTasks?: boolean
     canViewDebtors?: boolean
     canUseSgDesk?: boolean
+    // Accounts desks Admin allotted (docs/ACCOUNTS.md): { gudakesa: "staff" | "reviewer" }
+    accountsDesks?: Record<string, string> | null
     roleVersion: number
     sessionVersion: number
   }
@@ -26,6 +28,8 @@ declare module "next-auth" {
       canViewDebtors?: boolean
       // Staff allotted SG Desk by Admin (docs/SG_DESK.md); Admins always
       canUseSgDesk?: boolean
+      // Accounts desks allotted: { gudakesa: "staff" | "reviewer" } (docs/ACCOUNTS.md)
+      accountsDesks?: Record<string, string> | null
     } & DefaultSession["user"]
   }
 }

@@ -69,11 +69,19 @@ export interface DeskIdentity {
   app?: string; // DeskApp (src/lib/desk-apps.ts); missing in keys cached before apps existed = Gudakesa Desk
 }
 
-/** The client a request belongs to, from "Authorization: Bearer <key>". Null = refuse. */
+/**
+ * The client a request belongs to, from "Authorization: Bearer <key>". Null = refuse.
+ * The Gudakesa Desk window in the portal (docs/ACCOUNTS.md) calls the same
+ * routes with the person's sign-in instead of a key ("X-Accounts-Desk:
+ * gudakesa"): allowed for Admin and the staff Admin allotted that desk.
+ */
 export async function deskFromRequest(request: Request): Promise<DeskIdentity | null> {
   const auth = request.headers.get("authorization") ?? "";
   const m = /^Bearer\s+(mvcd_[A-Za-z0-9_-]{20,64})$/.exec(auth.trim());
-  if (!m) return null;
+  if (!m) {
+    const desk = request.headers.get("x-accounts-desk");
+    return desk ? deskFromSession(desk) : null;
+  }
   const hash = sha256(m[1]);
   let who = await cacheGet<DeskIdentity>(KEY_CACHE + hash);
   if (!who) {
@@ -92,6 +100,26 @@ export async function deskFromRequest(request: Request): Promise<DeskIdentity | 
     /* optional */
   }
   return who;
+}
+
+const WEB_DESK_CODES: Record<string, string> = { gudakesa: "GUDAKESA" };
+
+async function deskFromSession(desk: string): Promise<DeskIdentity | null> {
+  const code = WEB_DESK_CODES[desk];
+  if (!code) return null;
+  const { getServerSession } = await import("next-auth");
+  const { authOptions } = await import("@/lib/auth");
+  const { deskLevel } = await import("@/lib/accounts/desks");
+  const session = await getServerSession(authOptions);
+  if (!session || (session as { blocked?: boolean }).blocked || !deskLevel(session.user, desk)) return null;
+  let who = await cacheGet<DeskIdentity>(KEY_CACHE + "code:" + code);
+  if (!who) {
+    const row = await prisma.deskClient.findUnique({ where: { code }, select: { id: true, code: true, name: true, active: true, app: true } });
+    if (!row) return null;
+    who = row;
+    await cacheSet(KEY_CACHE + "code:" + code, who, 60 * 60);
+  }
+  return who.active ? who : null;
 }
 
 /** Forget the cached key check (after switching a client off or giving a new key). */

@@ -82,9 +82,12 @@ export const SYNC_EXTENSION_VERSION = "1.3.1";
 // Reading a company's books for GSTR-9 from 1.4.0
 export const BOOKS_EXTENSION_VERSION = "1.4.0";
 // SG Desk reading and entering in S.G Industrial Traders' Tally from 1.5.0
-// (docs/SG_DESK.md); the latest version
+// (docs/SG_DESK.md)
 export const SG_EXTENSION_VERSION = "1.5.0";
-export const LATEST_EXTENSION_VERSION = SG_EXTENSION_VERSION;
+// Gudakesa Desk in its own window, and SG Desk in its window, from 1.6.0
+// (docs/ACCOUNTS.md); the latest version
+export const GK_EXTENSION_VERSION = "1.6.0";
+export const LATEST_EXTENSION_VERSION = GK_EXTENSION_VERSION;
 function atLeast(version: string | null, wanted: string) {
   if (!version) return false;
   const [a = 0, b = 0, c = 0] = version.split(".").map(Number);
@@ -94,6 +97,7 @@ function atLeast(version: string | null, wanted: string) {
 export const extensionCanSync = (version: string | null) => atLeast(version, SYNC_EXTENSION_VERSION);
 export const extensionCanReadBooks = (version: string | null) => atLeast(version, BOOKS_EXTENSION_VERSION);
 export const extensionCanSg = (version: string | null) => atLeast(version, SG_EXTENSION_VERSION);
+export const extensionCanGk = (version: string | null) => atLeast(version, GK_EXTENSION_VERSION);
 
 export interface SyncFirmInfo {
   company: string;

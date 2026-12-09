@@ -76,6 +76,7 @@ export const authOptions: NextAuthOptions = {
             canFollowUpTasks: true,
             canViewDebtors: true,
             canUseSgDesk: true,
+            accountsDesks: true,
             roleVersion: true,
             sessionVersion: true,
           }, // Include avatar, isActive, and password
@@ -106,6 +107,7 @@ export const authOptions: NextAuthOptions = {
           canFollowUpTasks: user.canFollowUpTasks,
           canViewDebtors: user.canViewDebtors,
           canUseSgDesk: user.canUseSgDesk,
+          accountsDesks: (user.accountsDesks as Record<string, string> | null) ?? null,
           roleVersion: user.roleVersion,
           sessionVersion: user.sessionVersion,
         };
@@ -124,6 +126,7 @@ export const authOptions: NextAuthOptions = {
           canFollowUpTasks: user.canFollowUpTasks || false,
           canViewDebtors: user.canViewDebtors || false,
           canUseSgDesk: user.canUseSgDesk || false,
+          accountsDesks: (user.accountsDesks as Record<string, string> | null) ?? null,
           roleVersion: user.roleVersion,
           sessionVersion: user.sessionVersion,
           checkedAt: Date.now(),
@@ -149,6 +152,7 @@ export const authOptions: NextAuthOptions = {
             canFollowUpTasks: true,
             canViewDebtors: true,
             canUseSgDesk: true,
+            accountsDesks: true,
             role: true,
             roleVersion: true,
             sessionVersion: true,
@@ -189,6 +193,7 @@ export const authOptions: NextAuthOptions = {
           canFollowUpTasks: user.canFollowUpTasks || false,
           canViewDebtors: user.canViewDebtors || false,
           canUseSgDesk: user.canUseSgDesk || false,
+          accountsDesks: (user.accountsDesks as Record<string, string> | null) ?? null,
           role: user.role,
           roleVersion: user.roleVersion,
           checkedAt: Date.now(),
@@ -221,6 +226,7 @@ export const authOptions: NextAuthOptions = {
           canFollowUpTasks: token.canFollowUpTasks || false,
           canViewDebtors: token.canViewDebtors || false,
           canUseSgDesk: token.canUseSgDesk || false,
+          accountsDesks: (token.accountsDesks as Record<string, string> | null) ?? null,
           roleVersion: token.roleVersion as number,
         },
       };

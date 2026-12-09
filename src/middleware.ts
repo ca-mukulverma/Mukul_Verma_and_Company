@@ -45,6 +45,8 @@ const routePermissions = {
   "/dashboard/tasks/[id]/reassign": ["ADMIN", "PARTNER"],
   // All authenticated users
   "/dashboard": ["ADMIN", "PARTNER", "BUSINESS_EXECUTIVE", "BUSINESS_CONSULTANT"],
+  // Accounts desks in their own windows (docs/ACCOUNTS.md); the page checks the allotment
+  "/accounts": ["ADMIN", "PARTNER", "BUSINESS_EXECUTIVE", "BUSINESS_CONSULTANT"],
 };
 
 type PermissionRoute = keyof typeof routePermissions;

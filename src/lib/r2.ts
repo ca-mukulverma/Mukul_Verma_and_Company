@@ -165,3 +165,44 @@ export async function writeJson(key: string, data: unknown, etag: string | null 
 export async function viewUrl(key: string, contentType?: string, expiresIn = 900) {
   return getSignedUrl(r2(), new GetObjectCommand({ Bucket: bucket, Key: key, ResponseContentDisposition: "inline", ...(contentType && { ResponseContentType: contentType }) }), { expiresIn });
 }
+
+// ─── Whole files with an ETag (Gudakesa Desk's database, docs/ACCOUNTS.md) ──
+
+// The object and its ETag; status 304 when it is still `ifNoneMatch`, 404 when not there
+export async function readObjectIf(key: string, ifNoneMatch?: string | null): Promise<{ status: 200 | 304 | 404; body?: Buffer; etag?: string }> {
+  try {
+    const result = await r2().send(new GetObjectCommand({ Bucket: bucket, Key: key, ...(ifNoneMatch ? { IfNoneMatch: ifNoneMatch } : {}) }));
+    return { status: 200, body: Buffer.from(await result.Body!.transformToByteArray()), etag: result.ETag ?? "" };
+  } catch (error) {
+    const e = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+    if (e?.$metadata?.httpStatusCode === 304 || e?.name === "NotModified") return { status: 304, etag: ifNoneMatch ?? undefined };
+    if (e?.name === "NoSuchKey" || e?.$metadata?.httpStatusCode === 404) return { status: 404 };
+    throw error;
+  }
+}
+
+// Writes only if the stored object is still `etag` (null: only if not there yet); else R2Conflict
+export async function putObjectIf(key: string, body: Buffer, contentType: string, etag: string | null): Promise<string> {
+  try {
+    const result = await r2().send(
+      new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType, ...(etag === null ? { IfNoneMatch: "*" } : { IfMatch: etag }) })
+    );
+    return result.ETag ?? "";
+  } catch (error) {
+    const e = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+    if (e?.$metadata?.httpStatusCode === 412 || e?.name === "PreconditionFailed" || e?.$metadata?.httpStatusCode === 409) throw new R2Conflict("Changed by someone else meanwhile");
+    throw error;
+  }
+}
+
+// Keys (with size and time) under a prefix
+export async function listObjects(prefix: string): Promise<{ key: string; size: number; at: string }[]> {
+  const out: { key: string; size: number; at: string }[] = [];
+  let token: string | undefined;
+  do {
+    const page = await r2().send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }));
+    for (const o of page.Contents ?? []) if (o.Key) out.push({ key: o.Key, size: o.Size ?? 0, at: o.LastModified?.toISOString() ?? "" });
+    token = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (token);
+  return out;
+}
