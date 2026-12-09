@@ -184,6 +184,20 @@ test("6B net of last year's ITC taken this year; last year's reversals out of 7H
 
 const round = (n) => Math.round(n * 100) / 100;
 
+test("8A from the 2B JSONs when read, before the portal's figure and the 2B totals", () => {
+  const periods = W.buildPartyPeriods(docs, "2025-04", "2026-03");
+  const year = W.yearReturns(periods, docs);
+  const Zh = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
+  const year8a = { total: { ...Zh, cgst: 51000, sgst: 51000 }, invoices: Zh, debitNotes: Zh, creditNotes: Zh, months: ["2025-04", "2026-10"] };
+  const detail = { gstr1: { missing: [], later: [], nextYear: { added: Zh, reduced: Zh } }, gstr2b: { prevYear: [], nextYear: [], year8a } };
+  const values = W.gstr9Values(year, W.year2b(periods, docs), W.emptyState(), detail);
+  assert.equal(values.get("8A").value.central, 51000);
+  const checks = W.gstr9Checks(values, year, null, { detail, rates: [], periods: W.workPeriods(periods) });
+  assert.ok(checks.some((c) => /8A: GSTR-2B JSON not read for May 2025/.test(c.text)));
+  // Not read: the portal's figure when it has one, else the 2B totals
+  assert.equal(W.gstr9Values(year, W.year2b(periods, docs), W.emptyState()).get("8A").value.central, 50400);
+});
+
 test("GSTR-9 PDF in the form's layout", async () => {
   const P = await jiti.import(path.join(root, "src/lib/gstr9-pdf.ts"));
   const periods = W.buildPartyPeriods(docs, "2025-04", "2026-03");

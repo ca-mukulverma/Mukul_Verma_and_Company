@@ -476,7 +476,14 @@ export const GSTR9_TABLES: Table9[] = [
     no: "8",
     title: "Other ITC related information",
     rows: [
-      { code: "8A", label: "ITC as per GSTR-2B [Table 3(I) thereof]", cols: TAX, kind: "auto", calc: (c) => portalRow(c.state, "8A") ?? toValues(c.itc2b, false), hint: "Auto-filled by the portal and not editable: the system-computed PDF's figure when read, else the year's GSTR-2Bs (other than RCM)" },
+      {
+        code: "8A",
+        label: "ITC as per GSTR-2B [Table 3(I) thereof]",
+        cols: TAX,
+        kind: "auto",
+        calc: (c) => (c.detail?.gstr2b.year8a ? toValues(c.detail.gstr2b.year8a.total, false) : hasTax(portalRow(c.state, "8A")) ? portalRow(c.state, "8A")! : toValues(c.itc2b, false)),
+        hint: "Bills dated in the year in the GSTR-2Bs of April to October next year: B2B invoices and debit notes less credit notes, ITC available, not RCM / ISD / imports (Rate-wise & HSN tab → Read the JSONs). Not read yet: the portal's PDF figure, else the year's 2B totals",
+      },
       { code: "8B", label: "ITC as per sum total of 6(B) above", cols: TAX, kind: "formula", calc: (c) => sumOf(c, TAX, ["6B-IP", "6B-CG", "6B-IS"]) },
       {
         code: "8C",
@@ -649,6 +656,17 @@ export function gstr9Checks(
     if (noAdd.length) checks.push({ level: "warn", text: `Books by rate don't add up to the books' total for ${noAdd.map((p) => label(p.period)).join(", ")}` });
   }
   if (y.missing3b.length) checks.push({ level: "error", text: `GSTR-3B not saved for ${y.missing3b.map(label).join(", ")}: tables 4G, 6, 7 and 9 are incomplete` });
+  const a8 = more?.detail?.gstr2b.year8a;
+  if (more?.detail && !a8) checks.push({ level: "warn", text: "8A is not worked out from the 2B JSONs yet: press \"Read the JSONs\" on the Rate-wise & HSN tab" });
+  if (a8 && periods.length) {
+    const fy = Number(periods[0].key.slice(0, 4));
+    const need = Array.from({ length: 19 }, (_, i) => {
+      const d = new Date(Date.UTC(fy, 3 + i, 1));
+      return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
+    });
+    const gaps = need.filter((m) => !a8.months.includes(m));
+    if (gaps.length) checks.push({ level: "warn", text: `8A: GSTR-2B JSON not read for ${gaps.map(monthLabel).join(", ")} (8A takes the year's bills from the 2Bs of April to October next year)` });
+  }
   if (y.missing2b.length) checks.push({ level: "warn", text: `GSTR-2B not saved for ${y.missing2b.map(label).join(", ")}: 8A is incomplete` });
   const st = more?.state;
   if (st) {
