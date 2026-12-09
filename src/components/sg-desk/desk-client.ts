@@ -6,7 +6,7 @@
 // talks to SG's TallyPrime through the MV Company Tally extension on the
 // Tally PC. Nothing goes to Tally without a person clicking.
 import axios from "axios";
-import { askTallyExtension } from "@/components/billing/tally-extension";
+import { askTallyExtension, extensionCanSg, sgExtensionVersionNeeded, tallyExtensionVersion } from "@/components/billing/tally-extension";
 import { CASH_MEMO_PROMPT, memoToBill, parseJsonReply } from "@/lib/sg-desk/cashmemo";
 import * as D from "@/lib/sg-desk/desk";
 import { finalise, gstr1Bills, readSheets } from "@/lib/sg-desk/excel";
@@ -342,11 +342,16 @@ export class SgDesk {
   tally(): TallyClient {
     const company = this.settings.company || null;
     return new TallyClient(async (xml, kind, timeoutMs) => {
+      const version = tallyExtensionVersion();
+      if (version && !extensionCanSg(version)) throw new TallyError(extensionTooOld(version));
       const answer = await askTallyExtension<{ text?: string }>(
         kind === "export" ? { type: "sg-tally-export", xml, timeoutMs } : { type: "sg-tally-import", xml, company: company ?? "" },
         timeoutMs + 15_000
       );
-      if (!answer.ok) throw new TallyError(answer.error ?? "The Tally extension did not answer");
+      if (!answer.ok) {
+        const why = answer.error ?? "The Tally extension did not answer";
+        throw new TallyError(/only the sg desk pages can ask this/i.test(why) ? extensionTooOld(version) : why);
+      }
       return answer.text ?? "";
     }, company);
   }
@@ -916,3 +921,9 @@ function partyAmount(v: Voucher, party: string) {
 }
 
 export { errText };
+
+// The extension refused this page: it is older than this window needs, or it
+// was downloaded from another address of the app (e.g. with/without www)
+function extensionTooOld(version: string | null) {
+  return `The MV Company Tally extension on this computer (version ${version ?? "unknown"}) does not accept requests from this SG Desk window. Download the latest extension (${sgExtensionVersionNeeded()} or later) from this same address of the app (SG Desk → Tally, or the Tally extension card), unzip it over the old folder, press Reload on chrome://extensions, then reload this window and try again.`;
+}
