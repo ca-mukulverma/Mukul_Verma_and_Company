@@ -6,7 +6,7 @@
 
 import { findLine } from "./pdf-lines";
 
-type Values = Partial<Record<"taxable" | "central" | "state" | "integrated" | "cess" | "payable" | "cash" | "itc" | "paid", number>>;
+type Values = Partial<Record<"taxable" | "central" | "state" | "integrated" | "cess" | "payable" | "cash" | "itc" | "itcCentral" | "itcState" | "itcIntegrated" | "itcCess" | "paid", number>>;
 
 export interface Gstr9PdfRead {
   gstin: string | null;
@@ -139,8 +139,10 @@ function shapeValues(shape: Shape, a: number[]): Values {
     return { central: x[0], state: x[1], integrated: x[2], cess: x[3] };
   }
   if (shape === "paid") return { payable: a[0], paid: a[1] ?? 0 };
-  // Table 9: payable, paid in cash, then paid through ITC (by head)
-  return { payable: a[0], cash: a[1] ?? 0, itc: Math.round(a.slice(2).reduce((s, n) => s + n, 0) * 100) / 100 };
+  // Table 9: payable, paid in cash, then paid through ITC: central, state /
+  // UT, integrated, cess (interest and late fee have no ITC cells)
+  const [itcCentral = 0, itcState = 0, itcIntegrated = 0, itcCess = 0] = a.slice(2, 6);
+  return { payable: a[0], cash: a[1] ?? 0, itcCentral, itcState, itcIntegrated, itcCess, itc: Math.round(a.slice(2).reduce((s, n) => s + n, 0) * 100) / 100 };
 }
 
 export function readGstr9Pdf(lines: string[]): Gstr9PdfRead {

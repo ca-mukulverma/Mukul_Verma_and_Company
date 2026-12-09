@@ -71,6 +71,40 @@ export interface Gstr3bRead extends ReadBase {
   };
   // Labels of tables that couldn't be read (the file is then flagged)
   unread: string[];
+  // Table 6.1, payment of tax (left out: read before this was read, or not
+  // found in the PDF)
+  payment?: Payment3b | null;
+}
+
+// One tax head of GSTR-3B table 6.1: (A) other than reverse charge and (B)
+// reverse charge together
+export interface PaymentHead {
+  // Total tax payable
+  payable: number;
+  // Paid through ITC, by the credit used
+  itcIgst: number;
+  itcCgst: number;
+  itcSgst: number;
+  itcCess: number;
+  // Tax, interest and late fee paid in cash
+  cash: number;
+  interest: number;
+  fee: number;
+}
+
+export type PaymentHeadKey = "igst" | "cgst" | "sgst" | "cess";
+export type Payment3b = Record<PaymentHeadKey, PaymentHead>;
+
+export const ZERO_PAYMENT: PaymentHead = { payable: 0, itcIgst: 0, itcCgst: 0, itcSgst: 0, itcCess: 0, cash: 0, interest: 0, fee: 0 };
+export const PAYMENT_HEADS: PaymentHeadKey[] = ["igst", "cgst", "sgst", "cess"];
+
+export function addPayments(...list: (Payment3b | null | undefined)[]): Payment3b {
+  const out = Object.fromEntries(PAYMENT_HEADS.map((k) => [k, { ...ZERO_PAYMENT }])) as Payment3b;
+  for (const p of list) {
+    if (!p) continue;
+    for (const k of PAYMENT_HEADS) for (const f of Object.keys(ZERO_PAYMENT) as (keyof PaymentHead)[]) out[k][f] = round2(out[k][f] + (p[k]?.[f] ?? 0));
+  }
+  return out;
 }
 
 export interface Gstr2bRead extends ReadBase {

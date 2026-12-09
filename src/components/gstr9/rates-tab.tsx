@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { addHeads, Heads, totalTax } from "@/lib/gst-read/types";
 import { adjustHsn, hsnChecks, hsnToTsv, r9cTable9, rateRows, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
 import { netOf, rateLabel, ROUND_OFF, sortRateKeys } from "@/lib/gstr9-rates";
-import { keyLabel, type BooksYear, type PeriodRates, type RowResult, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
+import { itcUsed, keyLabel, type BooksYear, type PeriodRates, type RowResult, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import type { RateTable } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
 import { AmountInput, money } from "./cells";
@@ -110,7 +110,7 @@ export function RatesTab({
   const p = addHeads(...t9.map((r) => r.books));
   const paid = (code: string) => {
     const v = values.get(code)?.value ?? {};
-    const sum = (v.cash ?? 0) + (v.itc ?? 0);
+    const sum = (v.cash ?? 0) + itcUsed(v);
     return sum || v.payable || 0;
   };
   const q: Heads = { taxable: 0, igst: paid("9-IGST"), cgst: paid("9-CGST"), sgst: paid("9-SGST"), cess: paid("9-CESS") };

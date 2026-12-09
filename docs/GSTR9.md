@@ -397,10 +397,10 @@ it are kept, and the cell is marked). Later a **Portal auto-filled** and a
 |---|---|---|
 | 4 | A B2C, B B2B, C exports with tax, D SEZ with tax, E deemed exports, F advances, G RCM inward, **G1** e-commerce 9(5), H; I credit notes, J debit notes, K / L amendments (+/−), M, N | GSTR-1 / 1A (tables 4, 5, 6, 7, 9, 11) and GSTR-3B 3.1(d) |
 | 5 | A exports without tax, B SEZ without tax, C RCM supplies, **C1** 9(5) by supplier, D exempt, E nil, F non-GST; H–K notes and amendments; L, M, N total turnover | GSTR-1 / 1A (tables 4B, 6, 8, 9, 14) |
-| 6 | A (3B total), **A1** previous year's ITC, **A2** net; B inward (inputs / capital goods / input services), C RCM unregistered, D RCM registered, E imports of goods, F imports of services, G ISD, H reclaimed; I, J; K–M transition / ITC-01/02; N, O | GSTR-3B 4A; A1 from *LOB: ITC taken of previous year*; split into inputs / capital goods / services from the books ITC |
-| 7 | A rule 37, A1 37A, A2 38, B 39, C 42, D 43, E 17(5), F / G TRAN, H1 others; I, J | GSTR-3B 4B total; the split by rule is **typed** (checked against the 3B total) |
+| 6 | A (3B total), **A1** previous year's ITC, **A2** net; B inward (inputs / capital goods / input services), C RCM unregistered, D RCM registered, E imports of goods, F imports of services, G ISD, H reclaimed; I, J; K–M transition / ITC-01/02; N, O | GSTR-3B 4A; A1 from the previous year's bills ticked as claimed (else last year's GSTR-9 table 13); B inputs is 3B 4A(5) **less A1** (net of the previous year's ITC taken this year, so J stays nil) less capital goods and input services typed |
+| 7 | A rule 37, A1 37A, A2 38, B 39, C 42, D 43, E 17(5), F / G TRAN, H1 others; I, J | GSTR-3B 4B total **less the previous year's ITC reversed this year** (last year's GSTR-9 table 12); the split by rule is **typed** (checked against the 3B total) |
 | 8 | A ITC as per GSTR-2B, B (= 6B), C ITC of the year taken next year, D, E not availed, F ineligible, G IGST on imports, H, **H1** import ITC taken next year, I, J, K | A from the 2B JSONs; C from *LOB: ITC taken in next year*; E / F typed (should explain D) |
-| 9 | Integrated, Central, State, Cess, Interest, Late fee, Penalty, Other: payable, paid in cash, paid through ITC | GSTR-3B 6.1, payable **net of the negative-liability ledger** (rule from FY 2024-25) |
+| 9 | Integrated, Central, State, Cess, Interest, Late fee, Penalty, Other: payable, paid in cash, paid through ITC | GSTR-3B 6.1 read from each 3B PDF: payable, paid in cash, paid through ITC by the credit used (central, state / UT, integrated, cess); interest and late fee paid in cash. 3Bs saved before 6.1 was read are read again from their PDFs when the GSTR-9 is opened (or *Read tax paid from the GSTR-3Bs*). A 3B whose 6.1 can't be read counts its 3.1 as payable and is listed in the checks. Payable **net of the negative-liability ledger** (rule from FY 2024-25) |
 | 10–13 | 10 supplies added (+), 11 reduced (−), 12 ITC reversed next year, 13 ITC availed next year | Amendments Apr – Oct 2026; 3B 4B / 4A of Apr – Oct 2026 for FY 2025-26 items |
 | 14 | Differential tax and interest paid on 10 & 11 | Typed (payable calculated from 10 − 11) |
 | 15 | Refunds and demands | Typed (optional) |
@@ -412,6 +412,10 @@ Checks on screen (the same idea as the tool's *Validate*): 4N and 5N add up;
 6J and 8D explained; table 7 split equals the 3B reversal; CGST = SGST where
 the form needs it; HSN totals = taxable value of tables 4 and 5 (by rate);
 table 9 payable vs paid.
+
+**GSTR-9 PDF**: the GSTR-9 tab's figures in the form's layout (Part I basic
+details, tables 4–18, verification), made in the browser
+(`src/lib/gstr9-pdf.ts`). Stamped DRAFT until the working is marked final.
 
 Exact row labels and validations are taken from the offline tool during the
 build (the tool is in §18), not from memory.
