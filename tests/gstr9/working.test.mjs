@@ -81,6 +81,10 @@ test("a party's periods and the GSTR-9 draft from its returns", () => {
   assert.equal(get("8A").central, 50400);
   assert.equal(get("8D").central, 2400);
   assert.equal(get("9-CGST").payable, 124200);
+  // Total turnover with its tax, head by head (5N + 10 - 11)
+  assert.equal(get("TT").taxable, get("5N").taxable);
+  assert.equal(get("TT").central, get("5N").central);
+  assert.ok(get("TT").central > 0);
 });
 
 test("typed figures change the worked-out rows", () => {

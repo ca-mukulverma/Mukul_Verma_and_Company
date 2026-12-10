@@ -568,7 +568,7 @@ export const GSTR9_TABLES: Table9[] = [
       },
       { code: "12", label: "Reversal of ITC availed during the financial year", cols: TAX, kind: "typed", hint: "Reversed in GSTR-3B of April – October next year" },
       { code: "13", label: "ITC of the financial year availed in the next financial year", cols: TAX, kind: "auto", calc: (c) => c.get("8C"), hint: "Equal to 8C (change it if not)" },
-      { code: "TT", label: "Total turnover (5N + 10 - 11)", cols: ["taxable"], kind: "formula", calc: (c) => ({ taxable: round2(v(c.get("5N"), "taxable") + v(c.get("10"), "taxable") - v(c.get("11"), "taxable")) }) },
+      { code: "TT", label: "Total turnover (5N + 10 - 11)", cols: TV, kind: "formula", calc: (c) => combine([1, 1, -1], [c.get("5N"), c.get("10"), c.get("11")], TV) },
     ],
   },
   {
