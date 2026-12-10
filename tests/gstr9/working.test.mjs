@@ -319,7 +319,7 @@ test("GSTR 9 summary: 6B of the year, linked Excel and summary PDF", async () =>
   let commented = false;
   ws.eachRow((row) => row.eachCell((c) => (commented ||= c.value === "Bills of March booked in April")));
   assert.ok(commented);
-  assert.ok(book.getWorksheet("Sales bill-wise (GSTR-1)"));
+  assert.ok(book.getWorksheet("B2B invoices (GSTR-1)"));
   assert.ok(book.getWorksheet("Last year GSTR-9"));
   const back = new ExcelJS.Workbook();
   await back.xlsx.load(await book.xlsx.writeBuffer());
@@ -449,4 +449,68 @@ test("6B capital goods and input services from the books, only bills in the year
   const checks = W.gstr9Checks(over, year, null, { detail: null, rates: [], periods, state });
   assert.ok(checks.some((c) => c.text.startsWith("6B: capital goods and input services in the books")));
   assert.ok(checks.some((c) => c.text.includes("only in next year's 2B")));
+});
+
+test("Excel bill-wise: B2B, notes, B2C, ITC, previous year's ITC and ITC taken next year, linked to GSTR-9", async () => {
+  const L = await jiti.import(path.join(root, "src/lib/gstr9-linked-excel.ts"));
+  const ExcelJS = (await import("exceljs")).default;
+  const SUP = "27AABCU9603R1ZM";
+  const pd = (n, d, m, cgst, extra = {}) => ({ t: "inv", g: SUP, nm: "S", n, d, m, av: true, h: h(cgst * 10, cgst), ...extra });
+  const prev2b = [pd("P1", "2025-02-10", "2025-04", 100), pd("P2", "2025-03-10", "2025-05", 40)];
+  const next2b = [pd("N1", "2026-03-20", "2026-04", 70), pd("N2", "2026-03-25", "2026-05", 30)];
+  const change = (num, c) => ({ sec: "b2b", gstin: SUP, num, date: "2025-06-01", filed: "2026-05", was: null, now: c, change: c });
+  const lines = [change("S1", h(1000, 90)), change("S2", h(-400, -36))];
+  const detail = {
+    builtAt: "", builtBy: "", files: { sales: 1, twoB: 1 }, errors: [], docs: { sales: 0, purchases: 0 },
+    gstr1: { monthsRead: [], missing: [], ratesByMonth: {}, ratesByType: { b2c: { 18: { sales: h(5000, 450), notes: h(0) } } }, ratesAsFiled: {}, hsn: [], nextYear: { lines, added: h(1000, 90), reduced: h(400, 36) }, prevYear: { lines: [], total: h(0) }, later: [] },
+    gstr2b: { monthsRead: [], prevYear: prev2b, nextYear: next2b },
+  };
+  const periods = W.buildPartyPeriods(docs, "2025-04", "2026-03");
+  const year = W.yearReturns(periods, docs);
+  const state = W.emptyState();
+  const D = await jiti.import(path.join(root, "src/lib/gst-read/detail.ts"));
+  state.claimed = { prev: [D.purchaseKey(prev2b[0])], next: [D.purchaseKey(next2b[0]), D.purchaseKey(next2b[1])] };
+  state.itc6b = { cg: {}, is: {}, bills: { cg: 1, is: 0 }, notIn2b: { cg: {}, is: {}, count: 0 }, list: [{ k: "v1", no: "CG/1", d: "2025-05-02", t: "cg", v: { central: 500, state: 500 }, in2b: "year", m: "2025-05" }, { k: "v2", no: "CG/2", d: "2025-06-02", t: "cg", v: { central: 200, state: 200 }, in2b: "year", m: "2025-06" }], late: ["v2"], at: "2026-05-01T00:00:00.000Z", by: "A" };
+  const values = W.gstr9Values(year, W.year2b(periods, docs), state, detail);
+  assert.equal(values.get("6A1").value.central, 100);
+  assert.equal(values.get("8C").value.central, 300);
+  const full = W.baseWorkingFull(values, year, W.booksYear(state, months), state);
+  const sales = [
+    { s: "b2b", g: SUP, n: "1", d: "2025-04-02", m: "2025-04", h: h(100, 9), r: { 18: h(100, 9) } },
+    { s: "cdnr", g: SUP, n: "CN1", d: "2025-05-02", m: "2025-05", t: "C", h: h(-50, -4.5), r: { 18: h(-50, -4.5) } },
+    { s: "b2cl", n: "L1", d: "2025-05-03", m: "2025-05", h: h(300000, 0, 0, 54000), r: { 18: h(300000, 0, 0, 54000) } },
+  ];
+  const book = new ExcelJS.Workbook();
+  L.buildLinkedWorkbook(book, { name: "P", gstin: GSTIN, fy: 2025, sections: full.sections, sources: full.sources, notes: {}, checks: [], periods, state, values, detail, docs: { sales, purchases: [...prev2b, ...next2b] } });
+  for (const name of ["B2B invoices (GSTR-1)", "Credit-debit notes (GSTR-1)", "B2C large (GSTR-1)", "B2C rate-wise (GSTR-1)", "Sales changed next yr (10-11)", "ITC bills (GSTR-2B)", "Prev yr ITC taken (6A1)", "ITC taken next yr (8C-13)", "6B CG & IS (books)"])
+    assert.ok(book.getWorksheet(name), name);
+
+  // A GSTR-9 cell linked by SUMIF(S) to its bill-wise sheet gives the app's figure
+  const r9 = book.getWorksheet("GSTR-9");
+  const rowOf = (code) => { let n = 0; r9.eachRow((row, i) => { if (row.getCell(2).value === code) n = i; }); return n; };
+  const colOf = (label) => { let n = 0; r9.getRow(1).eachCell((c, i) => { if (c.value === label) n = i; }); return n; };
+  const cell = (sheet, ref) => { const v = book.getWorksheet(sheet).getCell(ref).value; return v && typeof v === "object" ? v.result ?? v : v; };
+  const colRange = (r) => { const [, sh, c, a, b] = r.match(/^'([^']+)'!\$([A-Z]+)\$(\d+):\$[A-Z]+\$(\d+)$/); return Array.from({ length: b - a + 1 }, (_, i) => cell(sh, `${c}${Number(a) + i}`)); };
+  const evalSum = (f) => {
+    let m = f.match(/^(-?)SUMIF\(([^,]+),"([<>]0)"\)$/);
+    if (m) return (m[1] ? -1 : 1) * colRange(m[2]).filter((x) => (m[3] === ">0" ? x > 0 : x < 0)).reduce((a, x) => a + x, 0);
+    m = f.match(/^SUMIFS\((.+)\)$/);
+    const parts = m[1].split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/);
+    const sum = colRange(parts[0]);
+    const conds = [];
+    for (let i = 1; i < parts.length; i += 2) conds.push([colRange(parts[i]), parts[i + 1].replace(/"/g, "")]);
+    return sum.reduce((a, x, i) => (conds.every(([r, v]) => r[i] === v) ? a + (x ?? 0) : a), 0);
+  };
+  const check = (code, label, want) => {
+    const v = r9.getCell(rowOf(code), colOf(label)).value;
+    assert.ok(v && typeof v === "object" && "formula" in v, `${code} ${label} is linked`);
+    assert.equal(Math.round(evalSum(v.formula) * 100) / 100, want, `${code} ${label}: ${v.formula}`);
+    assert.equal(v.result, want);
+  };
+  check("6A1", "Central tax", 100);
+  check("8C", "Central tax", 300);
+  check("13", "Central tax", 300);
+  check("10", "Taxable value", 1000);
+  check("11", "Taxable value", 400);
+  check("11", "Central tax", 36);
 });

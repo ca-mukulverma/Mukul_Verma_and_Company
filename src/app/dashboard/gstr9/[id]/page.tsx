@@ -347,6 +347,7 @@ function JobPage() {
         state,
         values,
         docs,
+        detail,
         match,
         extra,
         addPlain: (b, sheet, taken) => addSheet(b, sheet, taken),

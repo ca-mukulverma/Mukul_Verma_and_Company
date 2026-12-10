@@ -520,10 +520,21 @@ the browser (`src/lib/gstr9-linked-excel.ts`), to keep or send to the client:
    uses, period by period, with a SUM total the summary links to.
 3. **GSTR-9**: tables 4–18 as on screen (the summary links to its rows), and
    **Last year GSTR-9** (8C, 10–13) when read or typed.
-4. **Bill-wise**: *Sales bill-wise (GSTR-1)*, *Purchases bill-wise (GSTR-2B)*
-   (with the bill's year and "In 8A"), and when the books are from Tally
-   *Books vs GSTR-1 / GSTR-2B bill-wise* with the reason, note and status of
-   each difference. Filters on, totals of the rows shown (SUBTOTAL) on top.
+4. **Bill-wise** (filters on, totals of the rows shown (SUBTOTAL) on top):
+   - Sales (GSTR-1 / 1A, as corrected): *B2B invoices*, *Credit-debit notes*,
+     *B2C large*, *Exports*, *B2C rate-wise* (B2C small is not bill-wise in
+     GSTR-1), *Sales changed next yr (10-11)* and *Earlier yrs sales in GSTR-1*.
+   - ITC: *ITC bills (GSTR-2B)* (with the bill's year and "In 8A"), *Prev yr
+     ITC taken (6A1)* and *ITC taken next yr (8C-13)* with the Next year tab's
+     "Claimed" ticks (the latter also has the capital goods / input services
+     bills of this year's 2B claimed next year), and *6B CG & IS (books)*.
+   - When the books are from Tally, *Books vs GSTR-1 / GSTR-2B bill-wise* with
+     the reason, note and status of each difference.
+   - **Linked**: the GSTR-9 sheet's 6A1, 6B capital goods / input services,
+     8A (when from the 2Bs), 8C, 10, 11 and 13 are SUMIF / SUMIFS formulas on
+     these sheets (e.g. the rows with "Claimed" Y), so the summary links
+     through to the bills. A figure is linked only where it is what the sheet
+     adds up to; otherwise it stays as a figure and its Source says it differs.
 5. The working's other sheets: returns month-wise line by line, books,
    differences, rate-wise, HSN.
 

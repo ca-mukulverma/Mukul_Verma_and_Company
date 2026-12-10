@@ -5,6 +5,9 @@ import type { SheetData } from "@/lib/gst-excel";
 import { fyLabel } from "@/lib/gstr9";
 import { COL_LABELS, GSTR9_TABLES, type BaseSection, type BaseSource, type BookMonth, type Check, type Col, type IssueNote, type RowResult, type WorkingState } from "@/lib/gstr9-working";
 import type { MatchLine } from "@/lib/gstr9-books";
+import { purchaseKey, type ChangeLine } from "@/lib/gst-read/detail";
+import type { JobDetail } from "@/lib/gstr9-detail";
+import { netOf, rateLabel, sortRateKeys } from "@/lib/gstr9-rates";
 
 // The GSTR-9 working as an Excel to keep or send to the client
 // (docs/GSTR9.md §10): the GSTR 9 SUMMARY sheet is made of formulas linked
@@ -31,6 +34,8 @@ export interface LinkedExcelInput {
   values: Map<string, RowResult>;
   // The returns' documents (when the JSONs are read)
   docs?: { sales: SalesDoc[]; purchases: PurchaseDoc[] } | null;
+  // The JSONs read (next / previous year's documents, B2C by rate)
+  detail?: JobDetail | null;
   // Books against the returns, bill by bill (when the books are from Tally)
   match?: { sales: MatchLine[]; purchases: MatchLine[] } | null;
   // Other sheets of plain rows (rate-wise, HSN, month-wise lines…)
@@ -293,11 +298,12 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
   summary.getColumn(7).width = 60;
 
   // ── Bill-wise ──
+  // A sheet of documents with a total row (SUBTOTAL: respects filters) and,
+  // per amount column, its letter and the rows, for linking
   const billSheet = (name: string, title: string, heads: string[], amountFrom: number, rows: (string | number | null)[][]) => {
     const ws = add(name);
     ws.getCell(1, 1).value = title;
     ws.getCell(1, 1).font = { bold: true };
-    // Totals of what is shown (filters respected)
     const first = 4;
     const last = first + rows.length - 1;
     ws.getCell(2, 1).value = "Total of the rows shown";
@@ -319,24 +325,103 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
     heads.forEach((h, j) => (ws.getColumn(j + 1).width = j + 1 >= amountFrom && j + 1 < amountFrom + 5 ? 15 : Math.min(40, Math.max(10, h.length + 2))));
     ws.views = [{ state: "frozen", ySplit: 3 }];
     if (rows.length) ws.autoFilter = { from: { row: 3, column: 1 }, to: { row: last, column: heads.length } };
+    // A column's range on this sheet, for SUMIF formulas
+    const range = (col: number) => `${quote(name)}!$${colLetter(col)}$${first}:$${colLetter(col)}$${Math.max(last, first)}`;
+    return { name, rows, amountFrom, range };
   };
+  type Bills = ReturnType<typeof billSheet>;
+  // GSTR-9 cells linked to a bill-wise sheet: only where the app's figure is
+  // what the sheet adds up to (else the figure stays, with a note)
+  const HEAD_OF: Partial<Record<Col, (typeof HEADS)[number]>> = { taxable: "taxable", integrated: "igst", central: "cgst", state: "sgst", cess: "cess" };
+  const linked: string[] = [];
+  const link = (code: string, sheet: Bills, cond: { col: number; is: string }[] | ">0" | "<0", why: string) => {
+    const row = r9Row.get(code);
+    const res = values.get(code);
+    if (!row || !res || !sheet.rows.length) return;
+    const tableRow = GSTR9_TABLES.flatMap((t) => t.rows).find((x) => x.code === code);
+    let all = true;
+    for (const c of tableRow?.cols ?? []) {
+      const head = HEAD_OF[c];
+      if (!head) continue;
+      const j = sheet.amountFrom + HEADS.indexOf(head);
+      const ok = (x: (string | number | null)[]) => (Array.isArray(cond) ? cond.every((k) => x[k.col - 1] === k.is) : true);
+      const sum = sheet.rows.reduce((a, x) => {
+        const n = typeof x[j - 1] === "number" ? (x[j - 1] as number) : 0;
+        if (cond === ">0") return a + Math.max(n, 0);
+        if (cond === "<0") return a + Math.max(-n, 0);
+        return ok(x) ? a + n : a;
+      }, 0);
+      const want = res.value[c] ?? 0;
+      if (Math.abs(sum - want) >= 0.5) {
+        all = false;
+        continue;
+      }
+      const formula =
+        cond === ">0" ? `SUMIF(${sheet.range(j)},">0")` : cond === "<0" ? `-SUMIF(${sheet.range(j)},"<0")` : `SUMIFS(${sheet.range(j)},${cond.map((k) => `${sheet.range(k.col)},"${k.is}"`).join(",")})`;
+      amountCell(r9Ws, row, colOf.get(c)!, { formula, result: want });
+    }
+    r9Ws.getCell(row, cols.length + 4).value = all ? `Linked: ${sheet.name} (${why})` : `${r9Ws.getCell(row, cols.length + 4).value ?? ""}; differs from ${sheet.name} (${why}): figure kept`;
+    if (all) linked.push(code);
+  };
+
   const SEC: Record<string, string> = { b2b: "B2B", b2cl: "B2C large", exp: "Export", cdnr: "Credit / debit note (registered)", cdnur: "Credit / debit note (unregistered)" };
   const fyStart = `${input.fy}-04-01`;
   const fyEnd = `${input.fy + 1}-03-31`;
-  if (input.docs?.sales.length)
+  const SALES_HEADS = ["Section", "GSTIN", "Number", "Date", "Return month", "Note", "Invoice type", "Reverse charge", "Taxable value", "IGST", "CGST", "SGST", "Cess", "Rates"];
+  const salesRows = (list: SalesDoc[]) =>
+    [...list]
+      .sort((a, b) => a.d.localeCompare(b.d) || a.n.localeCompare(b.n))
+      .map((d) => [SEC[d.s] ?? d.s, d.g ?? "", d.n, day(d.d), monthLabel(d.m), d.t === "C" ? "Credit note" : d.t === "D" ? "Debit note" : "", d.typ ?? "", d.rc ? "Y" : "", d.h.taxable, d.h.igst, d.h.cgst, d.h.sgst, d.h.cess, Object.keys(d.r).join(", ")]);
+  const sales = input.docs?.sales ?? [];
+  const asCorrected = "the year's documents as last filed, with next year's changes";
+  const b2b = sales.filter((d) => d.s === "b2b");
+  if (b2b.length) billSheet("B2B invoices (GSTR-1)", `B2B invoices of the year in GSTR-1 / 1A (${asCorrected}). SEZ and deemed exports are B2B with their invoice type.`, SALES_HEADS, 9, salesRows(b2b));
+  const notes = sales.filter((d) => d.s === "cdnr" || d.s === "cdnur");
+  if (notes.length) billSheet("Credit-debit notes (GSTR-1)", `Credit notes (negative) and debit notes of the year in GSTR-1 / 1A, registered and unregistered (${asCorrected})`, SALES_HEADS, 9, salesRows(notes));
+  const b2cl = sales.filter((d) => d.s === "b2cl");
+  if (b2cl.length) billSheet("B2C large (GSTR-1)", `B2C large invoices of the year in GSTR-1 / 1A (${asCorrected})`, SALES_HEADS, 9, salesRows(b2cl));
+  const exp = sales.filter((d) => d.s === "exp");
+  if (exp.length) billSheet("Exports (GSTR-1)", `Export invoices of the year in GSTR-1 / 1A (${asCorrected})`, SALES_HEADS, 9, salesRows(exp));
+  const b2c = input.detail?.gstr1.ratesByType.b2c;
+  if (b2c && Object.keys(b2c).length)
     billSheet(
-      "Sales bill-wise (GSTR-1)",
-      "GSTR-1 / 1A invoices and notes as last filed (credit notes negative). B2C small and nil-rated are in GSTR-1 by month and place, not bill-wise.",
-      ["Section", "GSTIN", "Number", "Date", "Return month", "Note", "Invoice type", "Reverse charge", "Taxable value", "IGST", "CGST", "SGST", "Cess", "Rates"],
+      "B2C rate-wise (GSTR-1)",
+      "B2C supplies of the year by rate: B2C small (GSTR-1 gives them by month, place and rate, not bill by bill), B2C large and notes to unregistered persons",
+      ["Rate", "Sales: taxable", "Credit less debit notes: taxable", "", "", "", "", "", "Net: taxable value", "IGST", "CGST", "SGST", "Cess"],
       9,
-      [...input.docs.sales]
-        .sort((a, b) => a.d.localeCompare(b.d) || a.n.localeCompare(b.n))
-        .map((d) => [SEC[d.s] ?? d.s, d.g ?? "", d.n, day(d.d), monthLabel(d.m), d.t === "C" ? "Credit note" : d.t === "D" ? "Debit note" : "", d.typ ?? "", d.rc ? "Y" : "", d.h.taxable, d.h.igst, d.h.cgst, d.h.sgst, d.h.cess, Object.keys(d.r).join(", ")])
+      sortRateKeys(Object.keys(b2c)).map((k) => {
+        const n = netOf(b2c[k]);
+        return [rateLabel(k), b2c[k].sales.taxable, b2c[k].notes.taxable, "", "", "", "", "", n.taxable, n.igst, n.cgst, n.sgst, n.cess];
+      })
     );
+
+  // Sales of the year changed in next year's returns (tables 10 / 11)
+  const CHANGE_HEADS = ["Section", "GSTIN", "Number", "Date", "Changed in return of", "Was: taxable", "Was: tax", "Now: taxable", "Change: taxable", "IGST", "CGST", "SGST", "Cess"];
+  const changeRows = (list: ChangeLine[]) =>
+    list.map((l) => {
+      const tax = (h: Heads | null) => (h ? h.igst + h.cgst + h.sgst + h.cess : 0);
+      return [SEC[l.sec] ?? l.sec, l.gstin ?? "", l.num ?? "", day(l.date), l.filed ? monthLabel(l.filed) : "removed", l.was?.taxable ?? 0, tax(l.was), l.now?.taxable ?? 0, l.change.taxable, l.change.igst, l.change.cgst, l.change.sgst, l.change.cess];
+    });
+  const next1 = input.detail?.gstr1.nextYear.lines ?? [];
+  if (next1.length) {
+    const sh = billSheet(
+      "Sales changed next yr (10-11)",
+      `This year's documents added, amended or removed in GSTR-1 / 1A of April – October ${input.fy + 1}: increases go to table 10, decreases to table 11 (per head)`,
+      CHANGE_HEADS,
+      9,
+      changeRows(next1)
+    );
+    link("10", sh, ">0", "increases");
+    link("11", sh, "<0", "decreases");
+  }
+  const prev1 = input.detail?.gstr1.prevYear.lines ?? [];
+  if (prev1.length) billSheet("Earlier yrs sales in GSTR-1", `Documents of earlier years filed or amended in this year's GSTR-1 / 1A (last year's GSTR-9 tables 10 / 11)`, CHANGE_HEADS, 9, changeRows(prev1));
+
+  // ── ITC ──
   const TYPE: Record<string, string> = { inv: "Invoice", C: "Credit note", D: "Debit note", isd: "ISD", impg: "Import (bill of entry)" };
-  if (input.docs?.purchases.length)
-    billSheet(
-      "Purchases bill-wise (GSTR-2B)",
+  if (input.docs?.purchases.length) {
+    const sh = billSheet(
+      "ITC bills (GSTR-2B)",
       `GSTR-2B documents of April ${input.fy} to October ${input.fy + 1} (credit notes negative). "In 8A" marks what goes into 8A as worked out from the 2Bs.`,
       ["Type", "GSTIN", "Supplier", "Number", "Date", "2B month", "Bill of", "Reverse charge", "ITC available", "In 8A", "Taxable value", "IGST", "CGST", "SGST", "Cess"],
       11,
@@ -348,6 +433,55 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
           return [TYPE[d.t] ?? d.t, d.g, d.nm, d.n, day(d.d), monthLabel(d.m), of, d.rc ? "Y" : "", d.av ? "Y" : "N", in8a ? "Y" : "", d.h.taxable, d.h.igst, d.h.cgst, d.h.sgst, d.h.cess];
         })
     );
+    if (!state.table8a) link("8A", sh, [{ col: 10, is: "Y" }], "In 8A = Y");
+  }
+  const CLAIM_HEADS = ["Claimed", "Type", "GSTIN", "Supplier", "Number", "Date", "2B month", "ITC available", "From", "", "Taxable value", "IGST", "CGST", "SGST", "Cess"];
+  const claimRows = (list: PurchaseDoc[], ticked: string[] | undefined) => {
+    const set = new Set(ticked ?? []);
+    return list.map((d) => [set.has(purchaseKey(d)) ? "Y" : "N", TYPE[d.t] ?? d.t, d.g, d.nm, d.n, day(d.d), monthLabel(d.m), d.av ? "Y" : "N", "GSTR-2B", "", d.h.taxable, d.h.igst, d.h.cgst, d.h.sgst, d.h.cess] as (string | number | null)[]);
+  };
+  const prev2b = input.detail?.gstr2b.prevYear ?? [];
+  if (prev2b.length) {
+    const sh = billSheet(
+      "Prev yr ITC taken (6A1)",
+      `Bills of earlier years in this year's GSTR-2B. "Claimed" Y: ticked as claimed in this year's 3B (Next year tab): 6A1, the previous year's ITC taken this year`,
+      CLAIM_HEADS,
+      11,
+      claimRows(prev2b, state.claimed?.prev)
+    );
+    link("6A1", sh, [{ col: 1, is: "Y" }], "Claimed = Y");
+  }
+  const late = new Set(state.itc6b?.late ?? []);
+  const lateBills = (state.itc6b?.list ?? []).filter((b) => b.in2b === "year" && late.has(b.k));
+  const next2b = input.detail?.gstr2b.nextYear ?? [];
+  if (next2b.length || lateBills.length) {
+    const rows = [
+      ...claimRows(next2b, state.claimed?.next),
+      ...lateBills.map((b) => ["Y", b.t === "cg" ? "Capital goods" : "Input services", b.g ?? "", b.party ?? "", b.no, day(b.d), b.m ? monthLabel(b.m) : "", "Y", "Books: this year's 2B, claimed next year", "", 0, b.v.integrated ?? 0, b.v.central ?? 0, b.v.state ?? 0, b.v.cess ?? 0] as (string | number | null)[]),
+    ];
+    const sh = billSheet(
+      "ITC taken next yr (8C-13)",
+      `This year's bills in the GSTR-2B of April – October ${input.fy + 1}, and capital goods / input services bills of this year's 2B claimed in next year's 3B. "Claimed" Y: 8C, and 13`,
+      CLAIM_HEADS,
+      11,
+      rows
+    );
+    link("8C", sh, [{ col: 1, is: "Y" }], "Claimed = Y");
+    link("13", sh, [{ col: 1, is: "Y" }], "Claimed = Y");
+  }
+  const bills6b = state.itc6b?.list ?? [];
+  if (bills6b.length) {
+    const status = (b: (typeof bills6b)[number]) => (b.in2b === "year" ? (late.has(b.k) ? "8C / 13: claimed next year" : "6B") : b.in2b === "next" ? "Next year's 2B (Next year tab)" : "No 2B: in 6B inputs");
+    const sh = billSheet(
+      "6B CG & IS (books)",
+      "Capital goods and input services ITC in the books (Tally), bill by bill, and where each is in the 2Bs. 6B's total is the GSTR-3B's; inputs is the balance",
+      ["Type", "Goes to", "GSTIN", "Party", "Bill", "Date", "2B month", "", "", "", "Taxable value", "IGST", "CGST", "SGST", "Cess"],
+      11,
+      bills6b.map((b) => [b.t === "cg" ? "Capital goods" : "Input services", status(b), b.g ?? "", b.party ?? "", b.no, day(b.d), b.m ? monthLabel(b.m) : "", "", "", "", 0, b.v.integrated ?? 0, b.v.central ?? 0, b.v.state ?? 0, b.v.cess ?? 0])
+    );
+    link("6B-CG", sh, [{ col: 1, is: "Capital goods" }, { col: 2, is: "6B" }], "capital goods to 6B");
+    link("6B-IS", sh, [{ col: 1, is: "Input services" }, { col: 2, is: "6B" }], "input services to 6B");
+  }
   const issues = state.issues ?? {};
   const matchRows = (list: MatchLine[]) =>
     list.map((l) => {
