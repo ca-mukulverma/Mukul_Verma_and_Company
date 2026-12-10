@@ -1,4 +1,4 @@
-import { addHeads, addPayments, Gstr2bRead, Gstr3bRead, Heads, isNil, Payment3b, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
+import { addHeads, addPayments, Gstr2bRead, Gstr3bRead, Heads, isNil, Payment3b, paymentUsable, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
 import { buildPeriod, DocRead, monthLabel, PeriodResult, RowKey, sumRows } from "@/lib/gst-read/working";
 import { bookRatesOf, claimedTotal, gstr1Rates, YEAR_KEY, type BookRates, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
 import { addRateTables, RateTable, rateTableTotal, ROUND_OFF } from "@/lib/gstr9-rates";
@@ -309,8 +309,8 @@ export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearRetur
       reversed: sum((r) => addHeads(r.itc.reversedRules, r.itc.reversedOthers)),
       ineligible: sum((r) => r.itc.ineligible),
     },
-    paid: addPayments(...reads3b.map((r) => r.payment ?? payableOnly(r))),
-    missingPaid: withPeriod.filter((x) => !x.read.payment).map((x) => x.start),
+    paid: addPayments(...reads3b.map((r) => (paymentUsable(r) ? r.payment : payableOnly(r)))),
+    missingPaid: withPeriod.filter((x) => !paymentUsable(x.read)).map((x) => x.start),
     missing3b: periods.filter((p) => !p.files.some((f) => f.kind === "GSTR3B_PDF" && f.docId)).map((p) => p.start),
     missing2b: periods.filter((p) => p.files.some((f) => f.kind === "GSTR2B_JSON" && !f.docId)).map((p) => p.start),
   };

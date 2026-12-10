@@ -107,6 +107,18 @@ export function addPayments(...list: (Payment3b | null | undefined)[]): Payment3
   return out;
 }
 
+// A 6.1 read worth using: something in it, or nothing to pay in the return
+// (3.1 a, b and d carry no tax). An all-nil 6.1 on a return with tax on it
+// was misread (the table's cells were not where expected)
+export function paymentUsable(r: { payment?: Payment3b | null; outward?: Heads; zeroRated?: Heads; rcmInward?: Heads }): boolean {
+  const p = r.payment;
+  if (!p) return false;
+  const any = PAYMENT_HEADS.some((k) => Object.values(p[k] ?? {}).some((n) => Math.abs(Number(n) || 0) >= 1));
+  if (any) return true;
+  const tax = (h?: Heads) => (h ? Math.abs(h.igst) + Math.abs(h.cgst) + Math.abs(h.sgst) + Math.abs(h.cess) : 0);
+  return tax(r.outward) + tax(r.zeroRated) + tax(r.rcmInward) < 1;
+}
+
 export interface Gstr2bRead extends ReadBase {
   form: "GSTR2B";
   source: "JSON";

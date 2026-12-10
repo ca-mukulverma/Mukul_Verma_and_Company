@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { partyName } from "@/lib/compliance";
 import { todayIST, utcDate } from "@/lib/compliance-periods";
 import { loadPeriods } from "@/lib/gst-working";
-import type { GstRead } from "@/lib/gst-read/types";
+import { paymentUsable, type GstRead } from "@/lib/gst-read/types";
 import type { DocRead, PeriodResult } from "@/lib/gst-read/working";
 import { buildPartyPeriods, year2b, yearReturns } from "@/lib/gstr9-working";
 import { allFiled, allMonths, billDescription, FILE_KINDS, files9c, fyLabel, isMonthlyKind, stageOf, type Gstr9FileKind } from "@/lib/gstr9";
@@ -131,8 +131,8 @@ export interface ReturnFileRow {
 const RETURN_DOC_KINDS = ["RETURN_PDF", "RETURN_JSON", "GSTR1A_PDF", "GSTR1A_JSON", "GSTR2B_JSON"] as const;
 
 const needsRead = (gst: unknown) => {
-  const g = gst as { form?: string; source?: string; payment?: unknown } | null;
-  return !g || (g.form === "GSTR3B" && g.source === "PDF" && !g.payment);
+  const g = gst as (Parameters<typeof paymentUsable>[0] & { form?: string; source?: string }) | null;
+  return !g || (g.form === "GSTR3B" && g.source === "PDF" && !paymentUsable(g));
 };
 
 export async function returnFiles(job: { id: string; clientId: string | null; financialYear: number }): Promise<ReturnFileRow[]> {

@@ -326,3 +326,17 @@ test("GSTR 9 summary: 6B of the year, linked Excel and summary PDF", async () =>
   assert.match(pdf, /GSTR 9 SUMMARY/);
   assert.match(pdf, /Bills of March booked in April/);
 });
+
+test("an all-nil 6.1 on a 3B with tax is not trusted", async () => {
+  const T = await jiti.import(path.join(root, "src/lib/gst-read/types.ts"));
+  const zero = { payable: 0, itcIgst: 0, itcCgst: 0, itcSgst: 0, itcCess: 0, cash: 0, interest: 0, fee: 0 };
+  const nil = { igst: zero, cgst: zero, sgst: zero, cess: zero };
+  assert.equal(T.paymentUsable({ payment: nil, outward: h(100000, 9000), zeroRated: Z, rcmInward: Z }), false);
+  assert.equal(T.paymentUsable({ payment: nil, outward: Z, zeroRated: Z, rcmInward: Z }), true);
+  const withNil = docs.map((d) => (d.read.form === "GSTR3B" ? { ...d, read: { ...d.read, payment: nil } } : d));
+  const periods = W.buildPartyPeriods(withNil, "2025-04", "2026-03");
+  const year = W.yearReturns(periods, withNil);
+  assert.equal(year.missingPaid.length, 12);
+  // Payable from 3.1 instead
+  assert.equal(year.paid.cgst.payable, 124200);
+});

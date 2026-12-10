@@ -1,4 +1,4 @@
-import { Gstr3bRead, Heads, Payment3b, PaymentHead, ZERO, ZERO_PAYMENT } from "./types";
+import { Gstr3bRead, Heads, Payment3b, PaymentHead, paymentUsable, ZERO, ZERO_PAYMENT } from "./types";
 import { amountsAfter, findLine, isoDate, monthOfPeriod, trailingAmounts } from "./pdf-lines";
 
 // GSTR-3B: the filed PDF from the portal. Each table row is found by its
@@ -113,7 +113,9 @@ export function readGstr3bPdf(lines: string[]): Gstr3bRead | null {
   const reversedOthers = row("4B(2)", /^\(2\) Others/i, itcRow, 4);
   const net = row("4C", /^C\. Net ITC available/i, itcRow, 4);
   const ineligible = row("4D(2)", /^\(2\) Ineligible ITC/i, itcRow, 4);
-  const payment = readPayment(lines);
+  const read6 = readPayment(lines);
+  // A nil 6.1 on a return with tax on it is a misread: not kept
+  const payment = paymentUsable({ payment: read6, outward, zeroRated, rcmInward }) ? read6 : null;
 
   return {
     form: "GSTR3B",
