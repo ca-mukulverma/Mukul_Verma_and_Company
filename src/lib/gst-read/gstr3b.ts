@@ -1,5 +1,5 @@
-import { Gstr3bRead, Heads, Payment3b, PaymentHead, ZERO, ZERO_PAYMENT } from "./types";
-import { amountsAfter, findLine, isoDate, monthOfPeriod, trailingAmounts } from "./pdf-lines";
+import { Gstr3bRead, Heads, Payment3b, PaymentHead, paymentUsable, ZERO, ZERO_PAYMENT } from "./types";
+import { amountsAfter, findLine, isoDate, monthOfPeriod } from "./pdf-lines";
 
 // GSTR-3B: the filed PDF from the portal. Each table row is found by its
 // label; its amounts are on the same line or just after (long labels wrap).
@@ -14,23 +14,55 @@ const outwardRow = (a: number[] | null): Heads | null =>
 const itcRow = (a: number[] | null): Heads | null =>
   a && a.length >= 4 ? { taxable: 0, igst: a[a.length - 4], cgst: a[a.length - 3], sgst: a[a.length - 2], cess: a[a.length - 1] } : null;
 
-// Table 6.1, payment of tax. Each head's row reads: total tax payable, paid
-// through ITC (integrated, central, state / UT, cess), tax paid in cash,
-// interest paid in cash, late fee paid in cash; "-" where a cell doesn't
-// apply. (A) is other than reverse charge, (B) reverse charge (paid in cash
-// only). null: the table isn't in the PDF or its rows can't be made out.
+// Table 6.1, payment of tax, as the portal prints it now: each head's row
+// reads total tax payable, adjustment of negative liability of the previous
+// period, net tax payable, paid through ITC (integrated, central, state / UT,
+// cess), paid in cash, interest paid in cash, late fee paid in cash; "-"
+// where a cell doesn't apply. (Older PDFs have no adjustment and net columns:
+// eight cells.) The head's name wraps ("Central" / "tax") and so do long
+// amounts ("413996.0" / "0"): the next line holds the rest of the cut cells,
+// in order. (A) is other than reverse charge, (B) reverse charge and 9(5)
+// supplies (paid in cash). null: the table isn't in the PDF or its rows
+// can't be made out.
 const HEAD_ROWS: [keyof Payment3b, RegExp][] = [
-  ["igst", /^Integrated\s+tax\b/i],
-  ["cgst", /^Central\s+tax\b/i],
-  ["sgst", /^State\s*\/?\s*UT\s+tax\b/i],
-  ["cess", /^Cess\b/i],
+  ["igst", /^Integrated(\s+tax)?(\s|$)/i],
+  ["cgst", /^Central(\s+tax)?(\s|$)/i],
+  ["sgst", /^State\s*\/?\s*UT(\s+tax)?(\s|$)/i],
+  ["cess", /^Cess(\s|$)/i],
 ];
+const CELL = /^(-|-?[\d,]*\d[\d,]*\.?\d*)$/;
+// A whole amount (two decimals) or "-"; anything else was cut by the wrap
+const whole = (t: string) => t === "-" || /^-?[\d,]+\.\d{2}$/.test(t);
 
-function rowAmounts(lines: string[], at: number, end: number): number[] {
-  const own = trailingAmounts(lines[at]);
-  if (own.length) return own;
-  // The label alone on its line: the amounts are on the next one
-  return at + 1 < end && !HEAD_ROWS.some(([, p]) => p.test(lines[at + 1])) ? trailingAmounts(lines[at + 1]) : [];
+// The cells of a head's row, the cut ones made whole from the lines below
+export function paymentCells(lines: string[], at: number, end: number): number[] {
+  const tokens = lines[at].split(/\s+/).filter(Boolean);
+  const first = tokens.findIndex((t) => CELL.test(t));
+  if (first < 0) return [];
+  const cells = tokens.slice(first);
+  if (!cells.every((t) => CELL.test(t))) return [];
+  for (let i = at + 1; i < end && cells.some((c) => !whole(c)); i++) {
+    if (HEAD_ROWS.some(([, p]) => p.test(lines[i])) || /^\(/.test(lines[i])) break;
+    for (const frag of lines[i].split(/\s+/).filter((t) => /^[\d.,]+$/.test(t))) {
+      const cut = cells.findIndex((c) => !whole(c));
+      if (cut < 0) break;
+      cells[cut] += frag;
+    }
+  }
+  return cells.map((c) => (c === "-" ? 0 : Number(c.replace(/,/g, "")) || 0));
+}
+
+function paymentRow(x: number[]): PaymentHead | null {
+  if (x.length >= 10) {
+    // Payable net of the negative liability adjusted (GSTR-9 table 9)
+    const [, , payable, itcIgst, itcCgst, itcSgst, itcCess, cash, interest, fee] = x.slice(-10);
+    return { payable, itcIgst, itcCgst, itcSgst, itcCess, cash, interest, fee };
+  }
+  if (x.length >= 8) {
+    const [payable, itcIgst, itcCgst, itcSgst, itcCess, cash, interest, fee] = x.slice(-8);
+    return { payable, itcIgst, itcCgst, itcSgst, itcCess, cash, interest, fee };
+  }
+  return null;
 }
 
 export function readPayment(lines: string[]): Payment3b | null {
@@ -39,40 +71,41 @@ export function readPayment(lines: string[]): Payment3b | null {
   const a = findLine(lines, /^\(A\)\s*Other than reverse charge/i, start);
   if (a < 0) return null;
   const b = findLine(lines, /^\(B\)\s*Reverse charge/i, a);
-  const afterB = b < 0 ? -1 : findLine(lines, /^(Breakup of tax liability|Verification|\d+(\.\d+)?\s+[A-Z])/i, b + 1);
-  const endA = b < 0 ? Math.min(lines.length, a + 12) : b;
-  const endB = b < 0 ? b : afterB < 0 ? Math.min(lines.length, b + 12) : afterB;
+  const after = findLine(lines, /^(Breakup of tax liability|Verification|\d+(\.\d+)?\s+[A-Z])/i, (b < 0 ? a : b) + 1);
+  const endA = b >= 0 ? b : after >= 0 ? after : Math.min(lines.length, a + 20);
+  const endB = b < 0 ? -1 : after >= 0 ? after : Math.min(lines.length, b + 20);
   const out = Object.fromEntries(HEAD_ROWS.map(([k]) => [k, { ...ZERO_PAYMENT }])) as Payment3b;
-  let found = 0;
-  let from = a + 1;
-  for (const [key, pattern] of HEAD_ROWS) {
-    const at = findLine(lines.slice(0, endA), pattern, from);
-    if (at < 0) continue;
-    from = at + 1;
-    const x = rowAmounts(lines, at, endA);
-    // Every cell is printed ("-" where it doesn't apply): anything else
-    // can't be placed in its column
-    if (x.length < 8) return null;
-    const [payable, itcIgst, itcCgst, itcSgst, itcCess, cash, interest, fee] = x.slice(-8);
-    out[key] = { payable, itcIgst, itcCgst, itcSgst, itcCess, cash, interest, fee };
-    found++;
-  }
-  if (!found) return null;
-  if (b >= 0) {
-    from = b + 1;
-    for (const [key, pattern] of HEAD_ROWS) {
-      const at = findLine(lines.slice(0, endB), pattern, from);
-      if (at < 0) continue;
-      from = at + 1;
-      const x = rowAmounts(lines, at, endB);
-      if (!x.length) continue;
-      // Reverse charge is paid in cash: payable, (ITC cells "-"), cash, …
-      const payable = x[0];
-      const cash = x.length >= 6 ? x[5] : x.length >= 2 ? x[1] : x[0];
-      const row: PaymentHead = out[key];
-      out[key] = { ...row, payable: row.payable + payable, cash: row.cash + cash };
+
+  const rows = (from: number, end: number) => {
+    const found: [keyof Payment3b, PaymentHead | null][] = [];
+    for (let i = from; i < end; i++) {
+      const head = HEAD_ROWS.find(([, p]) => p.test(lines[i]));
+      if (!head) continue;
+      const cells = paymentCells(lines, i, end);
+      if (cells.length) found.push([head[0], paymentRow(cells)]);
     }
-  }
+    return found;
+  };
+
+  const partA = rows(a + 1, endA);
+  // A row that can't be placed column by column: nothing is trusted
+  if (!partA.length || partA.some(([, r]) => !r)) return null;
+  for (const [k, r] of partA) out[k] = r!;
+  if (b >= 0)
+    for (const [k, r] of rows(b + 1, endB)) {
+      if (!r) continue;
+      const was = out[k];
+      out[k] = {
+        payable: was.payable + r.payable,
+        itcIgst: was.itcIgst + r.itcIgst,
+        itcCgst: was.itcCgst + r.itcCgst,
+        itcSgst: was.itcSgst + r.itcSgst,
+        itcCess: was.itcCess + r.itcCess,
+        cash: was.cash + r.cash,
+        interest: was.interest + r.interest,
+        fee: was.fee + r.fee,
+      };
+    }
   return out;
 }
 
@@ -113,7 +146,11 @@ export function readGstr3bPdf(lines: string[]): Gstr3bRead | null {
   const reversedOthers = row("4B(2)", /^\(2\) Others/i, itcRow, 4);
   const net = row("4C", /^C\. Net ITC available/i, itcRow, 4);
   const ineligible = row("4D(2)", /^\(2\) Ineligible ITC/i, itcRow, 4);
-  const payment = readPayment(lines);
+  const read6 = readPayment(lines);
+  // A nil 6.1 on a return with tax on it is a misread: not kept
+  const payment = paymentUsable({ payment: read6, outward, zeroRated, rcmInward }) ? read6 : null;
+  const at61 = findLine(lines, /^6\.1\s*Payment of tax/i);
+  const paymentLines = !payment && at61 >= 0 ? lines.slice(at61, at61 + 45).map((l) => l.slice(0, 200)) : undefined;
 
   return {
     form: "GSTR3B",
@@ -131,5 +168,6 @@ export function readGstr3bPdf(lines: string[]): Gstr3bRead | null {
     itc: { importGoods, importServices, rcm, isd, other, reversedRules, reversedOthers, net, ineligible },
     unread,
     payment,
+    ...(paymentLines && { paymentLines }),
   };
 }

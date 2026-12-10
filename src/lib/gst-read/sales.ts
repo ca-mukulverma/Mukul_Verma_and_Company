@@ -177,7 +177,9 @@ export function readSalesPdf(lines: string[]): SalesRead | null {
     const stated = toHeads(amountsAfter(lines, total, 5));
     const read = addHeads(parts.b2b, parts.b2c, parts.exports, parts.amend, parts.notes, parts.notesAmend, parts.advIn, parts.advInAmend);
     const minusAdjusted = subHeads(read, addHeads(parts.advOut, parts.advOutAmend));
-    unbalanced = Math.abs(round2(minusAdjusted.taxable - stated.taxable)) >= 1 && Math.abs(round2(read.taxable - stated.taxable)) >= 1;
+    // The stated total may or may not take in nil / exempt / non-GST supplies
+    const off = (x: Heads) => Math.abs(round2(x.taxable - stated.taxable)) >= 1;
+    unbalanced = [read, minusAdjusted].every((x) => off(x) && off(addHeads(x, parts.taxFree)));
   }
 
   return {
