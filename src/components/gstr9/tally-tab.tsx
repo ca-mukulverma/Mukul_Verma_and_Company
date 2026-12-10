@@ -8,10 +8,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiError } from "@/components/compliance/types";
 import { downloadTallyExtension, extensionCanReadBooks, tallyExtensionVersion, BOOKS_EXTENSION_VERSION } from "@/components/billing/tally-extension";
-import { addHeads, type Heads } from "@/lib/gst-read/types";
+import { addHeads, ZERO, type Heads } from "@/lib/gst-read/types";
+import { monthLabel } from "@/lib/gst-read/working";
 import { rateLabel, sortRateKeys } from "@/lib/gstr9-rates";
 import { itc6bSplit, workOutBooks, type BooksResult, type BooksSource, type ClassifiedVoucher, type JobBooks, type Mapping, type Suggestion, type TallyBooksFile, type VoucherFilter } from "@/lib/gstr9-books";
-import { sumBooks, type BookMonth, type VoucherReview, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
+import { sumBooks, type BookMonth, type Itc6bBill, type Values, type VoucherReview, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import { addRateTables } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
 import { AmountInput, HeadsTd, HeadsTh, money } from "./cells";
@@ -114,7 +115,19 @@ export function TallyTab({
         const docs = await loadDetailDocs(job.id);
         const split = itc6bSplit(result, docs.purchases, job.financialYear);
         const tax = (h: { igst: number; cgst: number; sgst: number; cess: number }) => ({ integrated: h.igst, central: h.cgst, state: h.sgst, cess: h.cess });
-        itc6b = { cg: tax(split.cg), is: tax(split.is), bills: split.bills, notIn2b: { cg: tax(split.notIn2b.cg), is: tax(split.notIn2b.is), count: split.notIn2b.count }, at: new Date().toISOString(), by: userName };
+        const list = split.list.map((b) => ({ k: b.k, no: b.no, party: b.party, g: b.g, d: b.d, t: b.t, v: tax(b.h), in2b: b.in2b, m: b.m, nk: b.nk }));
+        // Bills ticked as claimed next year stay ticked when filled again
+        const late = (state.itc6b?.late ?? []).filter((k) => list.some((b) => b.k === k && b.in2b === "year"));
+        itc6b = {
+          cg: tax(split.cg),
+          is: tax(split.is),
+          bills: split.bills,
+          notIn2b: { cg: tax(split.notIn2b.cg), is: tax(split.notIn2b.is), count: split.notIn2b.count },
+          list,
+          late,
+          at: new Date().toISOString(),
+          by: userName,
+        };
       } catch {
         toast.warning("The GSTR-2B bills couldn't be loaded: 6B capital goods / input services not filled");
       }
@@ -244,7 +257,7 @@ export function TallyTab({
       {result && (
         <>
           <ReviewPanel result={result} sources={loaded} state={state} onChange={onChange} readOnly={readOnly} userName={userName} />
-          <Summary result={result} periods={periods} sources={loaded} allMapped={allMapped} readOnly={readOnly} onFill={fill} filledAt={state.booksSource?.kind === "tally" ? state.booksSource.at : null} itc6b={state.itc6b ?? null} />
+          <Summary result={result} periods={periods} sources={loaded} allMapped={allMapped} readOnly={readOnly} onFill={fill} filledAt={state.booksSource?.kind === "tally" ? state.booksSource.at : null} state={state} onChange={onChange} />
         </>
       )}
 
@@ -466,7 +479,8 @@ function Summary({
   readOnly,
   onFill,
   filledAt,
-  itc6b,
+  state,
+  onChange,
 }: {
   result: BooksResult;
   periods: WorkPeriod[];
@@ -475,7 +489,8 @@ function Summary({
   readOnly: boolean;
   onFill: () => void;
   filledAt: string | null;
-  itc6b: WorkingState["itc6b"];
+  state: WorkingState;
+  onChange: (next: WorkingState) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [voucher, setVoucher] = useState<string | null>(null);
@@ -647,31 +662,7 @@ function Summary({
               ))}
             </tbody>
           </table>
-          {itc6b ? (
-            <div className="mt-2 rounded-md border p-2 text-xs">
-              <div className="font-semibold">Taken to GSTR-9 6B (bills found in the GSTR-2B of the year)</div>
-              <table className="mt-1 w-full">
-                <tbody>
-                  {(
-                    [
-                      ["Capital goods (6B)", itc6b.cg, `${itc6b.bills.cg} bill(s)`],
-                      ["Input services (6B)", itc6b.is, `${itc6b.bills.is} bill(s)`],
-                      ["Not in GSTR-2B: left in inputs", { integrated: (itc6b.notIn2b.cg.integrated ?? 0) + (itc6b.notIn2b.is.integrated ?? 0), central: (itc6b.notIn2b.cg.central ?? 0) + (itc6b.notIn2b.is.central ?? 0), state: (itc6b.notIn2b.cg.state ?? 0) + (itc6b.notIn2b.is.state ?? 0), cess: (itc6b.notIn2b.cg.cess ?? 0) + (itc6b.notIn2b.is.cess ?? 0) }, `${itc6b.notIn2b.count} bill(s)`],
-                    ] as const
-                  ).map(([label, x, n]) => (
-                    <tr key={label} className="border-b">
-                      <td className="px-2 py-0.5">{label}</td>
-                      <HeadsTd h={{ taxable: 0, igst: x.integrated ?? 0, cgst: x.central ?? 0, sgst: x.state ?? 0, cess: x.cess ?? 0 }} taxable={false} />
-                      <td className="px-2 py-0.5 text-muted-foreground">{n}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <p className="mt-1 text-muted-foreground">6B inputs is the balance of the ITC availed in GSTR-3B. Worked out when the books are filled ({new Date(itc6b.at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}).</p>
-            </div>
-          ) : (
-            <p className="mt-2 text-xs text-muted-foreground">6B capital goods and input services are taken from here (bills found in the year&apos;s GSTR-2B) when the books are filled.</p>
-          )}
+          <Itc6bPanel state={state} onChange={onChange} readOnly={readOnly} />
           {result.hsn.length > 0 && (
             <details className="mt-2 text-xs">
               <summary className="cursor-pointer font-semibold">HSN from the stock items sold ({result.hsn.length})</summary>
@@ -979,6 +970,104 @@ function SuggestionTable({
           })}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+// Table 6B: capital goods and input services from the books, bill by bill,
+// with where each bill is in the 2Bs (docs/GSTR9.md table 6)
+function Itc6bPanel({ state, onChange, readOnly }: { state: WorkingState; onChange: (next: WorkingState) => void; readOnly: boolean }) {
+  const x = state.itc6b;
+  if (!x) return <p className="mt-2 text-xs text-muted-foreground">6B capital goods and input services are taken from here (bills found in the year&apos;s GSTR-2B) when the books are filled.</p>;
+  const list = x.list ?? [];
+  const late = new Set(x.late ?? []);
+  const next = new Set(state.claimed?.next ?? []);
+  const sum = (pick: (b: Itc6bBill) => boolean): Heads => {
+    const h = { ...ZERO };
+    for (const b of list.filter(pick)) {
+      h.igst += b.v.integrated ?? 0;
+      h.cgst += b.v.central ?? 0;
+      h.sgst += b.v.state ?? 0;
+      h.cess += b.v.cess ?? 0;
+    }
+    return h;
+  };
+  const toHeads = (v: Values): Heads => ({ taxable: 0, igst: v.integrated ?? 0, cgst: v.central ?? 0, sgst: v.state ?? 0, cess: v.cess ?? 0 });
+  const rows: [string, Heads, number][] = list.length
+    ? [
+        ["Capital goods: in this year's 2B (6B)", sum((b) => b.t === "cg" && b.in2b === "year" && !late.has(b.k)), list.filter((b) => b.t === "cg" && b.in2b === "year" && !late.has(b.k)).length],
+        ["Input services: in this year's 2B (6B)", sum((b) => b.t === "is" && b.in2b === "year" && !late.has(b.k)), list.filter((b) => b.t === "is" && b.in2b === "year" && !late.has(b.k)).length],
+        ["In this year's 2B, claimed in next year's 3B (8C / 13)", sum((b) => b.in2b === "year" && late.has(b.k)), list.filter((b) => b.in2b === "year" && late.has(b.k)).length],
+        ["Only in next year's 2B, April – October (Next year tab: 8C / 13 when ticked)", sum((b) => b.in2b === "next"), list.filter((b) => b.in2b === "next").length],
+        ["In no 2B: left in 6B inputs", sum((b) => b.in2b === "none"), list.filter((b) => b.in2b === "none").length],
+      ]
+    : [
+        ["Capital goods (6B)", toHeads(x.cg), x.bills.cg],
+        ["Input services (6B)", toHeads(x.is), x.bills.is],
+        ["Not in this year's 2B: left in inputs", addHeads(toHeads(x.notIn2b.cg), toHeads(x.notIn2b.is)), x.notIn2b.count],
+      ];
+  const setLate = (k: string, on: boolean) => onChange({ ...state, itc6b: { ...x, late: on ? [...late, k] : [...late].filter((y) => y !== k) } });
+  const setNext = (k: string, on: boolean) => onChange({ ...state, claimed: { ...state.claimed, next: on ? [...next, k] : [...next].filter((y) => y !== k) } });
+  return (
+    <div className="mt-2 rounded-md border p-2 text-xs">
+      <div className="font-semibold">Table 6B: capital goods and input services from the books</div>
+      <table className="mt-1 w-full">
+        <tbody>
+          {rows.map(([label, h, n]) => (
+            <tr key={label} className="border-b">
+              <td className="px-2 py-0.5">{label}</td>
+              <HeadsTd h={h} taxable={false} />
+              <td className="px-2 py-0.5 text-muted-foreground">{n} bill(s)</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-1 text-muted-foreground">
+        The total of 6B is the GSTR-3B ITC (less 6A1); only its split comes from here. Capital goods and input services are kept within that total (scaled down if more, with a check);
+        inputs is the balance. Worked out when the books were filled ({new Date(x.at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}){list.length ? "" : ": fill the books again for the bill-wise list"}.
+      </p>
+      {list.length > 0 && (
+        <details className="mt-1">
+          <summary className="cursor-pointer">Bill-wise ({list.length})</summary>
+          <div className="max-h-[24rem] overflow-auto">
+            <table className="w-full">
+              <thead className="sticky top-0 bg-background">
+                <tr className="border-b text-muted-foreground">
+                  {["Date", "Bill", "Party", "GSTIN", "Type", "In 2B of"].map((h) => (
+                    <th key={h} className="px-2 py-1 text-left font-medium">
+                      {h}
+                    </th>
+                  ))}
+                  <HeadsTh taxable={false} />
+                  <th className="px-2 py-1 text-left font-medium">Claimed in next year&apos;s 3B</th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((b) => (
+                  <tr key={b.k} className="border-b">
+                    <td className="whitespace-nowrap px-2 py-0.5">{day(b.d)}</td>
+                    <td className="px-2 py-0.5">{b.no}</td>
+                    <td className="px-2 py-0.5">{b.party ?? ""}</td>
+                    <td className="px-2 py-0.5 font-mono">{b.g ?? ""}</td>
+                    <td className="px-2 py-0.5">{b.t === "cg" ? "Capital goods" : "Input services"}</td>
+                    <td className="whitespace-nowrap px-2 py-0.5">{b.m ? monthLabel(b.m) : "none"}</td>
+                    <HeadsTd h={toHeads(b.v)} taxable={false} />
+                    <td className="px-2 py-0.5">
+                      {b.in2b === "year" ? (
+                        <input type="checkbox" disabled={readOnly} checked={late.has(b.k)} onChange={(e) => setLate(b.k, e.target.checked)} title="Ticked: out of 6B, into 8C / 13" />
+                      ) : b.in2b === "next" && b.nk ? (
+                        <input type="checkbox" disabled={readOnly} checked={next.has(b.nk)} onChange={(e) => setNext(b.nk!, e.target.checked)} title="The same tick as on the Next year tab: 8C / 13" />
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
     </div>
   );
 }

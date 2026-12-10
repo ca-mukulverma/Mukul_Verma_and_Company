@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { addHeads, Heads, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
-import { docNo, type PurchaseDoc, type SalesDoc } from "@/lib/gst-read/detail";
+import { docNo, purchaseKey, type PurchaseDoc, type SalesDoc } from "@/lib/gst-read/detail";
 import { isTaxedKey, RateTable, rateKey, rateOf, TAX_RATES } from "@/lib/gstr9-rates";
 import { amount, attr, blocks, field, objects, tallyDate, withoutLists } from "@/lib/tally-xml";
 import type { BookMonth, VoucherReview } from "@/lib/gstr9-working";
@@ -840,24 +840,56 @@ export function matchPurchases(books: BooksResult, docs: PurchaseDoc[]): MatchLi
 // services ITC, taken only for bills found in the year's GSTR-2B (April to
 // March, not reverse charge, imports or ISD); 6B inputs is the balance of
 // the ITC availed. Bills not in those 2Bs are kept apart for staff to see.
+// A capital-goods or input-services bill of the books, and where it is in
+// the 2Bs: this year's (April to March: goes to 6B), next year's (April to
+// October next year: 8C / 13 through the Next year tab ticks), or none
+export interface Bill6b {
+  k: string;
+  no: string;
+  party?: string;
+  g?: string;
+  d: string;
+  t: "cg" | "is";
+  h: Heads;
+  in2b: "year" | "next" | "none";
+  // The 2B month it is in, and its key in that 2B (for the Next year ticks)
+  m?: string;
+  nk?: string;
+}
 export interface Itc6bSplit {
   cg: Heads;
   is: Heads;
   bills: { cg: number; is: number };
   notIn2b: { cg: Heads; is: Heads; count: number };
+  list: Bill6b[];
 }
-
 export function itc6bSplit(books: BooksResult, docs: PurchaseDoc[], fy: number): Itc6bSplit {
-  const from = `${fy}-04`;
-  const to = `${fy + 1}-03`;
-  const twoB = new Set<string>();
-  for (const d of docs) if (d.t !== "impg" && d.t !== "isd" && !d.rc && d.m >= from && d.m <= to) twoB.add(`${d.g}|${docNo(d.n)}`);
-  const out: Itc6bSplit = { cg: { ...ZERO }, is: { ...ZERO }, bills: { cg: 0, is: 0 }, notIn2b: { cg: { ...ZERO }, is: { ...ZERO }, count: 0 } };
+  const yearFrom = `${fy}-04`;
+  const yearTo = `${fy + 1}-03`;
+  const nextTo = `${fy + 1}-10`;
+  const year = new Map<string, PurchaseDoc>();
+  const next = new Map<string, PurchaseDoc>();
+  for (const d of docs) {
+    if (d.t === "impg" || d.t === "isd" || d.rc) continue;
+    const key = `${d.g}|${docNo(d.n)}`;
+    if (d.m >= yearFrom && d.m <= yearTo) year.set(key, d);
+    else if (d.m > yearTo && d.m <= nextTo && !next.has(key)) next.set(key, d);
+  }
+  const out: Itc6bSplit = { cg: { ...ZERO }, is: { ...ZERO }, bills: { cg: 0, is: 0 }, notIn2b: { cg: { ...ZERO }, is: { ...ZERO }, count: 0 }, list: [] };
   for (const v of books.vouchers) {
     if (!v.itc || (v.itcType !== "cg" && v.itcType !== "is")) continue;
-    const keys = [v.ref ? `${v.gstin}|${docNo(v.ref)}` : null, `${v.gstin}|${docNo(v.no)}`].filter((k): k is string => !!k);
+    const keys = v.gstin ? [v.ref ? `${v.gstin}|${docNo(v.ref)}` : null, `${v.gstin}|${docNo(v.no)}`].filter((k): k is string => !!k) : [];
     const itc = { ...v.itc, taxable: 0 };
-    if (v.gstin && keys.some((k) => twoB.has(k))) {
+    const inYear = keys.map((k) => year.get(k)).find(Boolean);
+    const inNext = inYear ? undefined : keys.map((k) => next.get(k)).find(Boolean);
+    const bill: Bill6b = { k: v.key, no: v.ref || v.no, party: v.party, g: v.gstin, d: v.d, t: v.itcType, h: itc, in2b: inYear ? "year" : inNext ? "next" : "none" };
+    const doc = inYear ?? inNext;
+    if (doc) {
+      bill.m = doc.m;
+      bill.nk = purchaseKey(doc);
+    }
+    out.list.push(bill);
+    if (inYear) {
       out[v.itcType] = addHeads(out[v.itcType], itc);
       out.bills[v.itcType]++;
     } else {
@@ -865,6 +897,7 @@ export function itc6bSplit(books: BooksResult, docs: PurchaseDoc[], fy: number):
       out.notIn2b.count++;
     }
   }
+  out.list.sort((x, y) => x.d.localeCompare(y.d) || x.no.localeCompare(y.no));
   return out;
 }
 

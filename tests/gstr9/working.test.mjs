@@ -421,4 +421,32 @@ test("6B capital goods and input services from the books, only bills in the year
   // inputs = 3B ITC less capital goods and input services
   const none = W.gstr9Values(year, W.year2b(periods, docs), W.emptyState());
   assert.equal(values.get("6B-IP").value.central, none.get("6B-IP").value.central - 10800);
+
+  // Where each bill is: this year's 2B, next year's 2B (April – October), none
+  const where = Object.fromEntries(split.list.map((b) => [b.no, b.in2b]));
+  assert.deepEqual(where, { "CG/1": "year", "INV/45": "year", "IS/9": "none", "CG/2": "next" });
+  // its key is the Next year tab's tick for that 2B document
+  assert.ok(split.list.find((b) => b.no === "CG/2").nk.startsWith(`inv|${SUP}|`));
+  state.itc6b.list = split.list.map((b) => ({ k: b.k, no: b.no, d: b.d, t: b.t, v: tax(b.h), in2b: b.in2b, m: b.m, nk: b.nk }));
+
+  // A bill of this year's 2B claimed in next year's 3B: out of 6B, into 8C / 13
+  state.itc6b.late = ["CG/1"];
+  const late = W.gstr9Values(year, W.year2b(periods, docs), state);
+  assert.equal(late.get("6B-CG").value.central ?? 0, 0);
+  assert.equal(late.get("8C").value.central, none.get("8C").value.central + 9000);
+  assert.equal(late.get("13").value.central, late.get("8C").value.central);
+  // the 6B total stays the 3B's
+  const total = (v) => ["6B-IP", "6B-CG", "6B-IS"].reduce((n, c) => n + (v.get(c).value.central ?? 0), 0);
+  assert.equal(total(late), total(none));
+
+  // More than the 3B ITC: scaled down to fit, inputs nil, and a check
+  state.itc6b.late = [];
+  const avail = none.get("6B-IP").value.central;
+  state.itc6b.list[0].v = { central: avail * 2, state: 0, integrated: 0, cess: 0 };
+  const over = W.gstr9Values(year, W.year2b(periods, docs), state);
+  assert.equal(over.get("6B-IP").value.central, 0);
+  assert.equal(total(over), total(none));
+  const checks = W.gstr9Checks(over, year, null, { detail: null, rates: [], periods, state });
+  assert.ok(checks.some((c) => c.text.startsWith("6B: capital goods and input services in the books")));
+  assert.ok(checks.some((c) => c.text.includes("only in next year's 2B")));
 });
