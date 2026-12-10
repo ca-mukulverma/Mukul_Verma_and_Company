@@ -116,9 +116,9 @@ export async function loadBooksFile(fileId: string): Promise<TallyBooksFile> {
 export async function loadDetailDocs(jobId: string): Promise<{ sales: SalesDoc[]; purchases: PurchaseDoc[] }> {
   const res = await fetch(`/api/gstr9/jobs/${jobId}/detail`);
   const body = await res.json();
-  if (!res.ok) throw new Error(body?.error ?? "Read the JSONs first");
+  if (!res.ok) throw new Error(body?.error ?? "The JSONs are not read yet");
   const file = await fetch(body.url);
-  if (!file.ok || !file.body) throw new Error("The documents could not be loaded: read the JSONs again");
+  if (!file.ok || !file.body) throw new Error("The documents could not be loaded: press Read everything again");
   const raw = await new Response(file.body.pipeThrough(new DecompressionStream("gzip"))).text();
   return JSON.parse(raw);
 }

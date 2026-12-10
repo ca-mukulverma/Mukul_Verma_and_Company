@@ -226,7 +226,7 @@ function BooksByRate({
           </Button>
         )}
       </div>
-      {!hasDetail && <p className="px-3 py-2 text-xs text-amber-700 dark:text-amber-400">Read the JSONs first (Rate-wise &amp; HSN tab): GSTR-1&apos;s rate-wise figures come from there.</p>}
+      {!hasDetail && <p className="px-3 py-2 text-xs text-amber-700 dark:text-amber-400">The JSONs are not read yet (read by themselves once saved): GSTR-1&apos;s rate-wise figures come from there.</p>}
       <table className="w-full text-xs">
         <thead>
           <tr className="border-b text-muted-foreground">

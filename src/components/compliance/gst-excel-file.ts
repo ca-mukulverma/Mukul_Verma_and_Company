@@ -38,7 +38,7 @@ async function monthSheets(kind: ExcelReturn, docs: FileDoc[]): Promise<SheetDat
 const FORMATS = { amount: "#,##0.00", rate: "0.00", date: "dd-mm-yyyy", number: "#,##0.###" } as const;
 
 // A sheet name Excel accepts (31 characters, none of []:*?/\)
-const sheetName = (name: string, taken: Set<string>) => {
+export const sheetName = (name: string, taken: Set<string>) => {
   const base = name.replace(/[[\]:*?/\\]/g, " ").slice(0, 31);
   let out = base;
   for (let n = 2; taken.has(out.toLowerCase()); n++) out = `${base.slice(0, 27)} (${n})`;
@@ -46,46 +46,50 @@ const sheetName = (name: string, taken: Set<string>) => {
   return out;
 };
 
+// A sheet of plain rows on a workbook (header row, number formats, widths,
+// frozen header and filter)
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function addSheet(book: any, sheet: SheetData, taken: Set<string>, heading: string[] = []) {
+  const ws = book.addWorksheet(sheetName(sheet.name, taken));
+  // The Summary sheet says what the workbook is
+  const top = heading.length ? heading.length + 1 : 0;
+  heading.forEach((line, i) => {
+    ws.getCell(i + 1, 1).value = line;
+    if (i === 0) ws.getCell(i + 1, 1).font = { bold: true, size: 13 };
+  });
+  const headerRow = ws.getRow(top + 1);
+  sheet.columns.forEach((c, i) => {
+    const cell = headerRow.getCell(i + 1);
+    cell.value = c.header;
+    cell.font = { bold: true };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDCE6F1" } };
+    cell.alignment = { vertical: "middle", wrapText: true };
+  });
+  sheet.rows.forEach((r, n) => {
+    const row = ws.getRow(top + 2 + n);
+    sheet.columns.forEach((c, i) => {
+      const v = r[c.key];
+      if (v == null) return;
+      const cell = row.getCell(i + 1);
+      cell.value = v;
+      if (c.type && c.type !== "text" && (typeof v === "number" || v instanceof Date)) cell.numFmt = FORMATS[c.type];
+    });
+  });
+  sheet.columns.forEach((c, i) => {
+    const longest = Math.max(c.header.length * 0.8, ...sheet.rows.slice(0, 200).map((r) => (r[c.key] instanceof Date ? 10 : String(r[c.key] ?? "").length)));
+    ws.getColumn(i + 1).width = Math.min(45, Math.max(10, Math.ceil(longest) + 2));
+  });
+  ws.views = [{ state: "frozen", ySplit: top + 1 }];
+  if (sheet.rows.length) ws.autoFilter = { from: { row: top + 1, column: 1 }, to: { row: top + 1 + sheet.rows.length, column: sheet.columns.length } };
+  return ws;
+}
+
 export async function workbook(sheets: SheetData[], heading: string[]) {
   const ExcelJS = (await import("exceljs")).default;
   const book = new ExcelJS.Workbook();
   book.creator = "MV Company";
   const taken = new Set<string>();
-  for (const sheet of sheets) {
-    const ws = book.addWorksheet(sheetName(sheet.name, taken));
-    // The Summary sheet says what the workbook is
-    const top = sheet.name === "Summary" ? heading.length + 1 : 0;
-    if (top) {
-      heading.forEach((line, i) => {
-        ws.getCell(i + 1, 1).value = line;
-        if (i === 0) ws.getCell(i + 1, 1).font = { bold: true, size: 13 };
-      });
-    }
-    const headerRow = ws.getRow(top + 1);
-    sheet.columns.forEach((c, i) => {
-      const cell = headerRow.getCell(i + 1);
-      cell.value = c.header;
-      cell.font = { bold: true };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDCE6F1" } };
-      cell.alignment = { vertical: "middle", wrapText: true };
-    });
-    sheet.rows.forEach((r, n) => {
-      const row = ws.getRow(top + 2 + n);
-      sheet.columns.forEach((c, i) => {
-        const v = r[c.key];
-        if (v == null) return;
-        const cell = row.getCell(i + 1);
-        cell.value = v;
-        if (c.type && c.type !== "text" && (typeof v === "number" || v instanceof Date)) cell.numFmt = FORMATS[c.type];
-      });
-    });
-    sheet.columns.forEach((c, i) => {
-      const longest = Math.max(c.header.length * 0.8, ...sheet.rows.slice(0, 200).map((r) => (r[c.key] instanceof Date ? 10 : String(r[c.key] ?? "").length)));
-      ws.getColumn(i + 1).width = Math.min(45, Math.max(10, Math.ceil(longest) + 2));
-    });
-    ws.views = [{ state: "frozen", ySplit: top + 1 }];
-    if (sheet.rows.length) ws.autoFilter = { from: { row: top + 1, column: 1 }, to: { row: top + 1 + sheet.rows.length, column: sheet.columns.length } };
-  }
+  for (const sheet of sheets) addSheet(book, sheet, taken, sheet.name === "Summary" ? heading : []);
   return book.xlsx.writeBuffer();
 }
 

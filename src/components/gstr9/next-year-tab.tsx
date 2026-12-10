@@ -236,7 +236,7 @@ export function NextYearTab({
             {party
               ? "An outside party's GSTR-1 JSON is uploaded on the Returns tab (Upload returns); the 2B can be downloaded here."
               : "The client's files are saved in Compliance. The GSTR-1 JSON is asked for on the portal and collected in about 20 minutes (the bar at the bottom)."}{" "}
-            After downloading, press &quot;Read the JSONs again&quot; on the Rate-wise &amp; HSN tab.
+            Once saved they are read by themselves.
           </p>
         </div>
         {queue && (missing.b2.length > 0 || (!party && missing.g1.length > 0)) && (
@@ -247,7 +247,7 @@ export function NextYearTab({
       </div>
 
       {!detail ? (
-        <p className="rounded-md border p-3 text-sm text-muted-foreground">Read the JSONs first (Rate-wise &amp; HSN tab).</p>
+        <p className="rounded-md border p-3 text-sm text-muted-foreground">The JSONs are not read yet: they are read by themselves once the GSTR-1 / 2B JSONs are saved (Returns &amp; files).</p>
       ) : (
         <>
           <Changes

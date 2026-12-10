@@ -76,22 +76,26 @@ First year: **FY 2025-26** (GSTR-9 / 9C due 31 Dec 2026).
    status, assigned to, and what is missing.
 2. **New job** → *Regular client* (search the client list) or *Outside party*
    (short form, §4). One job per GSTIN.
-3. The job opens on **Data**: a month grid, April 2025 to October 2026, of
-   GSTR-1, 1A, 3B and 2B files: ✓ saved, missing, not filed, or not needed.
-   **Download from GST portal** fetches the missing ones with the extension
-   (captcha and OTP typed by the person, as today). Every other file has an
-   **Upload** slot.
-4. **Books**: staff type the month-wise sales, credit/debit notes and ITC from
-   the books (§7.3).
-5. **Working**: the firm's sheets (GSTR-1 vs 3B vs books, ITC, amendments,
-   rate-wise, HSN) are calculated; differences are highlighted. Staff add
-   corrections and remarks.
-6. **GSTR-9**: tables 4 to 18 in the portal's layout and numbering. Staff
-   type these into the portal.
-7. **GSTR-9C** (if applicable): the typed books figures and the GSTR-9 figures,
-   with the unreconciled differences and reasons, in the portal's layout.
-8. **Download Excel** at any time.
-9. Mark **GSTR-9 filed** (ARN, date) and **GSTR-9C filed** (ARN, date). When
+3. The job page shows **six steps** in order across the top, each a tab (or
+   tabs), ticked by itself from the working; the first step not done is
+   marked amber:
+   1. **Returns & files**: the month grid (April 2025 to October 2026) of
+      GSTR-1, 1A, 3B and 2B, downloaded with the extension or uploaded, and
+      the year's files (system-computed GSTR-9, Table 8A, last year's GSTR-9).
+   2. **Books**: read from Tally (or typed, §7.3).
+   3. **Differences**: month-wise, rate-wise & HSN, next year's items, and the
+      books against the returns bill by bill (Books from Tally tab).
+   4. **GSTR-9**: tables 4 to 18 in the portal's layout; the checks.
+   5. **Summary & final**: the GSTR 9 summary with a comment against each
+      difference, *Mark final*, HSN by Claude and Claude's final review.
+   6. **Filing**: ARN, dates, bill.
+4. **Everything is read by itself** (§6.7): staff never press a read button
+   for a single return. **Read everything again** at the top reads all of
+   it once more, in one go.
+5. Downloads at any time: **Excel** (the summary linked by formulas, with
+   bill-wise sheets, §10), **Summary PDF** (with the comments) and
+   **GSTR-9 PDF** (the form).
+6. Mark **GSTR-9 filed** (ARN, date) and **GSTR-9C filed** (ARN, date). When
    everything due is filed, the draft bill is raised automatically.
 
 ## 4. Parties and jobs
@@ -223,14 +227,14 @@ queue and login as the monthly returns (`R9_SYSTEM_PDF`, `R9_TABLE_8A`,
 as their month) and are kept on the job under their kind (system PDF,
 TABLE_8A, PREV_R9_PDF). Last year's comes only if the portal's GSTR-9 box
 says Filed (else "Not filed on the portal"). A newer Table 8A than the one
-read lights up **Read the newer file** on the GSTR-9 tab.
+read is read by itself in its place.
 
 All three are **read by themselves**: on opening the GSTR-9, and when one is
 saved (by the queue or uploaded, ZIP or Excel for 8A), each file not read yet
 or saved after the last read is read in the browser and the working is saved
 (unless there is unsaved typing: then it is only marked to save). A file for
 another GSTIN or financial year is not used by itself (a warning says so);
-the buttons on the GSTR-9 tab read it again and ask before using it.
+**Read everything again** reads it and asks before using it.
 
 The portal steps for these three are **not taught yet**: until the admin has
 recorded them on the real portal (Chrome Recorder after login + a sanitised
@@ -240,6 +244,27 @@ then go in `src/lib/gst-portal-settings.ts` (tile `GSTR9`); the extension
 needs to learn an annual period (financial year only) and, inside the
 GSTR-9 box only, the button that opens the GSTR-9 page, which today's
 never-click list refuses.
+
+### 6.7 Reading: by itself, and Read everything again
+
+On opening a GSTR-9, and whenever a file is saved (download queue or
+upload), the page reads in the browser (`readEverything` in the job page,
+`src/components/gstr9/read-all.ts`):
+
+1. every **return file** of the year and of April – October next year
+   (GSTR-1 / 1A / 3B PDFs and JSONs, 2B JSONs; `returnFiles` in
+   `gstr9-server.ts`) not read yet, or a GSTR-3B PDF read before tax paid
+   (6.1) was read: figures, tax paid through ITC and cash, interest and late
+   fee. A regular client's files are kept through the client's documents
+   (as on the GST working); an outside party's through
+   `POST /api/gstr9/jobs/[id]/reads`;
+2. the **JSONs invoice by invoice** (§7.5) when none is read or a JSON was
+   saved after the last read;
+3. the portal's **GSTR-9 PDFs and Table 8A file** (§6.6), then the working is
+   saved.
+
+**Read everything again** (top of the page) does all three for every file,
+whether read before or not. There is no read button per return or per tab.
 
 ## 7. The working
 
@@ -308,9 +333,8 @@ line where the form has one. A rate block with no figures is hidden.
 
 ### 7.5 Books from Tally, rate-wise, HSN and next year
 
-**Read the JSONs** (by itself on opening the GSTR-9 when none has been read
-or a JSON was saved after the last read; the button on the Rate-wise & HSN
-tab reads again): the server reads every
+**The JSONs read** (by itself when none has been read or a JSON was saved
+after the last read, and by Read everything again, §6.7): the server reads every
 stored GSTR-1 / 1A / 2B JSON of the year and of the next year up to the
 October return (`src/lib/gstr9-detail-server.ts`, `src/lib/gst-read/detail.ts`)
 into a register of documents: a later return or amendment replaces the
@@ -395,11 +419,17 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
 
 ### 7.7 GSTR 9 WORKING, Claude's HSN and final review
 
-- **GSTR 9 working** tab: the familiar summary sheet for the final check:
-  output tax (3B; GSTR-1 + 1A; less last year's 10–11, add next year's
-  10–11; against the books; turnover), input tax (6A less 4B, less 6A1, add
-  back last year's 12, less 12, add 13; against the books; reversed by
-  journal; 8A, 8D), RCM and tax paid (table 9, 14). Head by head. Also an
+- **Summary & final** tab (GSTR 9 summary): the familiar summary sheet for
+  the final check: output tax (3B; GSTR-1 + 1A; less last year's 10–11, add
+  next year's 10–11; against the books; turnover), input tax (6A less 4B,
+  less 6A1, add back last year's 12, less 12, add 13; against the books;
+  reversed by journal; 6B by inputs, capital goods and input services, its
+  total, less 12, add 13 = **6B of the year**, against the books; 8A, 8D),
+  RCM and tax paid (table 9, 14). Head by head. Each line knows what it is
+  made of (`baseWorkingFull`: sources and terms), which the Excel turns into
+  formulas. A **comment** box against every difference (amber while a
+  difference has none) is kept with the working (`baseNotes`) and printed on
+  the **Summary PDF** and in the Excel. Also an
   Excel sheet *GSTR 9 WORKING*, with *RATE WISE DETAILS OF SALES* and *HSN
   CODE SHEET*.
 - **Final**: staff mark the working final (everything other than HSN).
@@ -431,7 +461,7 @@ it are kept, and the cell is marked). Later a **Portal auto-filled** and a
 | 6 | A (3B total), **A1** previous year's ITC, **A2** net; B inward (inputs / capital goods / input services), C RCM unregistered, D RCM registered, E imports of goods, F imports of services, G ISD, H reclaimed; I, J; K–M transition / ITC-01/02; N, O | GSTR-3B 4A; A1 from the previous year's bills ticked as claimed (else last year's GSTR-9 table 13); B inputs is 3B 4A(5) **less A1** (net of the previous year's ITC taken this year, so J stays nil) less capital goods and input services typed |
 | 7 | A rule 37, A1 37A, A2 38, B 39, C 42, D 43, E 17(5), F / G TRAN, H1 others; I, J | GSTR-3B 4B total **less the previous year's ITC reversed this year** (last year's GSTR-9 table 12); the split by rule is **typed** (checked against the 3B total) |
 | 8 | A ITC as per GSTR-2B, B (= 6B), C ITC of the year taken next year, D, E not availed, F ineligible, G IGST on imports, H, **H1** import ITC taken next year, I, J, K | A from the portal's **Table 8A file** (GSTR-9 → Table 8A → download; the ZIP or its Excel, uploaded under Files for the year and read on the GSTR-9 tab): the sum of its *Actual ITC amount considered for 8A* columns over B2B, B2BA, CDNR (credit notes taken off), CDNRA, ECO and ECOA, with the parts and the documents shown not available. Not read yet: the system-computed PDF's 8A, else worked out from the 2B JSONs read invoice by invoice: bills **dated in the year** in the 2Bs of **April of the year to October next year**, ITC available, table 3(I) only (B2B invoices and debit notes less credit notes, amendments taken; not RCM, ISD or imports). Before the JSONs are read: the system-computed PDF's 8A, else the year's 2B totals. A 2B month of that range not read is listed in the checks; C from *LOB: ITC taken in next year*; E / F typed (should explain D) |
-| 9 | Integrated, Central, State, Cess, Interest, Late fee, Penalty, Other: payable, paid in cash, paid through ITC | GSTR-3B 6.1 read from each 3B PDF: payable, paid in cash, paid through ITC by the credit used (central, state / UT, integrated, cess); interest and late fee paid in cash. 3Bs saved before 6.1 was read are read again from their PDFs when the GSTR-9 is opened (or *Read tax paid from the GSTR-3Bs*). A 3B whose 6.1 can't be read counts its 3.1 as payable and is listed in the checks. Payable **net of the negative-liability ledger** (rule from FY 2024-25) |
+| 9 | Integrated, Central, State, Cess, Interest, Late fee, Penalty, Other: payable, paid in cash, paid through ITC | GSTR-3B 6.1 read from each 3B PDF: payable, paid in cash, paid through ITC by the credit used (central, state / UT, integrated, cess); interest and late fee paid in cash. 3Bs saved before 6.1 was read are read again from their PDFs when the GSTR-9 is opened (or with *Read everything again*). A 3B whose 6.1 can't be read counts its 3.1 as payable and is listed in the checks. Payable **net of the negative-liability ledger** (rule from FY 2024-25) |
 | 10–13 | 10 supplies added (+), 11 reduced (−), 12 ITC reversed next year, 13 ITC availed next year | Amendments Apr – Oct 2026; 3B 4B / 4A of Apr – Oct 2026 for FY 2025-26 items |
 | 14 | Differential tax and interest paid on 10 & 11 | Typed (payable calculated from 10 − 11) |
 | 15 | Refunds and demands | Typed (optional) |
@@ -476,17 +506,24 @@ help panel next to tables 12 and 14.
 
 ## 10. Excel output
 
-One workbook per job, **Download Excel**:
+One workbook per job, **Excel** (top of the page, or on the summary), made in
+the browser (`src/lib/gstr9-linked-excel.ts`), to keep or send to the client:
 
-1. The firm's working, sheet for sheet (§7): same sheet names and layout,
-   party name and FY on top, formulas kept where the working had them so a
-   reviewer can follow them.
-2. **GSTR-9 (portal layout)**: tables 4–18 as on screen.
-3. **GSTR-9C (portal layout)**, when applicable.
-4. **Checks**: every failed or warned check, with the figures.
+1. **GSTR 9 Summary**: every figure is a **formula** linked to the sheets
+   below (and to the summary's own lines for totals and differences), with
+   the comments and the points still open. Excel works them out on opening.
+2. **Returns by period** and **Books by period**: each figure the summary
+   uses, period by period, with a SUM total the summary links to.
+3. **GSTR-9**: tables 4–18 as on screen (the summary links to its rows), and
+   **Last year GSTR-9** (8C, 10–13) when read or typed.
+4. **Bill-wise**: *Sales bill-wise (GSTR-1)*, *Purchases bill-wise (GSTR-2B)*
+   (with the bill's year and "In 8A"), and when the books are from Tally
+   *Books vs GSTR-1 / GSTR-2B bill-wise* with the reason, note and status of
+   each difference. Filters on, totals of the rows shown (SUBTOTAL) on top.
+5. The working's other sheets: returns month-wise line by line, books,
+   differences, rate-wise, HSN.
 
-Built with the existing Excel code (`src/lib/gst-excel.ts`,
-`gst-working-export.ts`). File name: `GSTR9_<GSTIN>_2025-26.xlsx`.
+File name: `GSTR-9 2025-26 <party> <GSTIN>.xlsx`.
 
 The firm's blank working is kept in the repo as the reference for the layout
 (a blank copy, never a client's filled file).

@@ -78,7 +78,7 @@ export function MatchPanel({
             B2B sales and notes (party GSTIN in the books) with GSTR-1 as corrected; ITC (other than RCM) with the year&apos;s GSTR-2B, by the supplier&apos;s bill number (the voucher&apos;s reference, else its number). Give each difference a reason and a person; it is kept with the working.
           </div>
         </div>
-        <Button size="sm" onClick={run} disabled={busy || !hasDetail} title={hasDetail ? undefined : "Read the JSONs first (Rate-wise & HSN tab)"}>
+        <Button size="sm" onClick={run} disabled={busy || !hasDetail} title={hasDetail ? undefined : "The JSONs are not read yet (read by themselves once saved)"}>
           {busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Scale className="mr-1 h-3.5 w-3.5" />}
           {lines ? "Match again" : "Match"}
         </Button>

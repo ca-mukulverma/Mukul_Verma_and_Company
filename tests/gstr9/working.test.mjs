@@ -257,3 +257,72 @@ test("Excel sheets", () => {
   assert.equal(r4b.taxable, 1200000);
   assert.equal(r4b.source, "From returns");
 });
+
+test("GSTR 9 summary: 6B of the year, linked Excel and summary PDF", async () => {
+  const L = await jiti.import(path.join(root, "src/lib/gstr9-linked-excel.ts"));
+  const S = await jiti.import(path.join(root, "src/lib/gstr9-summary-pdf.ts"));
+  const ExcelJS = (await import("exceljs")).default;
+  const periods = W.buildPartyPeriods(docs, "2025-04", "2026-03");
+  const year = W.yearReturns(periods, docs);
+  const state = W.emptyState();
+  state.books["2025-04"] = { sales: h(120000, 10800), notes: h(5000, 450), itc: h(0, 4000) };
+  state.overrides["12"] = { central: 300, state: 300 };
+  state.overrides["13"] = { central: 500, state: 500 };
+  state.portal = { prev: { rows: { 10: { taxable: 1000, central: 90, state: 90 } }, fileName: "prev.pdf", at: "2026-05-01T00:00:00.000Z", by: "A", unread: [] } };
+  state.baseNotes = { i6bDiff: "Bills of March booked in April" };
+  const values = W.gstr9Values(year, W.year2b(periods, docs), state);
+  const books = W.booksYear(state, months);
+  const full = W.baseWorkingFull(values, year, books, state);
+  const line = (k) => full.sections.flatMap((s) => s.lines).find((l) => l.key === k);
+  // 6B (48000) – 12 (300) + 13 (500)
+  assert.equal(line("i6b").h.cgst, 48000);
+  assert.equal(line("i6bAdj").h.cgst, 48200);
+  assert.equal(line("i6bDiff").h.cgst, 44200);
+  // Last year's 10 taken off the turnover
+  assert.equal(line("oPrev").h.taxable, 1000);
+
+  const book = new ExcelJS.Workbook();
+  L.buildLinkedWorkbook(book, { name: "P", gstin: GSTIN, fy: 2025, sections: full.sections, sources: full.sources, notes: state.baseNotes, checks: [], periods, state, values, docs: { sales: [{ s: "b2b", g: GSTIN, n: "1", d: "2025-04-02", m: "2025-04", h: h(100, 9), r: { 18: h(100, 9) } }], purchases: [] } });
+  // Every summary figure is a formula giving the app's figure
+  const cellValue = (sheet, addr) => {
+    const v = book.getWorksheet(sheet).getCell(addr).value;
+    if (v && typeof v === "object" && "formula" in v) return evaluate(sheet, v.formula);
+    return typeof v === "number" ? v : 0;
+  };
+  const range = (sheet, a, b) => {
+    const [, c, r1] = a.match(/([A-Z]+)(\d+)/);
+    const r2 = Number(b.match(/(\d+)/)[1]);
+    let t = 0;
+    for (let r = Number(r1); r <= r2; r++) t += cellValue(sheet, `${c}${r}`);
+    return t;
+  };
+  function evaluate(sheet, f) {
+    let x = f.replace(/(?:SUM|SUBTOTAL\(9,)\(?((?:'[^']+'!)?)([A-Z]+\d+):([A-Z]+\d+)\)/g, (_, s, a, b) => String(range(s ? s.slice(1, -2) : sheet, a, b)));
+    x = x.replace(/(?:'([^']+)'!)?([A-Z]+\d+)/g, (_, s, a) => `(${cellValue(s ?? sheet, a)})`);
+    return Function(`return (${x})`)();
+  }
+  const ws = book.getWorksheet("GSTR 9 Summary");
+  let formulas = 0;
+  ws.eachRow((row) =>
+    row.eachCell((c) => {
+      if (c.value && typeof c.value === "object" && "formula" in c.value) {
+        formulas++;
+        assert.ok(Math.abs(evaluate("GSTR 9 Summary", c.value.formula) - (c.value.result ?? 0)) < 0.01, `${c.address}: ${c.value.formula} = ${evaluate("GSTR 9 Summary", c.value.formula)} not ${c.value.result}`);
+      }
+    })
+  );
+  assert.ok(formulas > 60);
+  let commented = false;
+  ws.eachRow((row) => row.eachCell((c) => (commented ||= c.value === "Bills of March booked in April")));
+  assert.ok(commented);
+  assert.ok(book.getWorksheet("Sales bill-wise (GSTR-1)"));
+  assert.ok(book.getWorksheet("Last year GSTR-9"));
+  const back = new ExcelJS.Workbook();
+  await back.xlsx.load(await book.xlsx.writeBuffer());
+  assert.equal(back.worksheets[0].name, "GSTR 9 Summary");
+
+  const pdf = Buffer.from(S.gstr9SummaryPdf({ name: "P", gstin: GSTIN, fy: 2025, sections: full.sections, notes: state.baseNotes, checks: [], final: false })).toString("latin1");
+  assert.match(pdf, /^%PDF-/);
+  assert.match(pdf, /GSTR 9 SUMMARY/);
+  assert.match(pdf, /Bills of March booked in April/);
+});

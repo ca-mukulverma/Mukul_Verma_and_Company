@@ -6,7 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import axios from "axios";
 import { toast } from "sonner";
-import { ArrowLeft, FileSpreadsheet, FileText, Loader2, Save, Trash2 } from "lucide-react";
+import { ArrowLeft, FileSpreadsheet, FileText, Loader2, RefreshCw, Save, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiError } from "@/components/compliance/types";
@@ -22,16 +22,18 @@ import { ChecksList, TablesTab } from "@/components/gstr9/tables-tab";
 import { STAGE_STYLE } from "@/components/gstr9/stage";
 import { monthLabel } from "@/lib/gst-read/working";
 import { R9C_LABELS, STAGE_LABELS, fyLabel, fyText } from "@/lib/gstr9";
-import { ALL_ROWS, baseWorking, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
+import { ALL_ROWS, baseWorking, baseWorkingFull, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { addHeads } from "@/lib/gst-read/types";
 import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
+import type { MatchLine } from "@/lib/gstr9-books";
 import { BaseWorkingTab } from "@/components/gstr9/base-working";
 import { FinalReview } from "@/components/gstr9/final-review";
 import { FinalToggle, PortalPdfs, portalNote, portalPdfOf, table8aNote, table8aOf, unreadFile } from "@/components/gstr9/portal-pdfs";
 import { readDetail, type JobDetail } from "@/lib/gstr9-detail";
 import type { Gstr9JobDetail } from "@/lib/gstr9-server";
 import { cn } from "@/lib/utils";
+import { FlowBar, type FlowStep } from "@/components/gstr9/flow";
 
 // One GSTR-9 (docs/GSTR9.md): the year's returns, the books typed, the
 // differences, GSTR-9 in the portal's layout, filing and the Excel.
@@ -68,10 +70,6 @@ function JobPage() {
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<Tab>("returns");
   const [detail, setDetail] = useState<JobDetail | null>(null);
-  const [reading, setReading] = useState(false);
-  const [readingPaid, setReadingPaid] = useState(false);
-  // GSTR-3B 6.1 read once a page: the job and its periods still missing it
-  const paidTried = useRef("");
 
   const load = useCallback(
     async (keepState = false) => {
@@ -84,8 +82,10 @@ function JobPage() {
           setVersion(data.version);
           setDirty(false);
         }
+        return data;
       } catch (e) {
         toast.error(apiError(e, "Could not load the GSTR-9"));
+        return null;
       }
     },
     [id]
@@ -149,121 +149,123 @@ function JobPage() {
     return () => window.removeEventListener("keydown", key);
   }, [dirty, saving, save]);
 
-  // The year's GSTR-1 / 2B JSONs (and next year's to October) read in full
-  // on the server: rate-wise, HSN, amendments, next-year items
-  const readJsons = useCallback(
-    async (quiet = false) => {
-      setReading(true);
-      try {
-        const { data } = await axios.post(`/api/gstr9/jobs/${id}/detail`);
-        setDetail(readDetail(data.detail));
-        toast.success(quiet ? "GSTR-1 / 2B JSONs read" : "The JSONs are read");
-      } catch (e) {
-        toast.error(apiError(e, "Could not read the JSONs"));
-      } finally {
-        setReading(false);
-      }
-    },
-    [id]
-  );
-  // Read by themselves: none read yet, or a JSON saved after the last read
-  const jsonsTried = useRef("");
-  useEffect(() => {
-    if (!job || job.bill || !job.jsons.count || reading) return;
-    if (job.detail && job.jsons.latestAt && job.jsons.latestAt <= job.detail.builtAt) return;
-    const key = `${job.id}|${job.jsons.count}|${job.jsons.latestAt}`;
-    if (jsonsTried.current === key) return;
-    jsonsTried.current = key;
-    readJsons(true);
-  }, [job, reading, readJsons]);
-
-  // The portal's GSTR-9 PDFs and the Table 8A file, read by themselves when
-  // saved (or saved again), then the working is saved
+  // ── Reading (docs/GSTR9.md §6.7) ──
+  // Everything is read by itself: the return files not read yet (or read
+  // before tax paid was), the JSONs invoice by invoice when a newer one is
+  // saved, the portal's GSTR-9 PDFs and Table 8A file when saved. "Read
+  // everything again" at the top reads every file once more, in one go.
+  const [readingText, setReadingText] = useState<string | null>(null);
+  const reading = readingText !== null;
+  const busy = useRef(false);
+  const tried = useRef(new Set<string>());
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
   const [autoSave, setAutoSave] = useState(false);
-  const portalTried = useRef(new Set<string>());
-  useEffect(() => {
-    if (!job || job.bill) return;
-    const user = session?.user?.name ?? "";
-    const of = (kind: string) => job.files.filter((f) => f.kind === kind);
-    const todo = [
-      { which: "system" as const, f: unreadFile(of("R9_SYSTEM_PDF"), state.portal?.system) },
-      { which: "prev" as const, f: unreadFile(of("PREV_R9_PDF"), state.portal?.prev) },
-      { which: "8a" as const, f: unreadFile(of("TABLE_8A"), state.table8a) },
-    ].filter((t): t is { which: "system" | "prev" | "8a"; f: NonNullable<typeof t.f> } => !!t.f && !portalTried.current.has(t.f.id));
-    if (!todo.length) return;
-    todo.forEach((t) => portalTried.current.add(t.f.id));
-    const wasDirty = dirty;
-    (async () => {
-      let any = false;
-      for (const t of todo) {
-        try {
-          if (t.which === "8a") {
-            const { saved, gstin, fy } = await table8aOf(t.f, user);
-            if ((gstin && gstin !== job.gstin) || (fy && fy !== fyLabel(job.financialYear))) {
-              toast.warning(`${t.f.fileName} is for ${gstin || job.gstin}, FY ${fy || fyLabel(job.financialYear)}: not used. Read it on the GSTR-9 tab to use it anyway.`, { duration: 10_000 });
-              continue;
-            }
-            setState((s) => ({ ...s, table8a: saved }));
-            toast.success(table8aNote(saved));
-          } else {
-            const { read, gstin } = await portalPdfOf(t.which, t.f, user);
-            if (gstin && gstin !== job.gstin) {
-              toast.warning(`${t.f.fileName} is for ${gstin}, not ${job.gstin}: not used. Read it on the GSTR-9 tab to use it anyway.`, { duration: 10_000 });
-              continue;
-            }
-            setState((s) => ({ ...s, portal: { ...s.portal, [t.which]: read } }));
-            toast.success(`${t.which === "system" ? "System-computed GSTR-9" : "Last year's GSTR-9"}: ${portalNote(read)}`);
+
+  const readEverything = useCallback(
+    async (all: boolean) => {
+      if (!job || job.bill || busy.current) return;
+      busy.current = true;
+      const user = session?.user?.name ?? "";
+      const wasDirty = dirtyRef.current;
+      const done: string[] = [];
+      const problems: string[] = [];
+      let stateChanged = false;
+      try {
+        // 1. The return files (GSTR-1 / 1A / 3B / 2B): figures and tax paid
+        let fresh: Gstr9JobDetail = job;
+        const files = all ? job.returnFiles : job.returnFiles.filter((f) => f.needs && !tried.current.has(f.id));
+        files.forEach((f) => tried.current.add(f.id));
+        if (files.length) {
+          const { readReturnFiles } = await import("@/components/gstr9/read-all");
+          const r = await readReturnFiles(job, files, setReadingText);
+          problems.push(...r.problems);
+          if (r.read) {
+            done.push(`${r.read} return file(s) read`);
+            fresh = (await load(true)) ?? job;
           }
-          any = true;
-        } catch (e) {
-          toast.error(`${t.f.fileName}: ${e instanceof Error ? e.message : "couldn't be read"}`, { duration: 10_000 });
         }
+
+        // 2. The JSONs invoice by invoice (rate-wise, HSN, 8A, next year)
+        const jsonKey = `json|${fresh.jsons.count}|${fresh.jsons.latestAt}`;
+        const stale = !fresh.detail || (!!fresh.jsons.latestAt && fresh.jsons.latestAt > fresh.detail.builtAt);
+        if (fresh.jsons.count && (all || (stale && !tried.current.has(jsonKey)))) {
+          tried.current.add(jsonKey);
+          setReadingText("Reading the GSTR-1 / 2B JSONs invoice by invoice…");
+          try {
+            const { data } = await axios.post(`/api/gstr9/jobs/${id}/detail`);
+            setDetail(readDetail(data.detail));
+            done.push("GSTR-1 / 2B JSONs read");
+          } catch (e) {
+            problems.push(apiError(e, "The JSONs couldn't be read"));
+          }
+        }
+
+        // 3. The portal's GSTR-9 PDFs and Table 8A file
+        const st = stateRef.current;
+        const of = (kind: string) => fresh.files.filter((f) => f.kind === kind);
+        const pick = (list: ReturnType<typeof of>, read: { fileName: string; at: string } | null | undefined) => (all ? (list[0] ?? null) : unreadFile(list, read));
+        const todo = [
+          { which: "system" as const, f: pick(of("R9_SYSTEM_PDF"), st.portal?.system) },
+          { which: "prev" as const, f: pick(of("PREV_R9_PDF"), st.portal?.prev) },
+          { which: "8a" as const, f: pick(of("TABLE_8A"), st.table8a) },
+        ].filter((t): t is { which: "system" | "prev" | "8a"; f: NonNullable<typeof t.f> } => !!t.f && (all || !tried.current.has(t.f.id)));
+        const fy = fyLabel(job.financialYear);
+        // Another GSTIN or year: asked when reading everything, else left
+        const use = (fileName: string, gstin: string | null | undefined, year?: string | null) => {
+          const other = (gstin && gstin !== job.gstin) || (year && year !== fy);
+          if (!other) return true;
+          const what = `${fileName} is for ${gstin || job.gstin}${year ? `, FY ${year}` : ""}`;
+          if (all) return confirm(`${what}, not ${job.gstin} FY ${fy}. Use it anyway?`);
+          problems.push(`${what}: not used`);
+          return false;
+        };
+        for (const t of todo) {
+          tried.current.add(t.f.id);
+          setReadingText(`Reading ${t.f.fileName}…`);
+          try {
+            if (t.which === "8a") {
+              const { saved, gstin, fy: year } = await table8aOf(t.f, user);
+              if (!use(t.f.fileName, gstin, year)) continue;
+              setState((s) => ({ ...s, table8a: saved }));
+              done.push(table8aNote(saved));
+            } else {
+              const { read, gstin } = await portalPdfOf(t.which, t.f, user);
+              if (!use(t.f.fileName, gstin)) continue;
+              setState((s) => ({ ...s, portal: { ...s.portal, [t.which]: read } }));
+              done.push(`${t.which === "system" ? "System-computed GSTR-9" : "Last year's GSTR-9"}: ${portalNote(read)}`);
+            }
+            stateChanged = true;
+          } catch (e) {
+            problems.push(`${t.f.fileName}: ${e instanceof Error ? e.message : "couldn't be read"}`);
+          }
+        }
+      } finally {
+        busy.current = false;
+        setReadingText(null);
       }
-      if (!any) return;
-      setDirty(true);
-      // Typing not saved yet: saved with it by hand
-      if (!wasDirty) setAutoSave(true);
-      else toast.info("Save the working: the files read are in it");
-    })();
-    // The state is read only for what was read last; the files decide
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job]);
+      if (stateChanged) {
+        setDirty(true);
+        // Unsaved typing: saved with it by hand
+        if (!wasDirty) setAutoSave(true);
+        else done.push("save the working to keep it");
+      }
+      if (done.length) toast.success(done.join(" · "), { duration: 8000 });
+      if (problems.length) toast.warning(problems.slice(0, 4).join(" · ") + (problems.length > 4 ? ` and ${problems.length - 4} more` : ""), { duration: 12_000 });
+      if (all && !done.length && !problems.length) toast.info("Everything is read: nothing new");
+    },
+    [job, session, load, id]
+  );
+  useEffect(() => {
+    if (job && !job.bill) readEverything(false);
+  }, [job, readEverything]);
   useEffect(() => {
     if (!autoSave || saving) return;
     setAutoSave(false);
     save();
   }, [autoSave, saving, save]);
-
-  // Tax paid (GSTR-3B 6.1) of 3Bs saved before it was read: read from their
-  // PDFs and kept, then table 9 is filled from it
-  const readPaid = useCallback(
-    async (quiet: boolean) => {
-      if (!job) return;
-      setReadingPaid(true);
-      try {
-        const { readTaxPaid } = await import("@/components/gstr9/tax-paid");
-        const r = await readTaxPaid(job);
-        if (r.read) await load(true);
-        if (!quiet || r.notFound.length)
-          (r.notFound.length ? toast.warning : toast.success)(
-            `${r.read ? `Tax paid read from ${r.read} GSTR-3B(s)` : "No tax paid read"}${r.notFound.length ? `; not found in ${r.notFound.map(monthLabel).join(", ")}: type table 9 for those` : ""}`,
-            { duration: 8000 }
-          );
-      } catch (e) {
-        if (!quiet) toast.error(apiError(e, "Could not read the tax paid from the GSTR-3Bs"));
-      } finally {
-        setReadingPaid(false);
-      }
-    },
-    [job, load]
-  );
-  useEffect(() => {
-    if (!job || job.bill || !job.year.missingPaid.length) return;
-    const key = `${job.id}|${job.year.missingPaid.join(",")}`;
-    if (paidTried.current === key) return;
-    paidTried.current = key;
-    readPaid(true);
-  }, [job, readPaid]);
 
   const months = useMemo(() => job?.periods.flatMap((p) => p.months) ?? [], [job]);
   // The return periods (a quarter for quarterly returns)
@@ -285,20 +287,89 @@ function JobPage() {
   }, [job, detail]);
   const rateRowsNow = useMemo(() => rateRows(detail, booksRates, state.hsn ?? detail?.gstr1.hsn ?? null, oneA && state.oneARate ? { key: state.oneARate, h: oneA } : null), [detail, booksRates, state.hsn, state.oneARate, oneA]);
 
+  const download = (data: ArrayBuffer | Blob, name: string, type: string) => {
+    const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name.replace(/[\\/:*?"<>|]+/g, " ");
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
+
+  // The Excel to keep or send: the GSTR 9 summary linked by formulas to the
+  // returns, books and GSTR-9 sheets, the documents bill by bill and the
+  // working's other sheets
+  const [making, setMaking] = useState(false);
   const exportExcel = async () => {
     if (!job || !values) return;
+    setMaking(true);
     try {
-      const [{ gstr9Sheets, gstr9ExcelName }, { workbook }] = await Promise.all([import("@/lib/gstr9-excel"), import("@/components/compliance/gst-excel-file")]);
-      const sheets = gstr9Sheets({ name: job.name, gstin: job.gstin, fy: job.financialYear, periods: job.periods, state, values, comparisons: cmp, checks, base, rates: rateRowsNow, hsn: state.hsn ?? detail?.gstr1.hsn ?? [] });
-      const data = await workbook(sheets, [`GSTR-9 working · ${fyText(job.financialYear)}`, `${job.name} · ${job.gstin}`, `Made ${new Date().toLocaleString("en-IN")}`]);
-      const url = URL.createObjectURL(new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = gstr9ExcelName(job.name, job.gstin, job.financialYear).replace(/[\\/:*?"<>|]+/g, " ");
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      const [{ gstr9Sheets }, { addSheet }, { buildLinkedWorkbook, linkedExcelName }, ExcelJS] = await Promise.all([
+        import("@/lib/gstr9-excel"),
+        import("@/components/compliance/gst-excel-file"),
+        import("@/lib/gstr9-linked-excel"),
+        import("exceljs").then((m) => m.default),
+      ]);
+      const full = baseWorkingFull(values, job.year, books, state);
+      // The documents bill by bill, and the books against them (Tally)
+      let docs: Awaited<ReturnType<typeof import("@/components/gstr9/tally-pull").loadDetailDocs>> | null = null;
+      let match: { sales: MatchLine[]; purchases: MatchLine[] } | null = null;
+      if (detail) {
+        const pull = await import("@/components/gstr9/tally-pull");
+        docs = await pull.loadDetailDocs(job.id).catch(() => null);
+        const sources = job.books.sources.filter((x) => x.mapping);
+        if (docs && sources.length) {
+          try {
+            const { workOutBooks, matchSales, matchPurchases } = await import("@/lib/gstr9-books");
+            const loaded = await Promise.all(sources.map(async (x) => ({ id: x.id, file: await pull.loadBooksFile(x.fileId), mapping: x.mapping, filter: x.filter })));
+            const result = workOutBooks(loaded, { gstin: job.gstin, fy: job.financialYear }, state.review ?? {});
+            match = { sales: matchSales(result, docs.sales), purchases: matchPurchases(result, docs.purchases) };
+          } catch {
+            toast.warning("The books from Tally couldn't be matched bill by bill: the Excel is made without it");
+          }
+        }
+      }
+      const extra = gstr9Sheets({ name: job.name, gstin: job.gstin, fy: job.financialYear, periods: job.periods, state, values, comparisons: cmp, checks, base, rates: rateRowsNow, hsn: state.hsn ?? detail?.gstr1.hsn ?? [] }).filter(
+        (x) => !["Summary", "GSTR 9 WORKING", "GSTR-9"].includes(x.name)
+      );
+      const book = new ExcelJS.Workbook();
+      book.creator = "MV Company";
+      buildLinkedWorkbook(book, {
+        name: job.name,
+        gstin: job.gstin,
+        fy: job.financialYear,
+        by: session?.user?.name ?? "",
+        sections: full.sections,
+        sources: full.sources,
+        notes: state.baseNotes ?? {},
+        checks,
+        periods: job.periods,
+        state,
+        values,
+        docs,
+        match,
+        extra,
+        addPlain: (b, sheet, taken) => addSheet(b, sheet, taken),
+      });
+      download(await book.xlsx.writeBuffer(), linkedExcelName(job.name, job.gstin, job.financialYear), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      if (!detail) toast.info("The JSONs are not read yet: the Excel has no bill-wise sheets");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not make the Excel");
+    } finally {
+      setMaking(false);
+    }
+  };
+
+  // The GSTR 9 summary with the comments, as a PDF
+  const exportSummaryPdf = async () => {
+    if (!job || !values) return;
+    try {
+      const { gstr9SummaryPdf, gstr9SummaryPdfName } = await import("@/lib/gstr9-summary-pdf");
+      const data = gstr9SummaryPdf({ name: job.name, gstin: job.gstin, fy: job.financialYear, sections: base, notes: state.baseNotes ?? {}, checks, final: !!state.final, by: session?.user?.name ?? "" });
+      download(data, gstr9SummaryPdfName(job.name, job.gstin, job.financialYear), "application/pdf");
+      if (dirty) toast.info("The PDF has what is on screen: save the working too");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not make the PDF");
     }
   };
 
@@ -379,6 +450,41 @@ function JobPage() {
   if (!job || !values) return <Loader2 className="mx-auto mt-10 h-6 w-6 animate-spin" />;
   const readOnly = !!job.bill;
   const problems = checks.filter((c) => c.level === "error").length;
+  const has = (kind: string) => job.files.some((f) => f.kind === kind);
+  const unreadFiles = job.returnFiles.filter((f) => f.needs).length;
+  const filesMissing = [
+    job.year.missing3b.length ? `GSTR-3B of ${job.year.missing3b.length} period(s)` : "",
+    !has("R9_SYSTEM_PDF") ? "system-computed GSTR-9" : "",
+    !has("TABLE_8A") ? "Table 8A file" : "",
+  ].filter(Boolean);
+  const openIssues = Object.entries(state.issues ?? {}).filter(([k, n]) => !k.startsWith("claude|") && !n.done).length;
+  const uncommented = base.flatMap((x) => x.lines).filter((l) => l.difference && l.h && Object.values(l.h).some((n) => Math.abs(n) >= 1) && !state.baseNotes?.[l.key]?.trim()).length;
+  const steps: FlowStep[] = [
+    {
+      tab: "returns",
+      no: 1,
+      title: "Returns & files",
+      done: !filesMissing.length && !unreadFiles,
+      hint: filesMissing.length ? `Download or upload: ${filesMissing.join(", ")}` : unreadFiles ? `${unreadFiles} file(s) still to read` : "Every return and the year's files saved and read",
+    },
+    { tab: "tally", no: 2, title: "Books", done: books.months > 0, hint: books.months > 0 ? `Books in (${state.booksSource?.kind === "tally" ? "from Tally" : "typed"})` : "Read the books from Tally (or type them)" },
+    {
+      tab: "differences",
+      no: 3,
+      title: "Differences",
+      done: books.months > 0 && !!detail && openIssues === 0,
+      hint: !detail ? "Waiting for the JSONs to be read" : openIssues ? `${openIssues} bill-wise difference(s) open` : "Month-wise, rate-wise and bill-wise differences looked at",
+    },
+    { tab: "gstr9", no: 4, title: "GSTR-9 tables", done: problems === 0, hint: problems ? `${problems} problem(s) in the checks` : "No problems in the checks" },
+    {
+      tab: "working",
+      no: 5,
+      title: "Summary & final",
+      done: !!state.final && uncommented === 0,
+      hint: uncommented ? `${uncommented} difference(s) without a comment` : state.final ? "Final; PDF and Excel ready" : "Comment the differences, then mark final",
+    },
+    { tab: "details", no: 6, title: "File & bill", done: !!job.bill, hint: job.bill ? "Filed and billed" : "File on the portal, put the ARN, then bill" },
+  ];
 
   return (
     <div className="space-y-4 p-1 [contain:inline-size] md:p-2">
@@ -403,8 +509,16 @@ function JobPage() {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" onClick={exportExcel}>
-            <FileSpreadsheet className="mr-1 h-4 w-4" /> Excel
+          {!readOnly && (
+            <Button variant="outline" onClick={() => readEverything(true)} disabled={reading} title="Reads every return file, the JSONs, the portal's GSTR-9 PDFs and the Table 8A file again, in one go">
+              {reading ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-1 h-4 w-4" />} Read everything again
+            </Button>
+          )}
+          <Button variant="outline" onClick={exportExcel} disabled={making} title="The summary linked by formulas to the returns, books and GSTR-9 sheets, with bill-wise sheets">
+            {making ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <FileSpreadsheet className="mr-1 h-4 w-4" />} Excel
+          </Button>
+          <Button variant="outline" onClick={exportSummaryPdf} title="The GSTR 9 summary with the comments">
+            <FileText className="mr-1 h-4 w-4" /> Summary PDF
           </Button>
           <Button variant="outline" onClick={exportPdf} title={state.final ? "GSTR-9 in the form's layout" : "Stamped DRAFT until the working is marked final"}>
             <FileText className="mr-1 h-4 w-4" /> GSTR-9 PDF
@@ -422,22 +536,28 @@ function JobPage() {
           )}
         </div>
       </div>
+      {readingText && (
+        <p className="flex items-center gap-2 rounded-md border border-sky-300 bg-sky-50 p-2 text-sm dark:bg-sky-950/30">
+          <Loader2 className="h-4 w-4 animate-spin" /> {readingText}
+        </p>
+      )}
+      <FlowBar steps={steps} current={tab} onGo={(t) => setTab(t as Tab)} />
       {readOnly && <p className="rounded-md border border-emerald-300 bg-emerald-50 p-2 text-sm dark:bg-emerald-950/30">Filed and billed: the working can be seen and exported, not changed.</p>}
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
         <TabsList className="flex h-auto flex-wrap justify-start">
-          <TabsTrigger value="returns">Returns</TabsTrigger>
-          <TabsTrigger value="books">Books</TabsTrigger>
-          <TabsTrigger value="tally">Books from Tally</TabsTrigger>
-          <TabsTrigger value="rates">Rate-wise &amp; HSN</TabsTrigger>
-          <TabsTrigger value="next">Next year</TabsTrigger>
-          <TabsTrigger value="differences">Differences</TabsTrigger>
+          <TabsTrigger value="returns">1. Returns &amp; files</TabsTrigger>
+          <TabsTrigger value="tally">2. Books from Tally</TabsTrigger>
+          <TabsTrigger value="books">2. Books (typed)</TabsTrigger>
+          <TabsTrigger value="differences">3. Differences</TabsTrigger>
+          <TabsTrigger value="rates">3. Rate-wise &amp; HSN</TabsTrigger>
+          <TabsTrigger value="next">3. Next year</TabsTrigger>
           <TabsTrigger value="gstr9">
-            GSTR-9
+            4. GSTR-9
             {problems > 0 && <span className="ml-1.5 rounded-full bg-destructive px-1.5 text-[10px] font-semibold leading-4 text-white">{problems}</span>}
           </TabsTrigger>
-          <TabsTrigger value="working">GSTR 9 working</TabsTrigger>
-          <TabsTrigger value="details">Details &amp; filing</TabsTrigger>
+          <TabsTrigger value="working">5. Summary &amp; final</TabsTrigger>
+          <TabsTrigger value="details">6. Filing</TabsTrigger>
         </TabsList>
         <TabsContent value="returns" className="space-y-3">
           <div className="rounded-md border p-3">
@@ -476,7 +596,6 @@ function JobPage() {
             values={values}
             aato={job.prevYearAato ?? job.panTurnover ?? null}
             readOnly={readOnly}
-            onRead={() => readJsons()}
             reading={reading}
           />
         </TabsContent>
@@ -488,18 +607,14 @@ function JobPage() {
         </TabsContent>
         <TabsContent value="gstr9">
           <div className="space-y-4">
-            <FinalToggle state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} problems={problems} />
-            <PortalPdfs files={job.files} state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} gstin={job.gstin} fy={fyLabel(job.financialYear)} />
-            {job.year.missingPaid.length > 0 && !readOnly && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50/60 p-3 text-sm dark:bg-amber-950/20">
-                <span>Tax paid (GSTR-3B 6.1) not read yet for {job.year.missingPaid.map(monthLabel).join(", ")}: table 9 is short.</span>
-                <Button size="sm" variant="outline" disabled={readingPaid} onClick={() => readPaid(false)}>
-                  {readingPaid && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}
-                  Read tax paid from the GSTR-3Bs
-                </Button>
-              </div>
-            )}
+            <PortalPdfs files={job.files} state={state} onChange={change} readOnly={readOnly} />
             <TablesTab values={values} state={state} onChange={change} checks={checks} readOnly={readOnly} />
+          </div>
+        </TabsContent>
+        <TabsContent value="working">
+          <div className="space-y-4">
+            <BaseWorkingTab sections={base} state={state} onChange={change} readOnly={readOnly} onPdf={exportSummaryPdf} onExcel={exportExcel} />
+            <FinalToggle state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} problems={problems} />
             <FinalReview
               state={state}
               onChange={change}
@@ -510,9 +625,6 @@ function JobPage() {
               makeFile={reviewFile}
             />
           </div>
-        </TabsContent>
-        <TabsContent value="working">
-          <BaseWorkingTab sections={base} />
         </TabsContent>
         <TabsContent value="details">
           <DetailsTab key={`${job.id}-${job.bill?.id ?? ""}-${job.party?.hasPassword}`} job={job} users={lists.users} connectors={lists.connectors} onSaved={(j) => setJob({ ...j })} />

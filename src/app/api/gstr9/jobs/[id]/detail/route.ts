@@ -33,6 +33,6 @@ export async function GET(_request: NextRequest, { params }: Params) {
   const { id } = await params;
   const job = await prisma.gstr9Job.findUnique({ where: { id }, select: { detailAt: true } });
   if (!job) return notFound("GSTR-9 not found");
-  if (!job.detailAt) return badRequest("Read the JSONs first (Rate-wise & HSN tab)");
+  if (!job.detailAt) return badRequest("The JSONs are not read yet: press Read everything again");
   return NextResponse.json({ url: await detailDocsUrl(id) }, { headers: { "Cache-Control": "no-store" } });
 }
