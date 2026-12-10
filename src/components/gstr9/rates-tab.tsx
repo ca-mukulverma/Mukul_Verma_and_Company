@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { ClipboardCopy, Loader2, Plus, RefreshCw, RotateCcw, Trash2, Wand2 } from "lucide-react";
+import { ClipboardCopy, Loader2, Plus, RotateCcw, Trash2, Wand2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { addHeads, Heads, totalTax } from "@/lib/gst-read/types";
@@ -62,7 +62,6 @@ export function RatesTab({
   values,
   aato,
   readOnly,
-  onRead,
   reading,
 }: {
   detail: JobDetail | null;
@@ -79,7 +78,6 @@ export function RatesTab({
   values: Map<string, RowResult>;
   aato: number | null;
   readOnly: boolean;
-  onRead: () => void;
   reading: boolean;
 }) {
   const hsnLines: Hsn17Line[] = useMemo(() => state.hsn ?? detail?.gstr1.hsn ?? [], [state.hsn, detail]);
@@ -127,7 +125,7 @@ export function RatesTab({
               </div>
               {(() => {
                 const miss = periods.filter((p) => detail.gstr1.missing.includes(p.months[p.months.length - 1])).map((p) => p.label);
-                return miss.length > 0 && <div className="text-amber-700 dark:text-amber-400">No GSTR-1 JSON for {miss.join(", ")}: download them (Returns tab) and read again.</div>;
+                return miss.length > 0 && <div className="text-amber-700 dark:text-amber-400">No GSTR-1 JSON for {miss.join(", ")}: download them (Returns tab): they are read by themselves once saved.</div>;
               })()}
               {detail.errors.map((e) => (
                 <div key={e} className="text-red-700 dark:text-red-400">
@@ -136,13 +134,14 @@ export function RatesTab({
               ))}
             </div>
           ) : (
-            <p className="text-xs text-muted-foreground">Not read yet. Every GSTR-1 / 1A and 2B JSON saved for the year and April – October next year is read: rate-wise sales, HSN, and the next year&apos;s items (tables 10, 11, 8C).</p>
+            <p className="text-xs text-muted-foreground">Not read yet (read by themselves once saved). Every GSTR-1 / 1A and 2B JSON saved for the year and April – October next year is read: rate-wise sales, HSN, and the next year&apos;s items (tables 10, 11, 8C).</p>
           )}
         </div>
-        <Button onClick={onRead} disabled={reading}>
-          {reading ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-1 h-4 w-4" />}
-          {detail ? "Read the JSONs again" : "Read the JSONs"}
-        </Button>
+        {reading && (
+          <span className="flex items-center gap-1 text-xs text-muted-foreground">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> Reading…
+          </span>
+        )}
       </div>
 
       {/* Rate-wise (RATE WISE DETAILS OF SALES) */}

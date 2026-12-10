@@ -117,6 +117,47 @@ export async function jobReturns(job: { id: string; clientId: string | null; fin
   return { periods, year: yearReturns(periods, docs), itc2b: year2b(periods, docs), source: job.clientId ? ("client" as const) : ("job" as const) };
 }
 
+// Every return file of the year (and of April – October next year, for 8A,
+// 8C and tables 10 – 13): read in the browser when not read yet, or when its
+// figures lack something read later (GSTR-3B 6.1, tax paid)
+export interface ReturnFileRow {
+  id: string;
+  fileName: string;
+  read: boolean;
+  // Not read, or read before everything now read was
+  needs: boolean;
+}
+
+const RETURN_DOC_KINDS = ["RETURN_PDF", "RETURN_JSON", "GSTR1A_PDF", "GSTR1A_JSON", "GSTR2B_JSON"] as const;
+
+const needsRead = (gst: unknown) => {
+  const g = gst as { form?: string; source?: string; payment?: unknown } | null;
+  return !g || (g.form === "GSTR3B" && g.source === "PDF" && !g.payment);
+};
+
+export async function returnFiles(job: { id: string; clientId: string | null; financialYear: number }): Promise<ReturnFileRow[]> {
+  const fy = job.financialYear;
+  const from = utcDate(fy, 4);
+  const to = utcDate(fy + 1, 10);
+  const rows = job.clientId
+    ? await prisma.complianceDocument.findMany({
+        where: {
+          clientId: job.clientId,
+          kind: { in: [...RETURN_DOC_KINDS] },
+          OR: [{ gstMonth: { gte: from, lte: to } }, { gst: { equals: Prisma.DbNull }, item: { periodEnd: { gte: from, lte: utcDate(fy + 1, 11) }, workType: { kind: { in: ["GSTR1", "GSTR3B"] } } } }],
+        },
+        select: { id: true, fileName: true, gst: true },
+        orderBy: { createdAt: "asc" },
+        take: 400,
+      })
+    : await prisma.gstr9File.findMany({
+        where: { jobId: job.id, kind: { in: ["GSTR1_JSON", "GSTR1_PDF", "GSTR1A_PDF", "GSTR1A_JSON", "GSTR3B_PDF", "GSTR3B_JSON", "GSTR2B_JSON"] } },
+        select: { id: true, fileName: true, gst: true },
+        orderBy: { createdAt: "asc" },
+      });
+  return rows.map((d) => ({ id: d.id, fileName: d.fileName, read: !!d.gst, needs: needsRead(d.gst) }));
+}
+
 // ── One job, everything the working page shows ──
 
 export async function loadJob(id: string) {
@@ -159,7 +200,7 @@ export async function loadJob(id: string) {
   });
   if (!job) return null;
   // The job's history and the party's (password viewed, portal opened)
-  const [returns, events, jsons] = await Promise.all([
+  const [returns, events, jsons, returnList] = await Promise.all([
     jobReturns(job),
     prisma.gstr9Event.findMany({
       where: { OR: [{ jobId: id }, ...(job.partyId ? [{ partyId: job.partyId, jobId: null }] : [])] },
@@ -168,6 +209,7 @@ export async function loadJob(id: string) {
       select: { id: true, action: true, note: true, createdAt: true, user: { select: { name: true } } },
     }),
     jsonFiles(job),
+    returnFiles(job),
   ]);
   const { gstPassword, ...party } = job.party ?? ({} as NonNullable<typeof job.party>);
   return {
@@ -178,6 +220,8 @@ export async function loadJob(id: string) {
     detail: readDetail(job.detail),
     // The JSONs the detail is read from (read again when a newer one is saved)
     jsons,
+    // The return files, for reading in the browser
+    returnFiles: returnList,
     books: readJobBooks(job.books),
     savedBy: job.savedBy?.name ?? null,
     removePassword: job.removePassword,

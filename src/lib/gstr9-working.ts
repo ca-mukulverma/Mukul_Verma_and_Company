@@ -96,6 +96,9 @@ export interface WorkingState {
   table8a?: Table8aSaved | null;
   // The rate GSTR-1A's figures (read from its PDF, not by rate) go to
   oneARate?: string | null;
+  // Comments on the GSTR 9 summary's lines (by line key), mostly on the
+  // differences: shown on the summary, its PDF and Excel
+  baseNotes?: Record<string, string>;
   // Everything other than HSN finalised (then HSN is checked by Claude)
   final?: { at: string; by: string } | null;
   // HSN from the stock items sold in the books (filled from Tally)
@@ -193,6 +196,7 @@ export function readState(raw: unknown): WorkingState {
     portal: s.portal ?? {},
     oneARate: s.oneARate ?? null,
     table8a: s.table8a ?? null,
+    baseNotes: s.baseNotes ?? {},
     final: s.final ?? null,
     booksHsn: Array.isArray(s.booksHsn) ? s.booksHsn : null,
     hsnClaude: s.hsnClaude ?? null,
@@ -665,7 +669,7 @@ export function gstr9Checks(
   const label = (key: string) => keyLabel(key, periods);
   if (more) {
     const d = more.detail;
-    if (!d) checks.push({ level: "warn", text: "The GSTR-1 / 2B JSONs are not read invoice by invoice yet: press \"Read the JSONs\" on the Rate-wise & HSN tab (rate-wise, HSN, tables 10, 11, 8C)" });
+    if (!d) checks.push({ level: "warn", text: "The GSTR-1 / 2B JSONs are not read invoice by invoice yet: they are read by themselves once saved, or press \"Read everything again\" (rate-wise, HSN, tables 10, 11, 8C)" });
     else {
       // A quarterly filer's GSTR-1 is the quarter's last month (IFF in the
       // other months is optional)
@@ -682,7 +686,7 @@ export function gstr9Checks(
   if (y.missing3b.length) checks.push({ level: "error", text: `GSTR-3B not saved for ${y.missing3b.map(label).join(", ")}: tables 4G, 6, 7 and 9 are incomplete` });
   if (more?.state && !more.state.table8a) checks.push({ level: "warn", text: "8A is not from the portal's Table 8A file: upload it (Returns tab → Files for the year → Table 8A) and read it on the GSTR-9 tab" });
   const a8 = more?.state?.table8a ? null : more?.detail?.gstr2b.year8a;
-  if (more?.detail && !a8) checks.push({ level: "warn", text: "8A is not worked out from the 2B JSONs yet: press \"Read the JSONs\" on the Rate-wise & HSN tab" });
+  if (more?.detail && !a8) checks.push({ level: "warn", text: "8A is not worked out from the 2B JSONs yet: press \"Read everything again\"" });
   if (a8 && periods.length) {
     const fy = Number(periods[0].key.slice(0, 4));
     const need = Array.from({ length: 19 }, (_, i) => {
@@ -734,7 +738,7 @@ export function gstr9Checks(
   const reversed = toValues(y.b3.reversed, false);
   const typedRules = ["7A", "7A1", "7A2", "7B", "7C", "7D", "7E", "7F", "7G"].some((x) => Math.abs(taxOf(g(x))) >= 1);
   if (Math.abs(taxOf(reversed)) >= 1 && !typedRules) checks.push({ level: "warn", text: `GSTR-3B 4B reversals of ${rupees(taxOf(reversed))} are all in 7H1: split them by rule` });
-  if (y.missingPaid.length) checks.push({ level: "warn", text: `GSTR-3B 6.1 (tax paid) not read for ${y.missingPaid.map(label).join(", ")}: table 9 is short. Press "Read tax paid from the GSTR-3Bs" on the GSTR-9 tab, or type it` });
+  if (y.missingPaid.length) checks.push({ level: "warn", text: `GSTR-3B 6.1 (tax paid) not read for ${y.missingPaid.map(label).join(", ")}: table 9 is short. Press "Read everything again"; if it stays, the PDF has no 6.1 the app can read: type table 9` });
   for (const head of ["CGST", "SGST", "IGST", "CESS"] as const) {
     const row = g(`9-${head}`);
     const gap = round2(v(row, "payable") - v(row, "cash") - itcUsed(row));
@@ -941,13 +945,36 @@ export { monthLabel };
 // (the working's "GSTR 9 BASE WORKING" sheet: the returns, adjusted for last
 // year's and next year's items, against the books; by head)
 
+// Where a figure of the summary comes from (the Excel links to it there)
+export type BaseOrigin =
+  // GSTR-9 tab rows (or last year's GSTR-9): per head, the cells added up
+  | { kind: "r9" | "prev"; cells: Partial<Record<keyof Heads, { code: string; col: Col }[]>> }
+  // The returns or the books, period by period (the Excel adds them up)
+  | { kind: "returns" | "books"; key: string };
+
+export interface BaseSource {
+  id: string;
+  label: string;
+  h: Heads | null;
+  origin: BaseOrigin;
+}
+
+// A part of a line: a source, or an earlier line ("line:<key>"), added or
+// taken off
+export interface BaseTerm {
+  ref: string;
+  sign: 1 | -1;
+}
+
 export interface BaseLine {
+  key: string;
   label: string;
   h: Heads | null;
   strong?: boolean;
   difference?: boolean;
   // "less" lines are shown as they are and taken off
   sign?: 1 | -1;
+  terms: BaseTerm[];
 }
 export interface BaseSection {
   title: string;
@@ -957,98 +984,137 @@ export interface BaseSection {
 }
 
 const headsOf = (x: Values | null | undefined): Heads => ({ taxable: v(x ?? {}, "taxable"), igst: v(x ?? {}, "integrated"), cgst: v(x ?? {}, "central"), sgst: v(x ?? {}, "state"), cess: v(x ?? {}, "cess") });
+const HEAD_COL: Record<keyof Heads, Col> = { taxable: "taxable", igst: "integrated", cgst: "central", sgst: "state", cess: "cess" };
+const TABLE9: Record<Exclude<keyof Heads, "taxable">, string> = { igst: "9-IGST", cgst: "9-CGST", sgst: "9-SGST", cess: "9-CESS" };
+const TABLE14: Record<Exclude<keyof Heads, "taxable">, string> = { igst: "14A", cgst: "14B", sgst: "14C", cess: "14D" };
+const ITC_USED: Col[] = ["itcCentral", "itcState", "itcIntegrated", "itcCess"];
 
-export function baseWorking(values: Map<string, RowResult>, y: YearReturns, books: BooksYear, state: WorkingState): BaseSection[] {
-  const g = (code: string) => headsOf(values.get(code)?.value);
-  const prev = (code: string) => (state.portal?.prev?.rows?.[code] ? headsOf(state.portal.prev.rows[code]) : null);
-  const zero = { ...ZERO };
+// The summary and the figures it is made of
+export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, books: BooksYear, state: WorkingState): { sections: BaseSection[]; sources: BaseSource[] } {
   const hasBooks = books.months > 0;
+  const sources: BaseSource[] = [];
+  const src = (id: string, label: string, h: Heads | null, origin: BaseOrigin) => {
+    sources.push({ id, label, h, origin });
+    return id;
+  };
+  const allHeads = (code: string): Partial<Record<keyof Heads, { code: string; col: Col }[]>> =>
+    Object.fromEntries((Object.keys(HEAD_COL) as (keyof Heads)[]).map((k) => [k, [{ code, col: HEAD_COL[k] }]]));
+  const r9 = (code: string, label: string) => src(`r9:${code}`, label, headsOf(values.get(code)?.value), { kind: "r9", cells: allHeads(code) });
+  const prev = (code: string, label: string) => {
+    const row = state.portal?.prev?.rows?.[code];
+    return src(`prev:${code}`, label, row ? headsOf(row) : null, { kind: "prev", cells: allHeads(code) });
+  };
+  const pay = (id: string, label: string, codes: Record<Exclude<keyof Heads, "taxable">, string>, cols: Col[]) => {
+    const h = { ...ZERO };
+    const cells: Partial<Record<keyof Heads, { code: string; col: Col }[]>> = {};
+    for (const k of Object.keys(codes) as Exclude<keyof Heads, "taxable">[]) {
+      const val = values.get(codes[k])?.value ?? {};
+      h[k] = round2(cols.reduce((a, c) => a + v(val, c), 0));
+      cells[k] = cols.map((col) => ({ code: codes[k], col }));
+    }
+    return src(id, label, h, { kind: "r9", cells });
+  };
+
+  // The returns and the books
+  const g3 = src("ret:3bSales", "Sales as per GSTR-3B (3.1 a, b, c, e)", addHeads(y.b3.outward, y.b3.zeroRated, y.b3.nilExempt, y.b3.nonGst), { kind: "returns", key: "3bSales" });
+  const g1 = src("ret:g1", "Sales as per GSTR-1 + 1A (net)", y.rows.net_after_1a ?? { ...ZERO }, { kind: "returns", key: "g1" });
+  const rev = src("ret:3bReversed", "ITC reversed in GSTR-3B (4B)", y.b3.reversed, { kind: "returns", key: "3bReversed" });
+  const rcm3b = src("ret:3bRcm", "RCM tax as per GSTR-3B 3.1(d)", y.b3.rcmInward, { kind: "returns", key: "3bRcm" });
+  const bSales = src("books:sales", "Sales as per the books", hasBooks ? books.total.sales : null, { kind: "books", key: "sales" });
+  const bNotes = src("books:notes", "Credit notes less debit notes (books)", hasBooks ? books.total.notes : null, { kind: "books", key: "notes" });
+  const bExempt = src("books:exempt", "Exempt, nil-rated and non-GST (books)", hasBooks ? { ...ZERO, taxable: books.total.exempt } : null, { kind: "books", key: "exempt" });
+  const bItc = src("books:itc", "ITC as per the books (net of reversals)", hasBooks ? books.total.itc : null, { kind: "books", key: "itc" });
+  const bItcRev = src("books:itcReversed", "ITC reversed in the books by journal", hasBooks ? books.total.itcReversed : null, { kind: "books", key: "itcReversed" });
+  const bRcm = src("books:rcm", "RCM as per the books", hasBooks ? books.total.rcm : null, { kind: "books", key: "rcm" });
+
+  const byKey = new Map<string, BaseLine>();
+  const valueOf = (ref: string): Heads | null => (ref.startsWith("line:") ? (byKey.get(ref.slice(5))?.h ?? null) : (sources.find((x) => x.id === ref)?.h ?? null));
+  // A line: its terms added up (a part not known counts as nil); not known
+  // at all when none of its parts is, or it needs the books and there are none
+  const line = (key: string, label: string, terms: [string, 1 | -1][], opts: { strong?: boolean; difference?: boolean; sign?: 1 | -1; books?: boolean } = {}): BaseLine => {
+    const parts = terms.map(([ref]) => valueOf(ref));
+    const known = parts.some((p) => p !== null) && (!opts.books || hasBooks);
+    const h = known ? terms.reduce<Heads>((a, [, sign], i) => (parts[i] ? (sign === 1 ? addHeads(a, parts[i]!) : subHeads(a, parts[i]!)) : a), { ...ZERO }) : null;
+    const l: BaseLine = { key, label, h, terms: terms.map(([ref, sign]) => ({ ref, sign })), ...(opts.strong && { strong: true }), ...(opts.difference && { difference: true }), ...(opts.sign && { sign: opts.sign }) };
+    byKey.set(key, l);
+    return l;
+  };
+  const L = (key: string) => `line:${key}`;
 
   // Output
-  const g1 = y.rows.net_after_1a ?? zero;
-  const prevNet = prev("10") || prev("11") ? subHeads(prev("10") ?? zero, prev("11") ?? zero) : null;
-  const nextNet = subHeads(g("10"), g("11"));
-  const adjusted = addHeads(subHeads(g1, prevNet ?? zero), nextNet);
-  const bookSales = addHeads(subHeads(books.total.sales, books.total.notes), { ...ZERO, taxable: books.total.exempt });
-  const g3 = addHeads(y.b3.outward, y.b3.zeroRated, y.b3.nilExempt, y.b3.nonGst);
-  const turnover9 = addHeads(subHeads(addHeads(g("4N"), g("5M")), addHeads(g("4G"), g("4G1"))), nextNet);
+  const out = [
+    line("o3b", "Sales as per GSTR-3B (3.1 a, b, c, e)", [[g3, 1]]),
+    line("o1", "Sales as per GSTR-1 + 1A, net of credit / debit notes and amendments", [[g1, 1]]),
+    line("o3b1", "Difference GSTR-3B – GSTR-1", [[L("o3b"), 1], [L("o1"), -1]], { difference: true }),
+    line("oPrev", "Less: last year's supplies declared in this year's returns (last year's GSTR-9 10 – 11)", [[prev("10", "Last year's GSTR-9 table 10"), 1], [prev("11", "Last year's GSTR-9 table 11"), -1]], { sign: -1 }),
+    line("oNext", "Add: this year's supplies declared in next year's returns (tables 10 – 11)", [[r9("10", "GSTR-9 table 10"), 1], [r9("11", "GSTR-9 table 11"), -1]]),
+    line("oAdj", "Turnover of the year as per the returns", [[L("o1"), 1], [L("oPrev"), -1], [L("oNext"), 1]], { strong: true }),
+    line("oBooks", "Turnover as per the books (sales – notes + exempt)", [[bSales, 1], [bNotes, -1], [bExempt, 1]], { strong: true, books: true }),
+    line("oDiff", "Difference returns – books", [[L("oAdj"), 1], [L("oBooks"), -1]], { difference: true, books: true }),
+    line("o9", "Total turnover as per GSTR-9 (5N + 10 – 11)", [[r9("4N", "GSTR-9 4N"), 1], [r9("5M", "GSTR-9 5M"), 1], [r9("4G", "GSTR-9 4G"), -1], [r9("4G1", "GSTR-9 4G1"), -1], [L("oNext"), 1]]),
+    line("o9Diff", "Difference GSTR-9 – books", [[L("o9"), 1], [L("oBooks"), -1]], { difference: true, books: true }),
+  ];
 
   // Input
-  const itc4a = g("6A");
-  const rev4b = y.b3.reversed;
-  const net3b = subHeads(itc4a, rev4b);
-  const a1 = g("6A1");
-  const next13 = g("13");
-  const next12 = g("12");
-  const prev12 = prev("12");
-  const adjustedItc = addHeads(subHeads(subHeads(net3b, a1), next12), next13, prev12 ?? zero);
-  const bookItc = books.total.itc;
-  const total6b = addHeads(g("6B-IP"), g("6B-CG"), g("6B-IS"));
-
-  return [
-    {
-      title: "Output: returns adjusted for last year's and next year's items, against the books",
-      note: "Taxable value and tax by head. Last year's items come from last year's GSTR-9 (tables 10 / 11); next year's from this year's tables 10 / 11.",
-      taxable: true,
-      lines: [
-        { label: "Sales as per GSTR-3B (3.1 a, b, c, e)", h: g3 },
-        { label: "Sales as per GSTR-1 + 1A, net of credit / debit notes and amendments", h: g1 },
-        { label: "Difference GSTR-3B – GSTR-1", h: subHeads(g3, g1), difference: true },
-        { label: "Less: last year's supplies declared in this year's returns (last year's GSTR-9 10 – 11)", h: prevNet, sign: -1 },
-        { label: "Add: this year's supplies declared in next year's returns (tables 10 – 11)", h: nextNet },
-        { label: "Turnover of the year as per the returns", h: adjusted, strong: true },
-        { label: "Turnover as per the books (sales – notes + exempt)", h: hasBooks ? bookSales : null, strong: true },
-        { label: "Difference returns – books", h: hasBooks ? subHeads(adjusted, bookSales) : null, difference: true },
-        { label: "Total turnover as per GSTR-9 (5N + 10 – 11)", h: turnover9 },
-        { label: "Difference GSTR-9 – books", h: hasBooks ? subHeads(turnover9, bookSales) : null, difference: true },
-      ],
-    },
-    {
-      title: "Input: ITC in GSTR-3B adjusted for last year's and next year's items, against the books",
-      note: "6A1, 8C, 12 and 13 are as on the GSTR-9 tab. Books ITC is net of the ITC reversed in the books.",
-      taxable: false,
-      lines: [
-        { label: "ITC availed in GSTR-3B (4A, = 6A)", h: itc4a },
-        { label: "Less: ITC reversed in GSTR-3B (4B)", h: rev4b, sign: -1 },
-        { label: "Net ITC as per GSTR-3B", h: net3b, strong: true },
-        { label: "Less: last year's ITC taken this year (6A1)", h: a1, sign: -1 },
-        { label: "Add back: last year's ITC reversed in this year's GSTR-3B (last year's GSTR-9 table 12)", h: prev12 },
-        { label: "Less: this year's ITC reversed in next year's GSTR-3B (table 12)", h: next12, sign: -1 },
-        { label: "Add: this year's ITC taken in next year's GSTR-3B (8C / 13)", h: next13 },
-        { label: "ITC of the year as per the returns", h: adjustedItc, strong: true },
-        { label: "ITC as per the books (net of reversals)", h: hasBooks ? bookItc : null, strong: true },
-        { label: "of which ITC reversed in the books by journal", h: hasBooks ? books.total.itcReversed : null },
-        { label: "Difference returns – books", h: hasBooks ? subHeads(adjustedItc, bookItc) : null, difference: true },
-        { label: "GSTR-9 6B: inputs", h: g("6B-IP") },
-        { label: "GSTR-9 6B: capital goods", h: g("6B-CG") },
-        { label: "GSTR-9 6B: input services", h: g("6B-IS") },
-        { label: "Total 6B (inputs + capital goods + input services, = 8B)", h: total6b, strong: true },
-        { label: "Difference 6B – books", h: hasBooks ? subHeads(total6b, bookItc) : null, difference: true },
-        { label: "ITC as per GSTR-2B (8A)", h: g("8A") },
-        { label: "8D: 2B – (6B + 8C)", h: g("8D"), difference: true },
-      ],
-    },
-    {
-      title: "RCM",
-      note: "Tax paid on reverse charge in GSTR-3B 3.1(d) against the books; ITC on it in 6C / 6D.",
-      taxable: false,
-      lines: [
-        { label: "RCM tax as per GSTR-3B 3.1(d)", h: y.b3.rcmInward },
-        { label: "RCM as per the books", h: hasBooks ? books.total.rcm : null },
-        { label: "Difference GSTR-3B – books", h: hasBooks ? subHeads(y.b3.rcmInward, books.total.rcm) : null, difference: true },
-        { label: "ITC on RCM (6C + 6D)", h: addHeads(g("6C"), g("6D")) },
-      ],
-    },
-    {
-      title: "Tax paid",
-      note: "Table 9: payable as per GSTR-3B and paid in cash / through ITC.",
-      taxable: false,
-      lines: [
-        { label: "Tax payable (table 9)", h: { taxable: 0, igst: v(values.get("9-IGST")?.value ?? {}, "payable"), cgst: v(values.get("9-CGST")?.value ?? {}, "payable"), sgst: v(values.get("9-SGST")?.value ?? {}, "payable"), cess: v(values.get("9-CESS")?.value ?? {}, "payable") } },
-        { label: "Paid in cash", h: { taxable: 0, igst: v(values.get("9-IGST")?.value ?? {}, "cash"), cgst: v(values.get("9-CGST")?.value ?? {}, "cash"), sgst: v(values.get("9-SGST")?.value ?? {}, "cash"), cess: v(values.get("9-CESS")?.value ?? {}, "cash") } },
-        { label: "Paid through ITC", h: { taxable: 0, igst: itcUsed(values.get("9-IGST")?.value ?? {}), cgst: itcUsed(values.get("9-CGST")?.value ?? {}), sgst: itcUsed(values.get("9-SGST")?.value ?? {}), cess: itcUsed(values.get("9-CESS")?.value ?? {}) } },
-        { label: "Differential tax on next year's items (table 14)", h: { taxable: 0, igst: v(values.get("14A")?.value ?? {}, "payable"), cgst: v(values.get("14B")?.value ?? {}, "payable"), sgst: v(values.get("14C")?.value ?? {}, "payable"), cess: v(values.get("14D")?.value ?? {}, "payable") } },
-      ],
-    },
+  const r12 = r9("12", "GSTR-9 table 12");
+  const r13 = r9("13", "GSTR-9 table 13");
+  const inp = [
+    line("i4a", "ITC availed in GSTR-3B (4A, = 6A)", [[r9("6A", "GSTR-9 6A"), 1]]),
+    line("i4b", "Less: ITC reversed in GSTR-3B (4B)", [[rev, 1]], { sign: -1 }),
+    line("iNet", "Net ITC as per GSTR-3B", [[L("i4a"), 1], [L("i4b"), -1]], { strong: true }),
+    line("i6a1", "Less: last year's ITC taken this year (6A1)", [[r9("6A1", "GSTR-9 6A1"), 1]], { sign: -1 }),
+    line("iPrev12", "Add back: last year's ITC reversed in this year's GSTR-3B (last year's GSTR-9 table 12)", [[prev("12", "Last year's GSTR-9 table 12"), 1]]),
+    line("i12", "Less: this year's ITC reversed in next year's GSTR-3B (table 12)", [[r12, 1]], { sign: -1 }),
+    line("i13", "Add: this year's ITC taken in next year's GSTR-3B (8C / 13)", [[r13, 1]]),
+    line("iAdj", "ITC of the year as per the returns", [[L("iNet"), 1], [L("i6a1"), -1], [L("i12"), -1], [L("i13"), 1], [L("iPrev12"), 1]], { strong: true }),
+    line("iBooks", "ITC as per the books (net of reversals)", [[bItc, 1]], { strong: true, books: true }),
+    line("iBooksRev", "of which ITC reversed in the books by journal", [[bItcRev, 1]], { books: true }),
+    line("iDiff", "Difference returns – books", [[L("iAdj"), 1], [L("iBooks"), -1]], { difference: true, books: true }),
+    line("i6bIp", "GSTR-9 6B: inputs", [[r9("6B-IP", "GSTR-9 6B inputs"), 1]]),
+    line("i6bCg", "GSTR-9 6B: capital goods", [[r9("6B-CG", "GSTR-9 6B capital goods"), 1]]),
+    line("i6bIs", "GSTR-9 6B: input services", [[r9("6B-IS", "GSTR-9 6B input services"), 1]]),
+    line("i6b", "Total 6B (inputs + capital goods + input services, = 8B)", [[L("i6bIp"), 1], [L("i6bCg"), 1], [L("i6bIs"), 1]], { strong: true }),
+    line("i6b12", "Less: this year's ITC reversed in next year's GSTR-3B (table 12)", [[r12, 1]], { sign: -1 }),
+    line("i6b13", "Add: this year's ITC taken in next year's GSTR-3B (table 13)", [[r13, 1]]),
+    line("i6bAdj", "6B of the year (6B – 12 + 13)", [[L("i6b"), 1], [L("i6b12"), -1], [L("i6b13"), 1]], { strong: true }),
+    line("i6bDiff", "Difference 6B of the year – books", [[L("i6bAdj"), 1], [L("iBooks"), -1]], { difference: true, books: true }),
+    line("i8a", "ITC as per GSTR-2B (8A)", [[r9("8A", "GSTR-9 8A"), 1]]),
+    line("i8d", "8D: 2B – (6B + 8C)", [[r9("8D", "GSTR-9 8D"), 1]], { difference: true }),
   ];
+
+  const rcm = [
+    line("r3b", "RCM tax as per GSTR-3B 3.1(d)", [[rcm3b, 1]]),
+    line("rBooks", "RCM as per the books", [[bRcm, 1]], { books: true }),
+    line("rDiff", "Difference GSTR-3B – books", [[L("r3b"), 1], [L("rBooks"), -1]], { difference: true, books: true }),
+    line("rItc", "ITC on RCM (6C + 6D)", [[r9("6C", "GSTR-9 6C"), 1], [r9("6D", "GSTR-9 6D"), 1]]),
+  ];
+
+  const paid = [
+    line("pPayable", "Tax payable (table 9)", [[pay("pay:payable", "Table 9: tax payable", TABLE9, ["payable"]), 1]]),
+    line("pCash", "Paid in cash", [[pay("pay:cash", "Table 9: paid in cash", TABLE9, ["cash"]), 1]]),
+    line("pItc", "Paid through ITC", [[pay("pay:itc", "Table 9: paid through ITC", TABLE9, ITC_USED), 1]]),
+    line("p14", "Differential tax on next year's items (table 14)", [[pay("pay:14", "Table 14: tax payable", TABLE14, ["payable"]), 1]]),
+  ];
+
+  return {
+    sources,
+    sections: [
+      {
+        title: "Output: returns adjusted for last year's and next year's items, against the books",
+        note: "Taxable value and tax by head. Last year's items come from last year's GSTR-9 (tables 10 / 11); next year's from this year's tables 10 / 11.",
+        taxable: true,
+        lines: out,
+      },
+      {
+        title: "Input: ITC in GSTR-3B adjusted for last year's and next year's items, against the books",
+        note: "6A1, 8C, 12 and 13 are as on the GSTR-9 tab. Books ITC is net of the ITC reversed in the books. 6B of the year takes off 12 and adds 13.",
+        taxable: false,
+        lines: inp,
+      },
+      { title: "RCM", note: "Tax paid on reverse charge in GSTR-3B 3.1(d) against the books; ITC on it in 6C / 6D.", taxable: false, lines: rcm },
+      { title: "Tax paid", note: "Table 9: payable as per GSTR-3B and paid in cash / through ITC.", taxable: false, lines: paid },
+    ],
+  };
 }
+
+export const baseWorking = (values: Map<string, RowResult>, y: YearReturns, books: BooksYear, state: WorkingState): BaseSection[] => baseWorkingFull(values, y, books, state).sections;
