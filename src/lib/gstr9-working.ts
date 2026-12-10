@@ -96,6 +96,9 @@ export interface WorkingState {
   table8a?: Table8aSaved | null;
   // The rate GSTR-1A's figures (read from its PDF, not by rate) go to
   oneARate?: string | null;
+  // 6B capital goods and input services from the books, for bills found in
+  // the year's GSTR-2B (filled with the books from Tally)
+  itc6b?: { cg: Values; is: Values; bills: { cg: number; is: number }; notIn2b: { cg: Values; is: Values; count: number }; at: string; by: string } | null;
   // Comments on the GSTR 9 summary's lines (by line key), mostly on the
   // differences: shown on the summary, its PDF and Excel
   baseNotes?: Record<string, string>;
@@ -197,6 +200,7 @@ export function readState(raw: unknown): WorkingState {
     oneARate: s.oneARate ?? null,
     table8a: s.table8a ?? null,
     baseNotes: s.baseNotes ?? {},
+    itc6b: s.itc6b ?? null,
     final: s.final ?? null,
     booksHsn: Array.isArray(s.booksHsn) ? s.booksHsn : null,
     hsnClaude: s.hsnClaude ?? null,
@@ -450,8 +454,8 @@ export const GSTR9_TABLES: Table9[] = [
         calc: (c) => minus(TAX, toValues(c.y.b3.other, false), c.get("6A1"), c.get("6B-CG"), c.get("6B-IS")),
         hint: "GSTR-3B 4A(5) of the year, less the previous year's ITC taken this year (6A1), less capital goods and input services: net, so 6J stays nil",
       },
-      { code: "6B-CG", label: "6B Inward supplies: Capital Goods", cols: TAX, kind: "typed" },
-      { code: "6B-IS", label: "6B Inward supplies: Input Services", cols: TAX, kind: "typed" },
+      { code: "6B-CG", label: "6B Inward supplies: Capital Goods", cols: TAX, kind: "auto", calc: (c) => c.state.itc6b?.cg ?? {}, hint: "Capital goods ITC in the books, bills found in the year's GSTR-2B (filled with the books from Tally)" },
+      { code: "6B-IS", label: "6B Inward supplies: Input Services", cols: TAX, kind: "auto", calc: (c) => c.state.itc6b?.is ?? {}, hint: "Input services ITC in the books, bills found in the year's GSTR-2B (filled with the books from Tally)" },
       { code: "6C", label: "Inward supplies received from unregistered persons liable to reverse charge on which tax is paid & ITC availed", cols: TAX, kind: "typed" },
       { code: "6D", label: "Inward supplies received from registered persons liable to reverse charge on which tax is paid & ITC availed", cols: TAX, kind: "auto", calc: (c) => minus(TAX, toValues(c.y.b3.rcm, false), c.get("6C")), hint: "GSTR-3B 4A(3) less 6C" },
       { code: "6E-IP", label: "6E Import of goods (including supplies from SEZs): Inputs", cols: TAX, kind: "auto", calc: (c) => minus(TAX, toValues(c.y.b3.importGoods, false), c.get("6E-CG")), hint: "GSTR-3B 4A(1) less 6E capital goods" },

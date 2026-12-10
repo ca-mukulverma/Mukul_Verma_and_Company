@@ -93,6 +93,10 @@ const schema = z.object({
         .nullable()
         .optional(),
       oneARate: rateKey.nullable().optional(),
+      itc6b: z
+        .object({ cg: values, is: values, bills: z.object({ cg: z.number().int().min(0), is: z.number().int().min(0) }), notIn2b: z.object({ cg: values, is: values, count: z.number().int().min(0) }), at, by })
+        .nullable()
+        .optional(),
       baseNotes: z.record(z.string().max(20), z.string().max(2000)).optional(),
       final: z.object({ at, by }).nullable().optional(),
       booksHsn: z.array(z.object({ hsn: z.string().max(20), rate: rateKey, taxable: cell, qty: cell })).max(5000).nullable().optional(),

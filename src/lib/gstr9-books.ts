@@ -836,6 +836,38 @@ export function matchPurchases(books: BooksResult, docs: PurchaseDoc[]): MatchLi
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
+// GSTR-9 6B split (docs/GSTR9.md §8): the books' capital goods and input
+// services ITC, taken only for bills found in the year's GSTR-2B (April to
+// March, not reverse charge, imports or ISD); 6B inputs is the balance of
+// the ITC availed. Bills not in those 2Bs are kept apart for staff to see.
+export interface Itc6bSplit {
+  cg: Heads;
+  is: Heads;
+  bills: { cg: number; is: number };
+  notIn2b: { cg: Heads; is: Heads; count: number };
+}
+
+export function itc6bSplit(books: BooksResult, docs: PurchaseDoc[], fy: number): Itc6bSplit {
+  const from = `${fy}-04`;
+  const to = `${fy + 1}-03`;
+  const twoB = new Set<string>();
+  for (const d of docs) if (d.t !== "impg" && d.t !== "isd" && !d.rc && d.m >= from && d.m <= to) twoB.add(`${d.g}|${docNo(d.n)}`);
+  const out: Itc6bSplit = { cg: { ...ZERO }, is: { ...ZERO }, bills: { cg: 0, is: 0 }, notIn2b: { cg: { ...ZERO }, is: { ...ZERO }, count: 0 } };
+  for (const v of books.vouchers) {
+    if (!v.itc || (v.itcType !== "cg" && v.itcType !== "is")) continue;
+    const keys = [v.ref ? `${v.gstin}|${docNo(v.ref)}` : null, `${v.gstin}|${docNo(v.no)}`].filter((k): k is string => !!k);
+    const itc = { ...v.itc, taxable: 0 };
+    if (v.gstin && keys.some((k) => twoB.has(k))) {
+      out[v.itcType] = addHeads(out[v.itcType], itc);
+      out.bills[v.itcType]++;
+    } else {
+      out.notIn2b[v.itcType] = addHeads(out.notIn2b[v.itcType], itc);
+      out.notIn2b.count++;
+    }
+  }
+  return out;
+}
+
 export const ISSUE_REASONS = [
   "Timing: in next year's return",
   "Timing: in previous year's return",
