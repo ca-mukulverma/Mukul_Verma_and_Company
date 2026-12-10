@@ -116,6 +116,8 @@ export function readGstr3bPdf(lines: string[]): Gstr3bRead | null {
   const read6 = readPayment(lines);
   // A nil 6.1 on a return with tax on it is a misread: not kept
   const payment = paymentUsable({ payment: read6, outward, zeroRated, rcmInward }) ? read6 : null;
+  const at61 = findLine(lines, /^6\.1\s*Payment of tax/i);
+  const paymentLines = !payment && at61 >= 0 ? lines.slice(at61, at61 + 45).map((l) => l.slice(0, 200)) : undefined;
 
   return {
     form: "GSTR3B",
@@ -133,5 +135,6 @@ export function readGstr3bPdf(lines: string[]): Gstr3bRead | null {
     itc: { importGoods, importServices, rcm, isd, other, reversedRules, reversedOthers, net, ineligible },
     unread,
     payment,
+    ...(paymentLines && { paymentLines }),
   };
 }

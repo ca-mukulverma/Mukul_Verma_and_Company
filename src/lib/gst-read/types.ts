@@ -74,6 +74,9 @@ export interface Gstr3bRead extends ReadBase {
   // Table 6.1, payment of tax (left out: read before this was read, or not
   // found in the PDF)
   payment?: Payment3b | null;
+  // Table 6.1 as printed, kept only when its figures couldn't be made out
+  // (to correct the reader against the real layout)
+  paymentLines?: string[];
 }
 
 // One tax head of GSTR-3B table 6.1: (A) other than reverse charge and (B)
