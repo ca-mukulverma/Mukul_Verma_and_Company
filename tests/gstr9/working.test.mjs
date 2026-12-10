@@ -340,3 +340,43 @@ test("an all-nil 6.1 on a 3B with tax is not trusted", async () => {
   // Payable from 3.1 instead
   assert.equal(year.paid.cgst.payable, 124200);
 });
+
+test("GSTR-3B 6.1 as the portal prints it now: ten cells, wrapped names and amounts", () => {
+  // Made-up figures in the real layout
+  const lines = [
+    "6.1 Payment of tax",
+    "Descripti Tax Adjustment Net Tax Tax paid through ITC Tax paid Interest Late fee",
+    "on payable of Payable in cash paid in paid in",
+    "Integrated Central State/UT Cess",
+    "negative cash cash",
+    "tax tax tax",
+    "(A) Other than reverse charge",
+    "Integrated 1200.00 0.00 1200.00 1000.00 0.00 0.00 - 200.00 0.00 -",
+    "tax",
+    "Central 512345.6 100.00 512245.6 400000.0 12245.60 - - 100000.0 15.00 50.00",
+    "tax 0 0 0 0",
+    "State/UT 512345.6 0.00 512345.6 400000.0 - 12345.60 - 100000.0 0.00 50.00",
+    "tax 0 0 0 0",
+    "Cess 0.00 0.00 0.00 - - - 0.00 0.00 0.00 -",
+    "(B) Reverse charge and supplies made u/s 9(5)",
+    "Integrated 37.00 0.00 37.00 - - - - 37.00 - -",
+    "tax",
+    "Central 10.00 0.00 10.00 - - - - 10.00 - -",
+    "tax",
+    "State/UT 10.00 0.00 10.00 - - - - 10.00 - -",
+    "tax",
+    "Cess 0.00 0.00 0.00 - - - - 0.00 - -",
+    "Breakup of tax liability declared (for interest computation)",
+  ];
+  const p = P3B.readPayment(lines);
+  assert.deepEqual(p.igst, { payable: 1237, itcIgst: 1000, itcCgst: 0, itcSgst: 0, itcCess: 0, cash: 237, interest: 0, fee: 0 });
+  // Net payable (after the negative liability adjusted)
+  assert.equal(p.cgst.payable, 512255.6);
+  assert.equal(p.cgst.itcIgst, 400000);
+  assert.equal(p.cgst.itcCgst, 12245.6);
+  assert.equal(p.cgst.cash, 100010);
+  assert.equal(p.cgst.interest, 15);
+  assert.equal(p.cgst.fee, 50);
+  assert.equal(p.sgst.itcSgst, 12345.6);
+  assert.equal(p.sgst.payable, 512355.6);
+});
