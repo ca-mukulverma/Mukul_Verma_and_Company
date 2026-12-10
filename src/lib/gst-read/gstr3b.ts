@@ -1,5 +1,5 @@
 import { Gstr3bRead, Heads, Payment3b, PaymentHead, paymentUsable, ZERO, ZERO_PAYMENT } from "./types";
-import { amountsAfter, findLine, isoDate, monthOfPeriod, trailingAmounts } from "./pdf-lines";
+import { amountsAfter, findLine, isoDate, monthOfPeriod } from "./pdf-lines";
 
 // GSTR-3B: the filed PDF from the portal. Each table row is found by its
 // label; its amounts are on the same line or just after (long labels wrap).
