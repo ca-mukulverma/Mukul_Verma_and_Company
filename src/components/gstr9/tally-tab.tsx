@@ -10,14 +10,14 @@ import { apiError } from "@/components/compliance/types";
 import { downloadTallyExtension, extensionCanReadBooks, tallyExtensionVersion, BOOKS_EXTENSION_VERSION } from "@/components/billing/tally-extension";
 import { addHeads, type Heads } from "@/lib/gst-read/types";
 import { rateLabel, sortRateKeys } from "@/lib/gstr9-rates";
-import { workOutBooks, type BooksResult, type BooksSource, type ClassifiedVoucher, type JobBooks, type Mapping, type Suggestion, type TallyBooksFile, type VoucherFilter } from "@/lib/gstr9-books";
+import { itc6bSplit, workOutBooks, type BooksResult, type BooksSource, type ClassifiedVoucher, type JobBooks, type Mapping, type Suggestion, type TallyBooksFile, type VoucherFilter } from "@/lib/gstr9-books";
 import { sumBooks, type BookMonth, type VoucherReview, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import { addRateTables } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
 import { AmountInput, HeadsTd, HeadsTh, money } from "./cells";
 import { MappingPanel } from "./tally-mapping";
 import { MatchPanel } from "./tally-match";
-import { loadBooksFile, readFromTally, readTallyXmlFiles, saveBooksFile, tallyCompanies } from "./tally-pull";
+import { loadBooksFile, loadDetailDocs, readFromTally, readTallyXmlFiles, saveBooksFile, tallyCompanies } from "./tally-pull";
 
 // Books from Tally (docs/GSTR9.md §7.5): each Tally company of the GSTIN read
 // (by the extension on the PC with TallyPrime, or an XML exported by hand),
@@ -92,7 +92,7 @@ export function TallyTab({
   );
   const allMapped = books.sources.length > 0 && books.sources.every((s) => s.mapping);
 
-  const fill = () => {
+  const fill = async () => {
     if (!result) return;
     const typed = Object.values(state.books ?? {}).some((m) => m && Object.keys(m).length) || !!state.booksYear;
     if (typed && !confirm("Replace the books typed in the Books tab (and their rates) with these figures from Tally?")) return;
@@ -107,6 +107,18 @@ export function TallyTab({
       const list = p.months.map((m) => result.rates[m]).filter(Boolean);
       if (list.length) nextRates[p.key] = { rates: addRateTables(...list) };
     }
+    // 6B: capital goods and input services of bills found in the year's 2B
+    let itc6b: WorkingState["itc6b"] = null;
+    if (hasDetail) {
+      try {
+        const docs = await loadDetailDocs(job.id);
+        const split = itc6bSplit(result, docs.purchases, job.financialYear);
+        const tax = (h: { igst: number; cgst: number; sgst: number; cess: number }) => ({ integrated: h.igst, central: h.cgst, state: h.sgst, cess: h.cess });
+        itc6b = { cg: tax(split.cg), is: tax(split.is), bills: split.bills, notIn2b: { cg: tax(split.notIn2b.cg), is: tax(split.notIn2b.is), count: split.notIn2b.count }, at: new Date().toISOString(), by: userName };
+      } catch {
+        toast.warning("The GSTR-2B bills couldn't be loaded: 6B capital goods / input services not filled");
+      }
+    }
     onChange({
       ...state,
       books: nextBooks,
@@ -115,8 +127,12 @@ export function TallyTab({
       bookRates: nextRates,
       booksHsn: result.hsn.length ? result.hsn : null,
       booksSource: { kind: "tally", at: new Date().toISOString(), by: userName, companies: books.sources.map((s) => s.company) },
+      itc6b,
     });
-    toast.success("The Books tab is filled from Tally: save the working");
+    toast.success(
+      `The Books tab is filled from Tally${itc6b ? `; 6B capital goods and input services from ${itc6b.bills.cg + itc6b.bills.is} bill(s) found in GSTR-2B${itc6b.notIn2b.count ? ` (${itc6b.notIn2b.count} not in GSTR-2B, left in inputs)` : ""}` : "; 6B split waits for the JSONs to be read"}: save the working`,
+      { duration: 10_000 }
+    );
   };
 
   return (
@@ -228,7 +244,7 @@ export function TallyTab({
       {result && (
         <>
           <ReviewPanel result={result} sources={loaded} state={state} onChange={onChange} readOnly={readOnly} userName={userName} />
-          <Summary result={result} periods={periods} sources={loaded} allMapped={allMapped} readOnly={readOnly} onFill={fill} filledAt={state.booksSource?.kind === "tally" ? state.booksSource.at : null} />
+          <Summary result={result} periods={periods} sources={loaded} allMapped={allMapped} readOnly={readOnly} onFill={fill} filledAt={state.booksSource?.kind === "tally" ? state.booksSource.at : null} itc6b={state.itc6b ?? null} />
         </>
       )}
 
@@ -450,6 +466,7 @@ function Summary({
   readOnly,
   onFill,
   filledAt,
+  itc6b,
 }: {
   result: BooksResult;
   periods: WorkPeriod[];
@@ -458,6 +475,7 @@ function Summary({
   readOnly: boolean;
   onFill: () => void;
   filledAt: string | null;
+  itc6b: WorkingState["itc6b"];
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [voucher, setVoucher] = useState<string | null>(null);
@@ -629,6 +647,31 @@ function Summary({
               ))}
             </tbody>
           </table>
+          {itc6b ? (
+            <div className="mt-2 rounded-md border p-2 text-xs">
+              <div className="font-semibold">Taken to GSTR-9 6B (bills found in the GSTR-2B of the year)</div>
+              <table className="mt-1 w-full">
+                <tbody>
+                  {(
+                    [
+                      ["Capital goods (6B)", itc6b.cg, `${itc6b.bills.cg} bill(s)`],
+                      ["Input services (6B)", itc6b.is, `${itc6b.bills.is} bill(s)`],
+                      ["Not in GSTR-2B: left in inputs", { integrated: (itc6b.notIn2b.cg.integrated ?? 0) + (itc6b.notIn2b.is.integrated ?? 0), central: (itc6b.notIn2b.cg.central ?? 0) + (itc6b.notIn2b.is.central ?? 0), state: (itc6b.notIn2b.cg.state ?? 0) + (itc6b.notIn2b.is.state ?? 0), cess: (itc6b.notIn2b.cg.cess ?? 0) + (itc6b.notIn2b.is.cess ?? 0) }, `${itc6b.notIn2b.count} bill(s)`],
+                    ] as const
+                  ).map(([label, x, n]) => (
+                    <tr key={label} className="border-b">
+                      <td className="px-2 py-0.5">{label}</td>
+                      <HeadsTd h={{ taxable: 0, igst: x.integrated ?? 0, cgst: x.central ?? 0, sgst: x.state ?? 0, cess: x.cess ?? 0 }} taxable={false} />
+                      <td className="px-2 py-0.5 text-muted-foreground">{n}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="mt-1 text-muted-foreground">6B inputs is the balance of the ITC availed in GSTR-3B. Worked out when the books are filled ({new Date(itc6b.at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}).</p>
+            </div>
+          ) : (
+            <p className="mt-2 text-xs text-muted-foreground">6B capital goods and input services are taken from here (bills found in the year&apos;s GSTR-2B) when the books are filled.</p>
+          )}
           {result.hsn.length > 0 && (
             <details className="mt-2 text-xs">
               <summary className="cursor-pointer font-semibold">HSN from the stock items sold ({result.hsn.length})</summary>

@@ -467,23 +467,31 @@ function JobPage() {
       done: !filesMissing.length && !unreadFiles,
       hint: filesMissing.length ? `Download or upload: ${filesMissing.join(", ")}` : unreadFiles ? `${unreadFiles} file(s) still to read` : "Every return and the year's files saved and read",
     },
-    { tab: "tally", no: 2, title: "Books", done: books.months > 0, hint: books.months > 0 ? `Books in (${state.booksSource?.kind === "tally" ? "from Tally" : "typed"})` : "Read the books from Tally (or type them)" },
+    { tab: "next", no: 2, title: "Next year", done: !!detail, hint: detail ? "Next year's amendments and ITC of the year looked at" : "Waiting for the next year's JSONs to be read" },
+    {
+      tab: "rates",
+      no: 3,
+      title: "Rate-wise & HSN",
+      done: !!detail && (state.hsn ?? detail.gstr1.hsn ?? []).length > 0,
+      hint: !detail ? "Waiting for the JSONs to be read" : (state.hsn ?? detail.gstr1.hsn ?? []).length ? "Rates and HSN for table 17 / 18 in" : "No HSN summary yet: read the GSTR-1 HSN or type it",
+    },
+    { tab: "tally", no: 4, title: "Books", done: books.months > 0, hint: books.months > 0 ? `Books in (${state.booksSource?.kind === "tally" ? "from Tally" : "typed"})` : "Read the books from Tally (or type them)" },
     {
       tab: "differences",
-      no: 3,
+      no: 5,
       title: "Differences",
       done: books.months > 0 && !!detail && openIssues === 0,
       hint: !detail ? "Waiting for the JSONs to be read" : openIssues ? `${openIssues} bill-wise difference(s) open` : "Month-wise, rate-wise and bill-wise differences looked at",
     },
-    { tab: "gstr9", no: 4, title: "GSTR-9 tables", done: problems === 0, hint: problems ? `${problems} problem(s) in the checks` : "No problems in the checks" },
+    { tab: "gstr9", no: 6, title: "GSTR-9 tables", done: problems === 0, hint: problems ? `${problems} problem(s) in the checks` : "No problems in the checks" },
     {
       tab: "working",
-      no: 5,
+      no: 7,
       title: "Summary & final",
       done: !!state.final && uncommented === 0,
       hint: uncommented ? `${uncommented} difference(s) without a comment` : state.final ? "Final; PDF and Excel ready" : "Comment the differences, then mark final",
     },
-    { tab: "details", no: 6, title: "File & bill", done: !!job.bill, hint: job.bill ? "Filed and billed" : "File on the portal, put the ARN, then bill" },
+    { tab: "details", no: 8, title: "File & bill", done: !!job.bill, hint: job.bill ? "Filed and billed" : "File on the portal, put the ARN, then bill" },
   ];
 
   return (
@@ -547,17 +555,17 @@ function JobPage() {
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
         <TabsList className="flex h-auto flex-wrap justify-start">
           <TabsTrigger value="returns">1. Returns &amp; files</TabsTrigger>
-          <TabsTrigger value="tally">2. Books from Tally</TabsTrigger>
-          <TabsTrigger value="books">2. Books (typed)</TabsTrigger>
-          <TabsTrigger value="differences">3. Differences</TabsTrigger>
+          <TabsTrigger value="next">2. Next year</TabsTrigger>
           <TabsTrigger value="rates">3. Rate-wise &amp; HSN</TabsTrigger>
-          <TabsTrigger value="next">3. Next year</TabsTrigger>
+          <TabsTrigger value="tally">4. Books from Tally</TabsTrigger>
+          <TabsTrigger value="books">4. Books (typed)</TabsTrigger>
+          <TabsTrigger value="differences">5. Differences</TabsTrigger>
           <TabsTrigger value="gstr9">
-            4. GSTR-9
+            6. GSTR-9
             {problems > 0 && <span className="ml-1.5 rounded-full bg-destructive px-1.5 text-[10px] font-semibold leading-4 text-white">{problems}</span>}
           </TabsTrigger>
-          <TabsTrigger value="working">5. Summary &amp; final</TabsTrigger>
-          <TabsTrigger value="details">6. Filing</TabsTrigger>
+          <TabsTrigger value="working">7. Summary &amp; final</TabsTrigger>
+          <TabsTrigger value="details">8. Filing</TabsTrigger>
         </TabsList>
         <TabsContent value="returns" className="space-y-3">
           <div className="rounded-md border p-3">

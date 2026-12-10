@@ -384,3 +384,41 @@ test("GSTR-3B 6.1 as the portal prints it now: ten cells, wrapped names and amou
   assert.equal(p.sgst.itcSgst, 12345.6);
   assert.equal(p.sgst.payable, 512355.6);
 });
+
+test("6B capital goods and input services from the books, only bills in the year's GSTR-2B; inputs the balance", async () => {
+  const B = await jiti.import(path.join(root, "src/lib/gstr9-books.ts"));
+  const SUP = "27AABCU9603R1ZM";
+  const v = (no, itcType, cgst, extra = {}) => ({ src: 0, idx: 0, d: "2025-05-02", m: "2025-05", vt: "Purchase", base: "Purchase", no, gstin: SUP, kind: "purchase", itc: h(0, cgst), itcType, flags: [], key: no, ...extra });
+  const result = {
+    vouchers: [
+      v("CG/1", "cg", 9000),
+      // the supplier's bill number is the reference
+      v("P-7", "is", 1800, { ref: "INV/45" }),
+      // not in any 2B of the year: stays in inputs
+      v("IS/9", "is", 500),
+      // in the 2B of April 2026, outside the year
+      v("CG/2", "cg", 700),
+      v("IP/1", "ip", 3000),
+    ],
+  };
+  const doc = (n, m, extra = {}) => ({ t: "inv", g: SUP, nm: "S", n, d: "2025-05-01", m, av: true, h: h(0, 1), ...extra });
+  const twoB = [doc("CG/1", "2025-05"), doc("INV-45", "2025-06"), doc("CG/2", "2026-04"), doc("IP/1", "2025-05"), doc("IS/9", "2025-05", { rc: true })];
+  const split = B.itc6bSplit(result, twoB, 2025);
+  assert.equal(split.cg.cgst, 9000);
+  assert.equal(split.is.cgst, 1800);
+  assert.deepEqual(split.bills, { cg: 1, is: 1 });
+  assert.equal(split.notIn2b.count, 2);
+  assert.equal(split.notIn2b.cg.cgst + split.notIn2b.is.cgst, 1200);
+
+  const periods = W.buildPartyPeriods(docs, "2025-04", "2026-03");
+  const year = W.yearReturns(periods, docs);
+  const state = W.emptyState();
+  const tax = (x) => ({ integrated: x.igst, central: x.cgst, state: x.sgst, cess: x.cess });
+  state.itc6b = { cg: tax(split.cg), is: tax(split.is), bills: split.bills, notIn2b: { cg: tax(split.notIn2b.cg), is: tax(split.notIn2b.is), count: 2 }, at: "2026-05-01T00:00:00.000Z", by: "A" };
+  const values = W.gstr9Values(year, W.year2b(periods, docs), state);
+  assert.equal(values.get("6B-CG").value.central, 9000);
+  assert.equal(values.get("6B-IS").value.central, 1800);
+  // inputs = 3B ITC less capital goods and input services
+  const none = W.gstr9Values(year, W.year2b(periods, docs), W.emptyState());
+  assert.equal(values.get("6B-IP").value.central, none.get("6B-IP").value.central - 10800);
+});

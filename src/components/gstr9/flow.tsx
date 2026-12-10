@@ -3,7 +3,7 @@
 import { CheckCircle2, Circle, CircleDot } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-// The order of work on a GSTR-9 (docs/GSTR9.md §2): six steps, each a tab,
+// The order of work on a GSTR-9 (docs/GSTR9.md §2): eight steps, each a tab,
 // each done or still open. Staff go left to right; a step's tick is worked
 // out from the working, nothing is ticked by hand.
 
@@ -20,7 +20,7 @@ export function FlowBar({ steps, current, onGo }: { steps: FlowStep[]; current: 
   // The step to work on: the first not done
   const next = steps.find((s) => !s.done)?.tab;
   return (
-    <ol className="grid gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
+    <ol className="grid gap-1.5 sm:grid-cols-4 xl:grid-cols-8">
       {steps.map((s) => {
         const active = s.tab === current;
         return (
