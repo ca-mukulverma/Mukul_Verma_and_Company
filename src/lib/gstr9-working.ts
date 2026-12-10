@@ -66,6 +66,54 @@ export interface IssueNote {
   to?: string;
 }
 
+export interface Itc6bBill {
+  k: string;
+  no: string;
+  party?: string;
+  g?: string;
+  d: string;
+  t: "cg" | "is";
+  v: Values;
+  in2b: "year" | "next" | "none";
+  m?: string;
+  nk?: string;
+}
+
+// 6B capital goods and input services from the books: bills of this year's
+// 2B not ticked as claimed next year. Kept within the 3B ITC less 6A1, head by
+// head (scaled down together when more), so 6B inputs is never below nil.
+export function itc6bOf(state: WorkingState, avail: Values): { cg: Values; is: Values; booked: { cg: Values; is: Values }; over: boolean; late: Values } {
+  const x = state.itc6b;
+  const late = new Set(x?.late ?? []);
+  const sum = (list: Itc6bBill[]) => {
+    const o: Values = {};
+    for (const b of list) for (const col of TAX) o[col] = (o[col] ?? 0) + (b.v[col] ?? 0);
+    return o;
+  };
+  const booked = x?.list
+    ? { cg: sum(x.list.filter((b) => b.t === "cg" && b.in2b === "year" && !late.has(b.k))), is: sum(x.list.filter((b) => b.t === "is" && b.in2b === "year" && !late.has(b.k))) }
+    : { cg: x?.cg ?? {}, is: x?.is ?? {} };
+  const lateV = x?.list ? sum(x.list.filter((b) => b.in2b === "year" && late.has(b.k))) : {};
+  const cg: Values = {};
+  const is: Values = {};
+  let over = false;
+  for (const col of TAX) {
+    const a = Math.max(avail[col] ?? 0, 0);
+    const c = booked.cg[col] ?? 0;
+    const i = booked.is[col] ?? 0;
+    if (c + i > a + 0.5 && c + i > 0) {
+      over = true;
+      const f = a / (c + i);
+      cg[col] = Math.round(c * f * 100) / 100;
+      is[col] = Math.round((a - cg[col]!) * 100) / 100;
+    } else {
+      if (c) cg[col] = c;
+      if (i) is[col] = i;
+    }
+  }
+  return { cg, is, booked, over, late: lateV };
+}
+
 export interface WorkingState {
   books: Record<string, BookMonth>;
   // A table cell typed or changed by staff, by row code
@@ -98,7 +146,19 @@ export interface WorkingState {
   oneARate?: string | null;
   // 6B capital goods and input services from the books, for bills found in
   // the year's GSTR-2B (filled with the books from Tally)
-  itc6b?: { cg: Values; is: Values; bills: { cg: number; is: number }; notIn2b: { cg: Values; is: Values; count: number }; at: string; by: string } | null;
+  // 6B capital goods / input services from the books (docs/GSTR9.md table 6):
+  // the bills, where each is in the 2Bs, and those of this year's 2B ticked
+  // as claimed in next year's 3B (they go to 8C / 13, not 6B)
+  itc6b?: {
+    cg: Values;
+    is: Values;
+    bills: { cg: number; is: number };
+    notIn2b: { cg: Values; is: Values; count: number };
+    list?: Itc6bBill[];
+    late?: string[];
+    at: string;
+    by: string;
+  } | null;
   // Comments on the GSTR 9 summary's lines (by line key), mostly on the
   // differences: shown on the summary, its PDF and Excel
   baseNotes?: Record<string, string>;
@@ -454,8 +514,8 @@ export const GSTR9_TABLES: Table9[] = [
         calc: (c) => minus(TAX, toValues(c.y.b3.other, false), c.get("6A1"), c.get("6B-CG"), c.get("6B-IS")),
         hint: "GSTR-3B 4A(5) of the year, less the previous year's ITC taken this year (6A1), less capital goods and input services: net, so 6J stays nil",
       },
-      { code: "6B-CG", label: "6B Inward supplies: Capital Goods", cols: TAX, kind: "auto", calc: (c) => c.state.itc6b?.cg ?? {}, hint: "Capital goods ITC in the books, bills found in the year's GSTR-2B (filled with the books from Tally)" },
-      { code: "6B-IS", label: "6B Inward supplies: Input Services", cols: TAX, kind: "auto", calc: (c) => c.state.itc6b?.is ?? {}, hint: "Input services ITC in the books, bills found in the year's GSTR-2B (filled with the books from Tally)" },
+      { code: "6B-CG", label: "6B Inward supplies: Capital Goods", cols: TAX, kind: "auto", calc: (c) => itc6bOf(c.state, minus(TAX, toValues(c.y.b3.other, false), c.get("6A1"))).cg, hint: "Capital goods ITC in the books, bills found in the year's GSTR-2B and not claimed next year (filled with the books from Tally); kept within the 3B ITC" },
+      { code: "6B-IS", label: "6B Inward supplies: Input Services", cols: TAX, kind: "auto", calc: (c) => itc6bOf(c.state, minus(TAX, toValues(c.y.b3.other, false), c.get("6A1"))).is, hint: "Input services ITC in the books, bills found in the year's GSTR-2B and not claimed next year (filled with the books from Tally); kept within the 3B ITC" },
       { code: "6C", label: "Inward supplies received from unregistered persons liable to reverse charge on which tax is paid & ITC availed", cols: TAX, kind: "typed" },
       { code: "6D", label: "Inward supplies received from registered persons liable to reverse charge on which tax is paid & ITC availed", cols: TAX, kind: "auto", calc: (c) => minus(TAX, toValues(c.y.b3.rcm, false), c.get("6C")), hint: "GSTR-3B 4A(3) less 6C" },
       { code: "6E-IP", label: "6E Import of goods (including supplies from SEZs): Inputs", cols: TAX, kind: "auto", calc: (c) => minus(TAX, toValues(c.y.b3.importGoods, false), c.get("6E-CG")), hint: "GSTR-3B 4A(1) less 6E capital goods" },
@@ -522,8 +582,8 @@ export const GSTR9_TABLES: Table9[] = [
         label: "ITC on inward supplies received during the financial year but availed in the next financial year upto specified period",
         cols: TAX,
         kind: "auto",
-        calc: (c) => toValues(claimedTotal(c.detail?.gstr2b.nextYear ?? [], c.state.claimed?.next), false),
-        hint: "This year's bills in April – October next year's 2B, ticked as claimed (Next year tab)",
+        calc: (c) => combine([1, 1], [toValues(claimedTotal(c.detail?.gstr2b.nextYear ?? [], c.state.claimed?.next), false), itc6bOf(c.state, {}).late], TAX),
+        hint: "This year's bills in April – October next year's 2B, ticked as claimed (Next year tab), and capital goods / input services bills of this year's 2B ticked as claimed next year (Books from Tally tab)",
       },
       { code: "8D", label: "Difference [A-(B+C)]", cols: TAX, kind: "formula", calc: (c) => minus(TAX, c.get("8A"), c.get("8B"), c.get("8C")) },
       { code: "8E", label: "ITC available but not availed", cols: TAX, kind: "typed" },
@@ -702,6 +762,20 @@ export function gstr9Checks(
   }
   if (y.missing2b.length) checks.push({ level: "warn", text: `GSTR-2B not saved for ${y.missing2b.map(label).join(", ")}: 8A is incomplete` });
   const st = more?.state;
+  if (st?.itc6b) {
+    const x = itc6bOf(st, minus(TAX, toValues(y.b3.other, false), g("6A1")));
+    const amt = (v: Values) => TAX.reduce((n, c) => n + (v[c] ?? 0), 0);
+    if (x.over)
+      checks.push({
+        level: "warn",
+        text: `6B: capital goods and input services in the books (₹${Math.round(amt(x.booked.cg) + amt(x.booked.is)).toLocaleString("en-IN")}) are more than the GSTR-3B ITC less 6A1: scaled down to fit and inputs nil. Check the bills claimed next year (Books from Tally tab → table 6B) or the 3B`,
+      });
+    const ticked = new Set(st.claimed?.next ?? []);
+    const nextOpen = (st.itc6b.list ?? []).filter((b) => b.in2b === "next" && b.nk && !ticked.has(b.nk));
+    if (nextOpen.length) checks.push({ level: "warn", text: `${nextOpen.length} capital goods / input services bill(s) of the books are only in next year's 2B (April – October): tick them on the Next year tab if claimed in next year's 3B (8C / 13)` });
+    const none = (st.itc6b.list ?? []).filter((b) => b.in2b === "none");
+    if (none.length) checks.push({ level: "warn", text: `${none.length} capital goods / input services bill(s) of the books are in no 2B of April – October next year: left in 6B inputs; look at them (wrong number or GSTIN, or ITC not available)` });
+  }
   if (st) {
     const sys = st.portal?.system;
     if (!sys) checks.push({ level: "warn", text: "The system-computed GSTR-9 PDF is not read: 6A, 8A and 9 should be the portal's figures (Returns tab → upload it, then GSTR-9 tab → Read)" });

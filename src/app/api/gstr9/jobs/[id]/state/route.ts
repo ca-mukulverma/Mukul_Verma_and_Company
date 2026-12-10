@@ -94,7 +94,28 @@ const schema = z.object({
         .optional(),
       oneARate: rateKey.nullable().optional(),
       itc6b: z
-        .object({ cg: values, is: values, bills: z.object({ cg: z.number().int().min(0), is: z.number().int().min(0) }), notIn2b: z.object({ cg: values, is: values, count: z.number().int().min(0) }), at, by })
+        .object({ cg: values, is: values, bills: z.object({ cg: z.number().int().min(0), is: z.number().int().min(0) }), notIn2b: z.object({ cg: values, is: values, count: z.number().int().min(0) }),
+          list: z
+            .array(
+              z.object({
+                k: z.string().max(200),
+                no: z.string().max(100),
+                party: z.string().max(200).optional(),
+                g: z.string().max(20).optional(),
+                d: z.string().max(10),
+                t: z.enum(["cg", "is"]),
+                v: values,
+                in2b: z.enum(["year", "next", "none"]),
+                m: z.string().max(7).optional(),
+                nk: z.string().max(200).optional(),
+              })
+            )
+            .max(20000)
+            .optional(),
+          late: z.array(z.string().max(200)).max(20000).optional(),
+          at,
+          by,
+        })
         .nullable()
         .optional(),
       baseNotes: z.record(z.string().max(20), z.string().max(2000)).optional(),
