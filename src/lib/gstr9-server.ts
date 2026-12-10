@@ -131,8 +131,10 @@ export interface ReturnFileRow {
 const RETURN_DOC_KINDS = ["RETURN_PDF", "RETURN_JSON", "GSTR1A_PDF", "GSTR1A_JSON", "GSTR2B_JSON"] as const;
 
 const needsRead = (gst: unknown) => {
-  const g = gst as (Parameters<typeof paymentUsable>[0] & { form?: string; source?: string }) | null;
-  return !g || (g.form === "GSTR3B" && g.source === "PDF" && !paymentUsable(g));
+  const g = gst as (Parameters<typeof paymentUsable>[0] & { form?: string; source?: string; unbalanced?: boolean }) | null;
+  // A GSTR-1 PDF flagged as not adding up was read before the check took in
+  // exempt supplies: read again
+  return !g || (g.form === "GSTR3B" && g.source === "PDF" && !paymentUsable(g)) || (g.form === "GSTR1" && g.source === "PDF" && !!g.unbalanced);
 };
 
 export async function returnFiles(job: { id: string; clientId: string | null; financialYear: number }): Promise<ReturnFileRow[]> {
