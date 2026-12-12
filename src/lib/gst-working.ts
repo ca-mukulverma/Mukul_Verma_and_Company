@@ -44,6 +44,7 @@ const itemSelect = {
   filedAt: true,
   arn: true,
   gstr1aFiled: true,
+  isNil: true,
   historical: true,
   workType: { select: { kind: true } },
 } satisfies Prisma.ComplianceItemSelect;
@@ -57,6 +58,7 @@ const info = (item: GstItem | undefined): ItemInfo | null =>
         arn: item.arn,
         dueDate: dateKey(item.dueDate),
         gstr1aFiled: item.gstr1aFiled,
+        isNil: item.isNil,
       }
     : null;
 
@@ -229,13 +231,19 @@ export async function fileFromStoredReturns(clientIds: string[], access: Complia
   return filed;
 }
 
+// Whether a period's uploaded returns show a nil GSTR-1 / GSTR-3B (null: no period)
+function nilFromPeriod(period: PeriodResult | null, returnFor: "GSTR1" | "GSTR3B"): boolean | null {
+  if (!period) return null;
+  return returnFor === "GSTR1" ? !!period.rows.g1_net && isNil(period.rows.g1_net, 0.01) : period.nil;
+}
+
 // After a return's PDF is uploaded: marks the period filed with the ARN and
 // filing date printed on it (unless something locks it), or fills in a
 // missing ARN / date. A GSTR-1A PDF marks the GSTR-1A filed. Returns what
 // was done, for the person uploading.
 export async function fileFromUpload(itemId: string, read: GstRead, access: ComplianceAccess): Promise<string | null> {
   if (read.source !== "PDF" || !read.arn || !read.filedAt) return null;
-  const item = await prisma.complianceItem.findUnique({ where: { id: itemId }, select: { ...itemSelect, isNil: true, completedById: true } });
+  const item = await prisma.complianceItem.findUnique({ where: { id: itemId }, select: { ...itemSelect, completedById: true } });
   if (!item) return null;
   const filedAt = parseDateKey(read.filedAt);
   if (!filedAt || filedAt > todayIST()) return null;
@@ -254,13 +262,25 @@ export async function fileFromUpload(itemId: string, read: GstRead, access: Comp
   if (!returnFor || item.workType.kind !== returnFor || read.month !== lastMonth) return null;
 
   if (item.status === "filed" || item.status === "completed") {
-    if (item.arn && item.filedAt) return null;
+    // Marked filed without the Nil tick, but the filed PDF shows a nil
+    // return: mark it nil, so its JSON (none on the portal for a nil
+    // GSTR-1) is not asked for before it is completed
+    const nil = item.isNil !== true && nilFromPeriod(await syncItemFigures(itemId), returnFor) === true;
+    const addArn = !item.arn || !item.filedAt;
+    if (!nil && !addArn) return null;
     await prisma.complianceItem.update({
       where: { id: itemId },
-      data: { arn: item.arn ?? read.arn, filedAt: item.filedAt ?? filedAt, updatedById: access.userId },
+      data: {
+        ...(addArn && { arn: item.arn ?? read.arn, filedAt: item.filedAt ?? filedAt }),
+        ...(nil && { isNil: true }),
+        updatedById: access.userId,
+      },
     });
-    await logEvent(prisma, itemId, "filing_updated", access.userId, `From the uploaded return · ARN ${read.arn}`);
-    return "ARN and filing date added";
+    const done = [addArn && "ARN and filing date added", nil && "marked a nil return"].filter(Boolean) as string[];
+    await logEvent(prisma, itemId, "filing_updated", access.userId, `From the uploaded return · ${done.join(", ")}${addArn ? ` · ARN ${read.arn}` : ""}`);
+    if (nil) await completeIfReady(itemId, access.userId);
+    const text = done.join(", ");
+    return text.charAt(0).toUpperCase() + text.slice(1);
   }
   if (item.status !== "pending" && item.status !== "data_received") return null;
   if (!item.historical) {
@@ -275,7 +295,7 @@ export async function fileFromUpload(itemId: string, read: GstRead, access: Comp
         status: "filed",
         filedAt,
         arn: read.arn,
-        isNil: period ? (returnFor === "GSTR1" ? !!period.rows.g1_net && isNil(period.rows.g1_net, 0.01) : period.nil) : null,
+        isNil: nilFromPeriod(period, returnFor),
         // The person uploading the filed return; Admin can change it in the period
         ...(!item.historical && !item.completedById && { completedById: access.userId, checkedById: access.userId }),
         updatedById: access.userId,
