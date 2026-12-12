@@ -8,6 +8,7 @@ import { syncTaskAssignments } from "@/lib/task-assignment";
 import { dashboardCache, taskCache, clientCache } from "@/lib/cache";
 import { ensureDraftBillForTask, removeUntouchedDraftBillForTask, syncBillCompanyForTask } from "@/lib/billing";
 import { markTaskNotificationsRead, notifyTaskStatusChange } from "@/lib/task-notify";
+import { withMentionNames } from "@/lib/task-mentions";
 import { TASK_STATUSES } from "@/lib/task-views";
 import { createFollowOnTasks, withdrawFollowOnTasks } from "@/lib/task-follow-ons";
 import { PICKABLE_TASK_KINDS, isCompulsoryTask } from "@/lib/task-kinds";
@@ -150,7 +151,7 @@ export async function GET(
         },
         orderBy: { createdAt: "asc" },
       });
-      return NextResponse.json({ ...task, comments });
+      return NextResponse.json({ ...task, comments: await withMentionNames(comments) });
     }
 
     return NextResponse.json(task);

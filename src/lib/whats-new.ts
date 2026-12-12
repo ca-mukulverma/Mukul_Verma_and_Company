@@ -35,6 +35,30 @@ export const TOUR_CLOSED_EVENT = "app:tour-closed";
 // Newest first
 export const ANNOUNCEMENTS: Announcement[] = [
   {
+    id: "task-comment-tags",
+    date: "2026-12-12",
+    audience: "everyone",
+    title: { en: "Tag people in task comments with @", hi: "टास्क कमेंट में @ से लोगों को टैग करें" },
+    steps: {
+      en: [
+        "In any task comment box, type @ and pick a name, e.g. \"@Rahul please file this by Friday\".",
+        "Only the people you tag are asked to reply. It waits on their Today under Reply needed until they answer.",
+        "Anyone can tag the people on the task and the Admins. Admins and partners can also tag someone not on the task: posting adds them to it.",
+        "A comment without tags works as before. Tick No reply needed to tag someone just so they know.",
+      ],
+      hi: [
+        "किसी भी टास्क के कमेंट बॉक्स में @ लिखें और नाम चुनें, जैसे \"@Rahul शुक्रवार तक फाइल कर दें\"।",
+        "सिर्फ़ टैग किए गए लोगों से जवाब माँगा जाता है। जवाब देने तक ये उनके Today में Reply needed में रहता है।",
+        "सब लोग टास्क पर मौजूद लोगों और एडमिन को टैग कर सकते हैं। एडमिन और पार्टनर टास्क से बाहर के व्यक्ति को भी टैग कर सकते हैं: पोस्ट करते ही वो टास्क में जुड़ जाते हैं।",
+        "बिना टैग वाला कमेंट पहले जैसा ही चलता है। सिर्फ़ जानकारी के लिए टैग करना हो तो No reply needed टिक करें।",
+      ],
+    },
+    push: {
+      title: "New: tag people in task comments",
+      body: "Type @ in a task comment and pick a name. Only the people you tag are asked to reply.",
+    },
+  },
+  {
     id: "gst-chain-2b-3b-training",
     date: "2026-12-02",
     audience: "everyone",

@@ -438,6 +438,8 @@ model TaskComment {
   userId        String             @db.Char(36)
   user          User               @relation(fields: [userId], references: [id])
   attachments   Json? // Add this field to store attachment metadata
+  // People tagged with @name in the comment (user ids)
+  mentionIds    String[]           @default([])
   createdAt     DateTime           @default(now())
   updatedAt     DateTime           @updatedAt
   replyRequests TaskReplyRequest[]

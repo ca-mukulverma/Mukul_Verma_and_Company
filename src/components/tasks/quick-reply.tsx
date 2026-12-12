@@ -5,10 +5,10 @@ import axios from "axios";
 import { toast } from "sonner";
 import { Loader2, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { DEFAULT_QUICK_COMMENTS } from "@/lib/task-views";
+import { MentionTextarea, activeTags, postedMessage, type TagPerson } from "@/components/tasks/mention-input";
 
 // A small comment box with one-click comments, used on the task cards, in the
 // bell and on Today, so a task can be followed up without opening it.
@@ -67,6 +67,7 @@ export function QuickReply({
 }) {
   const quick = useQuickComments();
   const [text, setText] = useState("");
+  const [tags, setTags] = useState<TagPerson[]>([]);
   const [noReplyNeeded, setNoReplyNeeded] = useState(false);
   const [sending, setSending] = useState<string | null>(null);
 
@@ -74,13 +75,21 @@ export function QuickReply({
     const value = content.trim();
     if (!value || sending) return;
     setSending(value);
+    // A one-click comment carries no tags; the typed text carries its own
+    const sentTags = value === text.trim() ? activeTags(value, tags) : [];
     try {
-      const { data } = await axios.post<SentComment & { replyRequested?: boolean }>(`/api/tasks/${taskId}/comments`, {
+      const { data } = await axios.post<
+        SentComment & { replyRequested?: boolean; askedNames?: string[]; addedToTask?: string[] }
+      >(`/api/tasks/${taskId}/comments`, {
         content: value,
-        ...(canAskReply && noReplyNeeded ? { noReplyNeeded: true } : {}),
+        ...(sentTags.length ? { mentionIds: sentTags.map((t) => t.id) } : {}),
+        ...((canAskReply || sentTags.length) && noReplyNeeded ? { noReplyNeeded: true } : {}),
       });
-      if (value === text.trim()) setText("");
-      toast.success(data.replyRequested ? "Sent – a reply is asked for" : "Sent");
+      if (value === text.trim()) {
+        setText("");
+        setTags([]);
+      }
+      toast.success(postedMessage(data).replace(/^Posted/, "Sent"));
       onSent?.(data);
     } catch {
       toast.error("Couldn't send the comment");
@@ -111,22 +120,25 @@ export function QuickReply({
       )}
       {showText && (
         <form
-          className="flex items-end gap-1.5"
+          className="flex items-start gap-1.5"
           onSubmit={(e) => {
             e.preventDefault();
             send(text);
           }}
         >
-          <Textarea
+          <MentionTextarea
+            taskId={taskId}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onValueChange={setText}
+            tags={tags}
+            onTagsChange={setTags}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 send(text);
               }
             }}
-            placeholder="Write a reply…"
+            placeholder="Write a reply… @ to tag"
             rows={1}
             maxLength={5000}
             autoFocus={autoFocus}
@@ -137,7 +149,7 @@ export function QuickReply({
           </Button>
         </form>
       )}
-      {canAskReply && (
+      {(canAskReply || (showText && activeTags(text, tags).length > 0)) && (
         <label className="flex w-fit cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
           <Checkbox checked={noReplyNeeded} onCheckedChange={(v) => setNoReplyNeeded(v === true)} />
           No reply needed

@@ -13,7 +13,6 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Separator } from "@/components/ui/separator";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -40,6 +39,7 @@ import { Dialog, DialogTitle, DialogContent } from "@/components/ui/dialog";
 import { Eye, Download, ZoomIn, ZoomOut, RotateCw, X } from "lucide-react";
 import Image from "next/image";
 import { useActivePolling } from "@/hooks/use-active-polling";
+import { CommentText, MentionTextarea, activeTags, postedMessage, type TagPerson } from "@/components/tasks/mention-input";
 
 // Id prefix for comments shown before the server has saved them
 const PENDING_PREFIX = "pending-";
@@ -68,6 +68,8 @@ interface Comment {
   createdAt: string;
   attachments?: Attachment[];
   user: User;
+  // People tagged with @name
+  mentions?: { id: string; name: string }[];
 }
 
 interface TaskCommentsProps {
@@ -82,7 +84,8 @@ interface TaskCommentsProps {
   };
   maxHeight?: string;
   // Admins and partners who follow up tasks: their comment asks the others
-  // on the task for a reply, unless "No reply needed" is ticked
+  // on the task for a reply, unless "No reply needed" is ticked. Anyone's
+  // comment that tags people with @name asks just those people.
   canAskReply?: boolean;
   onCommented?: () => void;
 }
@@ -98,6 +101,7 @@ export function TaskComments({
   const [comments, setComments] = useState<Comment[]>(initialComments);
   const [noReplyNeeded, setNoReplyNeeded] = useState(false);
   const [newComment, setNewComment] = useState("");
+  const [tags, setTags] = useState<TagPerson[]>([]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -153,6 +157,7 @@ export function TaskComments({
 
     const content = newComment;
     const sentAttachments = attachments;
+    const sentTags = activeTags(content, tags);
 
     // Show the comment straight away; it's swapped for the saved one when the server replies
     const tempId = `${PENDING_PREFIX}${Date.now()}`;
@@ -164,27 +169,31 @@ export function TaskComments({
         createdAt: new Date().toISOString(),
         attachments: sentAttachments,
         user: currentUser,
+        mentions: sentTags,
       },
     ]);
     setNewComment("");
+    setTags([]);
     setAttachments([]);
 
     try {
       const response = await axios.post(`/api/tasks/${taskId}/comments`, {
         content,
         attachments: sentAttachments.length > 0 ? sentAttachments : undefined,
-        ...(canAskReply && noReplyNeeded ? { noReplyNeeded: true } : {}),
+        ...(sentTags.length ? { mentionIds: sentTags.map((t) => t.id) } : {}),
+        ...((canAskReply || sentTags.length) && noReplyNeeded ? { noReplyNeeded: true } : {}),
       });
       setComments((prev) =>
         prev.map((c) => (c.id === tempId ? response.data : c))
       );
-      if (response.data?.replyRequested) toast.success("Posted – the others on the task are asked to reply");
+      if (response.data?.replyRequested || response.data?.addedToTask?.length) toast.success(postedMessage(response.data));
       onCommented?.();
     } catch (error) {
       console.error("Error adding comment:", error);
       // Take the comment back out and restore what was typed, so nothing is lost
       setComments((prev) => prev.filter((c) => c.id !== tempId));
       setNewComment((current) => current || content);
+      setTags((current) => (current.length ? current : sentTags));
       setAttachments((current) => (current.length ? current : sentAttachments));
       toast.error("Failed to add comment");
     }
@@ -308,7 +317,9 @@ export function TaskComments({
                     </div>
 
                     {comment.content && (
-                      <div className="mt-1">{comment.content}</div>
+                      <div className="mt-1 whitespace-pre-wrap">
+                        <CommentText content={comment.content} mentions={comment.mentions} />
+                      </div>
                     )}
 
                     {comment.attachments && comment.attachments.length > 0 && (
@@ -550,10 +561,13 @@ export function TaskComments({
             <AvatarFallback>{getInitials(currentUser.name)}</AvatarFallback>
           </Avatar>
           <div className="flex-1 space-y-3">
-            <Textarea
-              placeholder="Add a comment..."
+            <MentionTextarea
+              taskId={taskId}
+              placeholder="Add a comment… type @ to tag someone"
               value={newComment}
-              onChange={(e) => setNewComment(e.target.value)}
+              onValueChange={setNewComment}
+              tags={tags}
+              onTagsChange={setTags}
               className="min-h-20 resize-none"
             />
 
@@ -590,7 +604,7 @@ export function TaskComments({
                   taskId={taskId}
                   onUploadComplete={handleAttachmentComplete}
                 />
-                {canAskReply && (
+                {(canAskReply || activeTags(newComment, tags).length > 0) && (
                   <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
                     <Checkbox checked={noReplyNeeded} onCheckedChange={(v) => setNoReplyNeeded(v === true)} />
                     No reply needed
