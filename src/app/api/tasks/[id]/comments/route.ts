@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { markTaskNotificationsRead, notifyTaskComment } from "@/lib/task-notify";
 import { canFollowUpTasks } from "@/lib/task-follow-up";
+import { resolveMentions, withMentionNames } from "@/lib/task-mentions";
 
 // Schema for comment creation
 const attachmentSchema = z.object({
@@ -20,6 +21,8 @@ const commentSchema = z.object({
   content: z.string().max(5000).optional().default(""),
   attachments: z.array(attachmentSchema).optional(),
   noReplyNeeded: z.boolean().optional(),
+  // People tagged with @name: they are the ones asked to reply
+  mentionIds: z.array(z.string().max(36)).max(20).optional(),
 }).refine(data => data.content.trim() !== "" || (data.attachments && data.attachments.length > 0), {
   message: "Comment must contain text or attachments",
 });
@@ -61,10 +64,13 @@ async function checkTaskPermission(userId: string, taskId: string) {
   );
 }
 
-// POST /api/tasks/[id]/comments { content, attachments?, noReplyNeeded? } –
-// anyone on the task. A comment from Admin, or from a partner who follows up
-// tasks, asks everyone else on the task for a reply (unless "No reply needed"
-// is ticked); their reply is any comment of theirs on the task.
+// POST /api/tasks/[id]/comments { content, attachments?, noReplyNeeded?, mentionIds? }
+// – anyone on the task. A comment that tags people with @name asks just them
+// for a reply, whoever posts it; tagging someone not on the task adds them to
+// it (Admins and partners only, see task-mentions.ts). Without tags, a comment
+// from Admin, or from a partner who follows up tasks, asks everyone else on
+// the task. "No reply needed" asks nobody. Their reply is any comment of
+// theirs on the task.
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -112,25 +118,41 @@ export async function POST(
       );
     }
 
+    const { mentioned, toAdd } = await resolveMentions(task, currentUser, validatedData.mentionIds);
+    const mentionIds = mentioned.map((p) => p.id);
+
+    // Tagged people not on the task join it, so they can open it and reply
+    if (toAdd.length) {
+      await prisma.taskAssignee.createMany({
+        data: toAdd.map((userId) => ({ taskId, userId })),
+        skipDuplicates: true,
+      });
+    }
+
     const comment = await prisma.taskComment.create({
       data: {
         content: validatedData.content,
         taskId,
         userId: currentUser.id,
         attachments: validatedData.attachments,
+        mentionIds,
       },
       include: {
         user: { select: { id: true, name: true, email: true, role: true, avatar: true } },
       },
     });
 
-    // Who is asked to reply: everyone else on the task who is still active
-    const replyFrom =
-      follower && !validatedData.noReplyNeeded
-        ? [...new Set([task.assignedById, ...task.assignees.filter((a) => a.user.isActive).map((a) => a.userId)])].filter(
-            (id) => id !== currentUser.id
-          )
-        : [];
+    // Who is asked to reply: the people tagged; with no tags, a follower asks
+    // everyone else on the task who is still active
+    const replyFrom = validatedData.noReplyNeeded
+      ? []
+      : mentionIds.length
+        ? mentionIds
+        : follower
+          ? [...new Set([task.assignedById, ...task.assignees.filter((a) => a.user.isActive).map((a) => a.userId)])].filter(
+              (id) => id !== currentUser.id
+            )
+          : [];
 
     await Promise.all([
       // This comment answers whatever was waiting for a reply from this person here
@@ -155,9 +177,10 @@ export async function POST(
           title: task.title,
           actor: currentUser,
           creatorId: task.assignedById,
-          assigneeIds: task.assignees.map((a) => a.userId),
+          assigneeIds: [...task.assignees.map((a) => a.userId), ...toAdd],
           content: comment.content,
           replyFrom,
+          mentioned: mentionIds,
         }),
         markTaskNotificationsRead(currentUser.id, taskId),
         prisma.activity
@@ -166,15 +189,40 @@ export async function POST(
               type: "task",
               action: "commented",
               target: task.title,
-              details: { taskId, commentId: comment.id, hasAttachments: !!validatedData.attachments?.length },
+              details: { taskId, commentId: comment.id, hasAttachments: !!validatedData.attachments?.length, mentionIds },
               userId: currentUser.id,
             },
           })
           .catch((error) => console.error("Failed to log comment:", error)),
+        ...(toAdd.length
+          ? [
+              prisma.activity
+                .create({
+                  data: {
+                    type: "task",
+                    action: "assigned",
+                    target: task.title,
+                    details: { taskId, addedIds: toAdd, via: "tagged in a comment" },
+                    userId: currentUser.id,
+                  },
+                })
+                .catch((error) => console.error("Failed to log tagged assignees:", error)),
+            ]
+          : []),
       ])
     );
 
-    return NextResponse.json({ ...comment, replyRequested: replyFrom.length > 0 }, { status: 201 });
+    return NextResponse.json(
+      {
+        ...comment,
+        mentions: mentioned.map(({ id, name }) => ({ id, name })),
+        replyRequested: replyFrom.length > 0,
+        // Who was asked: the tagged names, or "the others on the task"
+        askedNames: mentionIds.length && replyFrom.length ? mentioned.map((p) => p.name) : [],
+        addedToTask: mentioned.filter((p) => p.addsToTask).map((p) => p.name),
+      },
+      { status: 201 }
+    );
   } catch (error) {
     console.error("Error creating comment:", error instanceof Error ? error.message : error);
     return NextResponse.json(
@@ -250,7 +298,7 @@ export async function GET(
       orderBy: { createdAt: "asc" },
     });
 
-    return NextResponse.json(comments);
+    return NextResponse.json(await withMentionNames(comments));
   } catch (error) {
     console.error("Error fetching comments:", error);
     return NextResponse.json(

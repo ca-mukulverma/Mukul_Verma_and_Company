@@ -75,7 +75,8 @@ export async function notifyTaskStatusChange(input: {
 }
 
 // A new comment: the creator, everyone on the task and the Admins, once each.
-// Those asked for a reply get "Reply needed" instead of "New comment".
+// Those asked for a reply get "Reply needed" instead of "New comment"; the
+// people tagged with @name are told they were tagged.
 export async function notifyTaskComment(input: {
   taskId: string;
   title: string;
@@ -84,21 +85,29 @@ export async function notifyTaskComment(input: {
   assigneeIds: string[];
   content: string;
   replyFrom: string[];
+  mentioned?: string[];
 }) {
   try {
     const admins = await activeAdminIds();
-    const recipients = new Set([input.creatorId, ...input.assigneeIds, ...admins]);
+    const mentioned = new Set(input.mentioned ?? []);
+    const recipients = new Set([input.creatorId, ...input.assigneeIds, ...admins, ...mentioned]);
     recipients.delete(input.actor.id);
     const excerpt = input.content.trim() ? `"${input.content.trim().slice(0, 300)}"` : "(an attachment)";
     const replyFrom = new Set(input.replyFrom);
+    const message = (id: string) =>
+      replyFrom.has(id)
+        ? mentioned.has(id)
+          ? `${input.actor.name} tagged you and asks for your reply on "${input.title}"`
+          : `${input.actor.name} asks you to reply on "${input.title}"`
+        : mentioned.has(id)
+          ? `${input.actor.name} tagged you on "${input.title}"`
+          : `${input.actor.name} on "${input.title}"`;
 
     await Promise.all(
       [...recipients].map((sentToId) =>
         sendInAppNotification({
-          title: replyFrom.has(sentToId) ? "Reply needed" : "New comment",
-          content: replyFrom.has(sentToId)
-            ? `${input.actor.name} asks you to reply on "${input.title}": ${excerpt} [taskId: ${input.taskId}]`
-            : `${input.actor.name} on "${input.title}": ${excerpt} [taskId: ${input.taskId}]`,
+          title: replyFrom.has(sentToId) ? "Reply needed" : mentioned.has(sentToId) ? "You were tagged" : "New comment",
+          content: `${message(sentToId)}: ${excerpt} [taskId: ${input.taskId}]`,
           sentById: input.actor.id,
           sentToId,
           taskId: input.taskId,

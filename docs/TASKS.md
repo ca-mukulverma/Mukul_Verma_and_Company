@@ -56,6 +56,24 @@ asking.
 Stored in `TaskReplyRequest` (one row per comment and person, `resolvedAt`
 set by their reply).
 
+### Tagging people with @name
+
+Type `@` in any comment box (task page, card, bell, Today) and pick a name.
+A comment with tags **asks only the people tagged** for a reply, whoever
+posts it; the others on the task get the usual "New comment". A comment
+without tags works as above. **No reply needed** with tags tells the
+tagged people ("You were tagged") without asking them.
+
+- Who can be tagged: the people on the task (creator and assignees) and
+  the Admins. Admins and partners can also tag any other active person;
+  posting adds them to the task as an assignee (the box says so before
+  posting). Nobody tags themselves or inactive staff.
+- Tags are stored by user id in `TaskComment.mentionIds`, so two people
+  with one name aren't mixed up; the text keeps the readable `@Name`, so the
+  bell, Today, cards and Claude's summary need no change.
+- Picker list: `GET /api/tasks/[id]/people`; rules in `src/lib/task-mentions.ts`;
+  the box and highlighting in `src/components/tasks/mention-input.tsx`.
+
 ## Notifications: one per person per action
 
 Every task notification goes to the bell and as a push notification to the
