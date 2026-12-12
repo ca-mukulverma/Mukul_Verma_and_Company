@@ -32,6 +32,8 @@ export interface ItemInfo {
   arn: string | null;
   dueDate: string;
   gstr1aFiled: boolean;
+  // Marked a nil return in the sheet
+  isNil?: boolean | null;
 }
 
 export interface PeriodInput {
@@ -252,8 +254,18 @@ export function buildPeriod(input: PeriodInput): PeriodResult {
     const name = iff ? "IFF" : "GSTR-1";
     const json = latest(docs, isSales(["GSTR1", "IFF"], "JSON", month));
     const pdf = latest(docs, isSales(["GSTR1", "IFF"], "PDF", month));
+    // A nil GSTR-1 has no JSON on the portal: only its PDF is needed (nil as
+    // marked in the sheet, or as its filed PDF shows)
+    const nilReturn = !iff && !json && (input.gstr1?.isNil === true || (!!pdf && isNil(netSales(pdf.read.rows), 0.01)));
     // Every JSON of the month: a big GSTR-1 comes in several files
-    file(`${name} JSON${quarterly || months.length > 1 ? ` ${short(month)}` : ""}`, "GSTR1_JSON", month, json, iff, docs.filter((d) => isSales(["GSTR1", "IFF"], "JSON", month)(d.read)));
+    file(
+      `${name} JSON${quarterly || months.length > 1 ? ` ${short(month)}` : ""}${nilReturn ? " (not needed: nil return)" : ""}`,
+      "GSTR1_JSON",
+      month,
+      json,
+      iff || nilReturn,
+      docs.filter((d) => isSales(["GSTR1", "IFF"], "JSON", month)(d.read))
+    );
     file(`${name} PDF${quarterly || months.length > 1 ? ` ${short(month)}` : ""}`, "GSTR1_PDF", month, pdf, iff);
     if (!json && !pdf) {
       if (!iff) issues.push({ severity: "missing", text: `${name} for ${monthLabel(month)} not uploaded` });
