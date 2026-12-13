@@ -21,7 +21,7 @@ MV's decisions so far (13-Dec-2026):
 | 10 | Talking to the client | **Only through MVC staff.** The app never messages the client by itself. |
 | 11 | Other clients | Same desk, with client-level changes. |
 | 12 | Agent type (13-Dec-2026) | **Native Windows agent**, not the Chrome extension. Must be fast and reliable. |
-| 13 | Where Tally is open | **Any of the client's PCs** can have Tally open. The agent goes on every PC and works out which one to pull from (B-2). |
+| 13 | Where Tally is open | **Any of the client's PCs** can have Tally open. The agent goes on every PC and works out which one to pull from (B-2). All PCs open **one shared Tally data folder** (MV, 13-Dec-2026), so every PC sees the same books. |
 | 14 | Weekly visit staff | **The same staff member** each week. Staff change every **6-8 months**, so handover is built in (section 3A). |
 | 15 | 15-day report | Goes to **Admin and the reviewer**. Either can **push** items from it to the staff member to work on (K-1). |
 | 16 | Who sees reports | **Everything is internal to MVC.** Vijay Deshmukh and the client's staff see nothing directly: no login, no report, no link. Anything for the client goes through MVC staff (decision 10). |
@@ -83,7 +83,7 @@ The agent has to be fast on any PC: old Windows, low RAM, slow internet. Rules f
 | B-10 | Installer and first set-up | Key pasted once. Choose company → Tally company name and drop folder. | To build |
 | B-11 | **Speed test** before going live | Target: incremental pull under 1 minute; CPU under 10%; under 100 MB RAM; on the slowest client PC | To test |
 | B-12 | **Reliability** | Agent health per PC in Control Centre: last seen, last successful pull per company, errors. Alert to Admin if no successful pull for a company in 2 working days. A support log can be sent from the PC with one click. | To build |
-| B-13 | **Same Tally data on every PC?** | If each PC has its own copy of the company (not one shared data folder), the books may differ between PCs. The agent compares the last voucher date / AlterID per PC and warns if two PCs disagree. To be confirmed at the visit. | To build |
+| B-13 | **Same Tally data on every PC** | Answered (V-1): one shared data folder, so the books are the same on every PC and any PC's pull is valid. No comparison between PCs is needed. The agent only notes the data folder path each PC uses and warns if one PC ever opens a different folder (e.g. a local copy made by mistake). | To build (small) |
 
 ### C. Cash book (staff visit)
 
@@ -254,7 +254,7 @@ Staff note the answers here; Claude asks MV again until they are filled in.
 
 | # | Question | Why it matters | Answer |
 |---|---|---|---|
-| V-1 | Do all PCs open **one shared Tally data folder**, or does **each PC keep its own copy** of the company? If own copies, which PC's books are the final ones? | B-13: with separate copies the books can differ between PCs, and the agent must know which one counts | *pending* |
-| V-2 | Tally version on each PC (F1 → About) and Marg version | Agent set-up, F-6 | *pending* |
-| V-3 | Windows version and RAM of each PC; is internet always on? | B-11 speed target | *pending* |
-| V-4 | Can port 9000 be switched on in Tally on every PC? | B-2c | *pending* |
+| V-1 | Do all PCs open **one shared Tally data folder**, or does **each PC keep its own copy** of the company? If own copies, which PC's books are the final ones? | B-13: with separate copies the books can differ between PCs, and the agent must know which one counts | **Shared folder on all PCs** (13-Dec-2026) |
+| V-2 | Tally version on each PC (F1 → About) and Marg version | Agent set-up, F-6 | *pending: at the visit* |
+| V-3 | Windows version and RAM of each PC; is internet always on? | B-11 speed target | Internet: **always on** (13-Dec-2026). Windows and RAM: *pending: at the visit* |
+| V-4 | Can port 9000 be switched on in Tally on every PC? | B-2c | **Yes**, the agent can be set up on every PC (13-Dec-2026) |
