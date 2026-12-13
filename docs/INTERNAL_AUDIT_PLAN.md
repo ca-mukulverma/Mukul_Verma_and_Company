@@ -24,6 +24,7 @@ MV's decisions so far (13-Dec-2026):
 | 13 | Where Tally is open | **Any of the client's PCs** can have Tally open. The agent goes on every PC and works out which one to pull from (B-2). |
 | 14 | Weekly visit staff | **The same staff member** each week. Staff change every **6-8 months**, so handover is built in (section 3A). |
 | 15 | 15-day report | Goes to **Admin and the reviewer**. Either can **push** items from it to the staff member to work on (K-1). |
+| 16 | Who sees reports | **Everything is internal to MVC.** Vijay Deshmukh and the client's staff see nothing directly: no login, no report, no link. Anything for the client goes through MVC staff (decision 10). |
 
 ---
 
@@ -245,7 +246,15 @@ From MVC:
 ## 5. Open points for MV
 
 Decided 13-Dec-2026: native agent; Tally on any PC; same staff, changed every 6-8 months; 15-day report to
-Admin and reviewer with push to staff. Still open:
+Admin and reviewer with push to staff; everything internal (Vijay Deshmukh sees nothing directly).
 
-1. Should Vijay Deshmukh ever see a report (through MV), or is everything internal to MVC?
-2. At the visit: does each PC keep its own copy of the Tally data, or do all open one shared data folder (B-13)?
+### To ask at the next client visit
+
+Staff note the answers here; Claude asks MV again until they are filled in.
+
+| # | Question | Why it matters | Answer |
+|---|---|---|---|
+| V-1 | Do all PCs open **one shared Tally data folder**, or does **each PC keep its own copy** of the company? If own copies, which PC's books are the final ones? | B-13: with separate copies the books can differ between PCs, and the agent must know which one counts | *pending* |
+| V-2 | Tally version on each PC (F1 → About) and Marg version | Agent set-up, F-6 | *pending* |
+| V-3 | Windows version and RAM of each PC; is internet always on? | B-11 speed target | *pending* |
+| V-4 | Can port 9000 be switched on in Tally on every PC? | B-2c | *pending* |
