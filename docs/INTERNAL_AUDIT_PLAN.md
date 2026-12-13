@@ -20,7 +20,7 @@ MV's decisions so far (13-Dec-2026):
 | 9 | GSTR-2B | **MVC downloads it** directly from the portal. |
 | 10 | Talking to the client | **Only through MVC staff.** The app never messages the client by itself. |
 | 11 | Other clients | Same desk, with client-level changes. |
-| 12 | Agent type (14-Dec-2026) | **Native Windows agent**, not the Chrome extension. Must be fast and reliable. |
+| 12 | Agent type (13-Dec-2026) | **Native Windows agent**, not the Chrome extension. Must be fast and reliable. |
 | 13 | Where Tally is open | **Any of the client's PCs** can have Tally open. The agent goes on every PC and works out which one to pull from (B-2). |
 | 14 | Weekly visit staff | **The same staff member** each week. Staff change every **6-8 months**, so handover is built in (section 3A). |
 | 15 | 15-day report | Goes to **Admin and the reviewer**. Either can **push** items from it to the staff member to work on (K-1). |
@@ -67,7 +67,7 @@ The agent has to be fast on any PC: old Windows, low RAM, slow internet. Rules f
 
 | # | Item | Notes | Status |
 |---|---|---|---|
-| B-1 | **Native Windows agent** (decided 14-Dec-2026) | Single small exe (about 10-15 MB), no Python or .NET to install. Runs as a Windows service: starts with Windows, no one has to open anything, restarts itself if it stops. | To build |
+| B-1 | **Native Windows agent** (decided 13-Dec-2026) | Single small exe (about 10-15 MB), no Python or .NET to install. Runs as a Windows service: starts with Windows, no one has to open anything, restarts itself if it stops. | To build |
 | B-2 | **Tally can be open on any PC** | The agent is on all 3-4 PCs. Every few minutes each copy checks, quietly, whether Tally is open on that PC with port 9000 on and which companies are loaded, and tells the server. | To build |
 | B-2a | **Only one PC pulls at a time** | The server hands out a short "pull lock" per company. If Tally is open on two PCs, only one pulls; the other waits. If that PC shuts down mid-pull, the lock runs out in a few minutes and another PC carries on from the last saved point. | To build |
 | B-2b | **No double data** | Every voucher is stored by Tally's own ID (GUID) and AlterID, so the same voucher pulled from two PCs is stored once, and an edited voucher replaces the old copy (the old copy is kept in history). | To build |
@@ -244,7 +244,7 @@ From MVC:
 
 ## 5. Open points for MV
 
-Decided 14-Dec-2026: native agent; Tally on any PC; same staff, changed every 6-8 months; 15-day report to
+Decided 13-Dec-2026: native agent; Tally on any PC; same staff, changed every 6-8 months; 15-day report to
 Admin and reviewer with push to staff. Still open:
 
 1. Should Vijay Deshmukh ever see a report (through MV), or is everything internal to MVC?
