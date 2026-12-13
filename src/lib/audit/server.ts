@@ -18,6 +18,7 @@
 //   audit/<CODE>/reports/<to>.json         15-day reports
 //   audit/<CODE>/handover/<id>.json        handover sheets
 import { gzipSync } from "zlib";
+import { accountsFlags } from "@/lib/accounts/desks";
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions, getSessionUser } from "@/lib/auth";
@@ -27,7 +28,7 @@ import { allBalances, fyOf, monthsBetween, normName } from "./books";
 import { mergeVouching, vouchingList } from "./cash";
 import { readHsn, readSales, type HsnRow, type SaleDoc } from "./gst-returns";
 import { parse2b, type B2bDoc } from "./gstr2b";
-import { act, syncFindings, type Action, type Actor, type HandoverSheet } from "./issues";
+import { act, isOpen, manualIssue, syncFindings, type Action, type Actor, type HandoverSheet } from "./issues";
 import { snapshot, type Snapshot } from "./ledgers";
 import type { AgentHealth, FileEntry, Report15 } from "./report";
 import { runChecks, type RunResult } from "./run";
@@ -115,9 +116,7 @@ export async function auditUser(code: string): Promise<Actor | null> {
 
 /** Any audit client allotted (for the menu). */
 export function auditFlag(user: { role?: string; accountsDesks?: Record<string, string> | null } | null | undefined) {
-  if (!user) return false;
-  if (user.role === "ADMIN") return true;
-  return Object.keys(user.accountsDesks ?? {}).some((k) => k.startsWith("audit:"));
+  return accountsFlags(user).audit;
 }
 
 export async function forClient(code: string, fn: (who: Actor, s: AuditSettings) => Promise<NextResponse>): Promise<NextResponse> {
@@ -405,6 +404,29 @@ export async function markVouch(code: string, from: string, to: string, marks: {
       }),
     };
   });
+}
+
+/** A vouching problem becomes a point on the visit list (key vouch:<guid>|<side>), so it reaches the accounts team
+ *  through the problem list; when the line is later marked Seen the point closes. */
+export async function vouchIssues(code: string, list: VouchList, who: Actor) {
+  const at = new Date().toISOString();
+  let added = 0;
+  await update<Issue[]>(K.issues(code), () => [], (issues) => {
+    const out = [...issues];
+    for (const l of list.lines) {
+      const key = `vouch:${l.guid}|${l.side}`;
+      const n = out.findIndex((i) => i.key === key && isOpen(i));
+      if (l.mark === "problem" && n < 0) {
+        const i = manualIssue({ area: "cash", severity: l.flags.length ? "high" : "medium", title: `Cash ${l.side} ${l.number}: ${l.problem ?? "problem"}`, detail: [l.note, `${l.party || l.ledger}${l.narration ? ` – ${l.narration}` : ""}`].filter(Boolean).join(". "), date: l.date, voucher: l.number, party: l.party || l.ledger, amount: l.amount }, who, "visit");
+        out.push({ ...i, key, check: "vouching" });
+        added++;
+      } else if (l.mark === "ok" && n >= 0) {
+        out[n] = { ...out[n], status: "closed", events: [...out[n].events, { at, by: who.name, what: "closed", note: "Voucher seen on a later visit" }] };
+      }
+    }
+    return out;
+  });
+  return added;
 }
 
 export async function cashCounts(code: string) {

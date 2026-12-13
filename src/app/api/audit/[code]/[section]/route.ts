@@ -13,7 +13,7 @@ import { lastWindow, makeReport, notifyPush, sendReport } from "@/lib/audit/noti
 import { CHECK_AREAS, withDefaults } from "@/lib/audit/settings";
 import {
   actOn, addCashCount, addFile, addIssue, bad, cashCounts, fileIndex, forClient, handovers, issuesOf, K, lastRun, loadBooks, makeVouching,
-  markVouch, read, reportsOf, runFor, saveSnapshot, saveVisit, syncState, update, visitsOf, vouchingLists, vouchingOf,
+  markVouch, read, vouchIssues, reportsOf, runFor, saveSnapshot, saveVisit, syncState, update, visitsOf, vouchingLists, vouchingOf,
 } from "@/lib/audit/server";
 import { AREAS, DENOMINATIONS, VOUCH_PROBLEMS, type Area, type AuditSettings, type CashCount, type Issue, type Masters, type Visit } from "@/lib/audit/types";
 
@@ -320,6 +320,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
         const p = z.object({ from: ymd, to: ymd, marks: z.array(z.object({ guid: z.string().max(120), side: z.string().max(10), mark: z.enum(["ok", "problem"]).nullable(), problem: z.string().max(100).optional(), note: z.string().max(1000).optional(), photo: z.string().max(300).optional() })).min(1).max(500) }).safeParse(b);
         if (!p.success) return bad("Bad request");
         const list = await markVouch(code, p.data.from, p.data.to, p.data.marks, who);
+        if (list) await vouchIssues(code, list, who);
         return NextResponse.json({ ok: true, marked: list?.lines.filter((l) => l.mark).length ?? 0, total: list?.lines.length ?? 0 });
       }
       case "files": {

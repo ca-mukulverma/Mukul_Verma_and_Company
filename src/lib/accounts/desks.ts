@@ -59,5 +59,7 @@ export function deskLevel(user: SessionLike | null | undefined, code: string): D
 export function accountsFlags(user: SessionLike | null | undefined) {
   const sgDesk = !!deskLevel(user, "sg");
   const gudakesa = !!deskLevel(user, "gudakesa");
-  return { sgDesk, gudakesa, accounts: sgDesk || gudakesa };
+  // Audit Desk (docs/AUDIT_DESK.md): any internal-audit client allotted ("audit:<CODE>" in accountsDesks)
+  const audit = user?.role === "ADMIN" || Object.keys(user?.accountsDesks ?? {}).some((k) => k.startsWith("audit:"));
+  return { sgDesk, gudakesa, accounts: sgDesk || gudakesa, audit };
 }
