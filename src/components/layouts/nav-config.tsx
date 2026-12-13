@@ -8,6 +8,7 @@ import {
   Fingerprint,
   HelpCircle,
   Landmark,
+  HardHat,
   LayoutDashboard,
   ListChecks,
   ListTodo,
@@ -47,6 +48,8 @@ export interface NavFlags {
   sgDesk?: boolean;
   // Gudakesa Desk (docs/ACCOUNTS.md)
   gudakesa?: boolean;
+  // Mangalnath & Clump Desk (docs/ACCOUNTS.md)
+  mcDesk?: boolean;
   // Any Accounts desk allotted (the Accounts cards page)
   accounts?: boolean;
 }
@@ -106,6 +109,7 @@ export function navGroups(role: string, flags: NavFlags = {}): NavGroup[] {
         { title: "Accounts", href: "/dashboard/accounts", icon: BookOpenCheck, roles: STAFF_ROLES, shortcut: "y", allottedOnly: "accounts" },
         { title: "SG Industrial Traders", href: "/dashboard/accounts/sg", icon: Flame, roles: STAFF_ROLES, shortcut: "j", allottedOnly: "sgDesk" },
         { title: "Gudakesa Technologies", href: "/dashboard/accounts/gudakesa", icon: Building2, roles: STAFF_ROLES, shortcut: "g", allottedOnly: "gudakesa" },
+        { title: "Mangalnath & Clump", href: "/dashboard/accounts/mc", icon: HardHat, roles: STAFF_ROLES, shortcut: "n", allottedOnly: "mcDesk" },
       ],
     },
     {

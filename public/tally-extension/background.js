@@ -36,9 +36,11 @@ function fromSgDesk(sender) {
   return typeof sender.url === "string" && (sender.url.startsWith(`${APP_ORIGIN}/dashboard/sg-desk`) || sender.url.startsWith(`${APP_ORIGIN}/accounts/sg`));
 }
 
-// Gudakesa Desk's own window (docs/ACCOUNTS.md)
+// The desk windows that run their own engine (docs/ACCOUNTS.md): Gudakesa Desk, and from 1.7.0 Mangalnath &
+// Clump Desk. Same rules for both: reading, and one new voucher or ledger after a person clicked.
+const ENGINE_DESKS = ["/accounts/gudakesa", "/accounts/mc"];
 function fromGkDesk(sender) {
-  return typeof sender.url === "string" && sender.url.startsWith(`${APP_ORIGIN}/accounts/gudakesa`);
+  return typeof sender.url === "string" && ENGINE_DESKS.some((p) => sender.url.startsWith(`${APP_ORIGIN}${p}`));
 }
 
 function fromApp(sender) {
@@ -52,7 +54,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     return false;
   }
   if (typeof message?.type === "string" && message.type.startsWith("gk-tally-") && !fromGkDesk(sender)) {
-    reply({ ok: false, error: "Only the Gudakesa Desk window can ask this" });
+    reply({ ok: false, error: "Only a desk window (Gudakesa, Mangalnath & Clump) can ask this" });
     return false;
   }
   handle(message).then(reply, (error) => reply({ ok: false, error: String(error?.message ?? error) }));
@@ -942,7 +944,7 @@ function gkImportRefused(xml, company) {
   const target = /<SVCURRENTCOMPANY>([^<]*)<\/SVCURRENTCOMPANY>/.exec(xml);
   if (!company || !target || key(unescape(target[1])) !== key(company)) return "The request is for another company";
   if (/ACTION="(Delete|Cancel|Alter)"/i.test(xml) || /<(ISCANCELLED|ISDELETED)>\s*Yes/i.test(xml)) return "Changing, deleting or cancelling in Tally is not allowed";
-  if (/<(TDL|TDLMESSAGE|COMPANY|GROUP|VOUCHERTYPE|STOCKGROUP|STOCKITEM|COSTCENTRE|COSTCATEGORY|UNIT|GODOWN|CURRENCY|BUDGET|EMPLOYEE)[\s>/]/.test(xml)) return "The request holds something Gudakesa Desk does not create";
+  if (/<(TDL|TDLMESSAGE|COMPANY|GROUP|VOUCHERTYPE|STOCKGROUP|STOCKITEM|COSTCENTRE|COSTCATEGORY|UNIT|GODOWN|CURRENCY|BUDGET|EMPLOYEE)[\s>/]/.test(xml)) return "The request holds something the desk does not create";
   const vouchers = [...xml.matchAll(/<VOUCHER\s[^>]*>/g)].map((m) => m[0]);
   const ledgers = [...xml.matchAll(/<LEDGER\s[^>]*>/g)].map((m) => m[0]);
   if (report === "Vouchers") {

@@ -5,7 +5,7 @@
 export type DeskLevel = "staff" | "reviewer";
 
 export interface AccountsDesk {
-  code: "sg" | "gudakesa";
+  code: "sg" | "gudakesa" | "mc";
   name: string;
   short: string;
   // The window the desk works in
@@ -36,6 +36,16 @@ export const ACCOUNTS_DESKS: AccountsDesk[] = [
     about: "Billing, bank, purchases & RCM, payroll, GST, TDS, MIS and month close (Gudakesa Desk).",
     hasReviewer: true,
   },
+  {
+    // Two companies on one desk (one SOP): Shri Mangalnath Constructions + Clump & Coppice Pvt Ltd
+    code: "mc",
+    name: "Mangalnath & Clump",
+    short: "Mangalnath & Clump",
+    window: "/accounts/mc",
+    page: "/dashboard/accounts/mc",
+    about: "Shri Mangalnath Constructions and Clump & Coppice: bank statements into Tally, Suspense list for the client and clearing (Mangalnath & Clump Desk).",
+    hasReviewer: false,
+  },
 ];
 
 export const deskByCode = (code: string) => ACCOUNTS_DESKS.find((d) => d.code === code) ?? null;
@@ -59,5 +69,6 @@ export function deskLevel(user: SessionLike | null | undefined, code: string): D
 export function accountsFlags(user: SessionLike | null | undefined) {
   const sgDesk = !!deskLevel(user, "sg");
   const gudakesa = !!deskLevel(user, "gudakesa");
-  return { sgDesk, gudakesa, accounts: sgDesk || gudakesa };
+  const mcDesk = !!deskLevel(user, "mc");
+  return { sgDesk, gudakesa, mcDesk, accounts: sgDesk || gudakesa || mcDesk };
 }
