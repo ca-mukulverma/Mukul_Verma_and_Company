@@ -87,9 +87,11 @@ export interface AuditSettings {
   bigChange: number; // ledger balance change worth showing (Rs)
   rcmRate: number; // % on transport (GTA)
   transportLedgers: string[];
+  declarations: string[]; // transporters with PAN + 194C(6) declaration on file (ledger names)
   tds: TdsSectionRule[];
   lastAuditCash?: { date: string; amount: number };
   staff?: { id: string; name: string; since: string } | null; // who visits (handover, section 3A)
+  former?: { id: string; name: string; until: string }[]; // earlier staff: read-only until this day
   reviewer?: { id: string; name: string } | null;
 }
 

@@ -24,6 +24,7 @@ export function defaultSettings(code: string, name: string): AuditSettings {
     bigChange: 100000,
     rcmRate: 5,
     transportLedgers: [],
+    declarations: [],
     tds: DEFAULT_TDS.map((t) => ({ ...t, ledgers: [] })),
     staff: null,
     reviewer: null,
