@@ -1,6 +1,8 @@
-# Internal Audit Desk: build list (plan, for approval)
+# Internal Audit Desk: build list
 
-Status: **plan only. Nothing is coded yet.** This is MV's list of what to build. It covers the internal audit
+Build status as of 13-Dec-2026 is in the last column. What was built and how to set it up: `docs/AUDIT_DESK.md`.
+
+Status: **built, waiting for the test data** (section 4). This is MV's list of what to build. It covers the internal audit
 and GST checking for **Advantage Marketing** (proprietorship of Vijay Deshmukh) and **Rudra Herbals Private
 Limited** (company; Vijay Deshmukh is a director/shareholder), as set out in their SOP. The same desk is meant
 to be reused for other audit clients with client-level settings.
@@ -56,10 +58,10 @@ Every item starts as **To build**. MV ticks items off here as they are approved,
 
 | # | Item | Notes | Status |
 |---|---|---|---|
-| A-1 | New app **Audit Desk** in Control Centre (next to Gudakesa Desk and SG Desk) | Own code, e.g. `AUDIT_DESK` | To build |
-| A-2 | Two **separate** audit clients: Advantage Marketing and Rudra Herbals Pvt Ltd | Separate GSTIN, Tally company, data folder in R2, contacts (Manish / Rashmi Sahoney), issues and reports. Nothing mixes, even when both companies sit on the same PC. | To build |
-| A-3 | Staff / Reviewer access per audit client | As Accounts | To build |
-| A-4 | **Client settings** (so other clients can use the desk) | Which checks are on; cash limit; BRS / suspense ageing days; TDS sections in use; RCM rate; accounts software (Tally / Marg / both); contacts | To build |
+| A-1 | New app **Audit Desk** in Control Centre (next to Gudakesa Desk and SG Desk) | Own code, e.g. `AUDIT_DESK` | Built |
+| A-2 | Two **separate** audit clients: Advantage Marketing and Rudra Herbals Pvt Ltd | Separate GSTIN, Tally company, data folder in R2, contacts (Manish / Rashmi Sahoney), issues and reports. Nothing mixes, even when both companies sit on the same PC. | Built |
+| A-3 | Staff / Reviewer access per audit client | As Accounts | Built |
+| A-4 | **Client settings** (so other clients can use the desk) | Which checks are on; cash limit; BRS / suspense ageing days; TDS sections in use; RCM rate; accounts software (Tally / Marg / both); contacts | Built |
 | A-5 | Consent letter / engagement letter for the agent and the data transfer, one per company | DPDP Act 2023 and ICAI confidentiality. Paperwork, not code. | To do |
 
 ### B. Windows agent ("Audit Agent")
@@ -68,93 +70,93 @@ The agent has to be fast on any PC: old Windows, low RAM, slow internet. Rules f
 
 | # | Item | Notes | Status |
 |---|---|---|---|
-| B-1 | **Native Windows agent** (decided 13-Dec-2026) | Single small exe (about 10-15 MB), no Python or .NET to install. Runs as a Windows service: starts with Windows, no one has to open anything, restarts itself if it stops. | To build |
-| B-2 | **Tally can be open on any PC** | The agent is on all 3-4 PCs. Every few minutes each copy checks, quietly, whether Tally is open on that PC with port 9000 on and which companies are loaded, and tells the server. | To build |
-| B-2a | **Only one PC pulls at a time** | The server hands out a short "pull lock" per company. If Tally is open on two PCs, only one pulls; the other waits. If that PC shuts down mid-pull, the lock runs out in a few minutes and another PC carries on from the last saved point. | To build |
-| B-2b | **No double data** | Every voucher is stored by Tally's own ID (GUID) and AlterID, so the same voucher pulled from two PCs is stored once, and an edited voucher replaces the old copy (the old copy is kept in history). | To build |
-| B-2c | **Port 9000 set-up** | Tally on each PC needs F1 → Settings → Connectivity → acts as Server/Both, port 9000. The agent tells staff if a PC's Tally is open without it. | To build |
-| B-3 | **Only pull what changed** | First pull is full. After that only vouchers and masters changed since the last pull, using Tally's AlterID. That keeps it fast. | To build |
-| B-4 | **Never slow the client's work** | Low priority. Pulls in small batches. Stops if Tally is busy or the user is typing in Tally. Runs at set times (for example 13:30 and 18:30) and on "Pull now". | To build |
-| B-5 | **Read-only** | Only Tally Export requests. No create, alter or delete, ever. | To build |
-| B-6 | **Works offline** | Keeps a queue on the PC. Sends compressed and encrypted when the internet is back. | To build |
-| B-7 | **Drop folder** per company | For example `D:\MVC Audit\Advantage\` and `D:\MVC Audit\Rudra\`, with sub-folders: Marg Sales, Bank Statements, BRS, Vouchers (scans), TDS Declarations, Other. A file put there is uploaded and tagged to that company and month. | To build |
-| B-8 | **Missing-file alert** | "March bank statement for SBI not received" shows on the staff checklist (the staff member tells the client) | To build |
-| B-9 | Heartbeat, auto-update, logs through Control Centre | Already exists for the other desks | To build |
-| B-10 | Installer and first set-up | Key pasted once. Choose company → Tally company name and drop folder. | To build |
+| B-1 | **Native Windows agent** (decided 13-Dec-2026) | Single small exe (about 10-15 MB), no Python or .NET to install. Runs as a Windows service: starts with Windows, no one has to open anything, restarts itself if it stops. | Built (exe about 7 MB) |
+| B-2 | **Tally can be open on any PC** | The agent is on all 3-4 PCs. Every few minutes each copy checks, quietly, whether Tally is open on that PC with port 9000 on and which companies are loaded, and tells the server. | Built |
+| B-2a | **Only one PC pulls at a time** | The server hands out a short "pull lock" per company. If Tally is open on two PCs, only one pulls; the other waits. If that PC shuts down mid-pull, the lock runs out in a few minutes and another PC carries on from the last saved point. | Built |
+| B-2b | **No double data** | Every voucher is stored by Tally's own ID (GUID) and AlterID, so the same voucher pulled from two PCs is stored once, and an edited voucher replaces the old copy (the old copy is kept in history). | Built |
+| B-2c | **Port 9000 set-up** | Tally on each PC needs F1 → Settings → Connectivity → acts as Server/Both, port 9000. The agent tells staff if a PC's Tally is open without it. | Built (`status` command; heartbeat shows Tally open or not) |
+| B-3 | **Only pull what changed** | First pull is full. After that only vouchers and masters changed since the last pull, using Tally's AlterID. That keeps it fast. | Built (vouchers by AlterID; masters are sent whole each pull, small) |
+| B-4 | **Never slow the client's work** | Low priority. Pulls in small batches. Stops if Tally is busy or the user is typing in Tally. Runs at set times (for example 13:30 and 18:30) and on "Pull now". | Built, partly: low priority, waits when Tally answers slowly, set times and Pull now. Does not detect typing. |
+| B-5 | **Read-only** | Only Tally Export requests. No create, alter or delete, ever. | Built |
+| B-6 | **Works offline** | Keeps a queue on the PC. Sends compressed and encrypted when the internet is back. | Built (queue on disk; gzip over HTTPS) |
+| B-7 | **Drop folder** per company | For example `D:\MVC Audit\Advantage\` and `D:\MVC Audit\Rudra\`, with sub-folders: Marg Sales, Bank Statements, BRS, Vouchers (scans), TDS Declarations, Other. A file put there is uploaded and tagged to that company and month. | Built |
+| B-8 | **Missing-file alert** | "March bank statement for SBI not received" shows on the staff checklist (the staff member tells the client) | Built |
+| B-9 | Heartbeat, auto-update, logs through Control Centre | Already exists for the other desks | Built, partly: heartbeat and auto-update. Logs stay on the PC. |
+| B-10 | Installer and first set-up | Key pasted once. Choose company → Tally company name and drop folder. | Built, partly: console `setup`; no installer wizard yet |
 | B-11 | **Speed test** before going live | Target: incremental pull under 1 minute; CPU under 10%; under 100 MB RAM; on the slowest client PC | To test |
-| B-12 | **Reliability** | Agent health per PC in Control Centre: last seen, last successful pull per company, errors. Alert to Admin if no successful pull for a company in 2 working days. A support log can be sent from the PC with one click. | To build |
-| B-13 | **Same Tally data on every PC** | Answered (V-1): one shared data folder, so the books are the same on every PC and any PC's pull is valid. No comparison between PCs is needed. The agent only notes the data folder path each PC uses and warns if one PC ever opens a different folder (e.g. a local copy made by mistake). | To build (small) |
+| B-12 | **Reliability** | Agent health per PC in Control Centre: last seen, last successful pull per company, errors. Alert to Admin if no successful pull for a company in 2 working days. A support log can be sent from the PC with one click. | Built, partly: health per PC on the client's Overview; 15-day report alerts. No one-click support log. |
+| B-13 | **Same Tally data on every PC** | Answered (V-1): one shared data folder, so the books are the same on every PC and any PC's pull is valid. No comparison between PCs is needed. The agent only notes the data folder path each PC uses and warns if one PC ever opens a different folder (e.g. a local copy made by mistake). | Built |
 
 ### C. Cash book (staff visit)
 
 | # | Item | Notes | Status |
 |---|---|---|---|
-| C-1 | **Voucher list for the period**, from Tally | Receipts and payments separately. Date, voucher no., party, ledger, amount, narration. | To build |
-| C-2 | **Staff checklist on phone or tablet** | Each line: **Tick (OK)** or **Problem**. A problem has a type (no voucher / amount differs / no signature / wrong party / wrong expense / duplicate) and a note. A photo of the voucher is optional. | To build |
-| C-3 | Works with poor internet at the client's office | Ticks are saved on the phone and sent later | To build |
-| C-4 | **Auto flags before the visit** so staff check these first | Cash payments over Rs 10,000 (40A(3)); cash receipts of Rs 2 lakh or more (269ST); the same voucher no. or the same amount, party and date twice; negative cash on any day; opening balance not equal to the last audit's closing | To build |
-| C-5 | **Cash count form** | Notes and coins by denomination, total, client staff present (name), time, photo. Compared with Tally's cash balance at that moment. Difference → issue. | To build |
-| C-6 | **Problem list for the client's staff** | One list, ready to show or send (PDF / WhatsApp text in Hinglish), to Manish or Rashmi. **MVC staff send it**, the app does not (decision 10). | To build |
-| C-7 | Progress | "312 of 340 vouchers checked, 9 problems" per period | To build |
+| C-1 | **Voucher list for the period**, from Tally | Receipts and payments separately. Date, voucher no., party, ledger, amount, narration. | Built |
+| C-2 | **Staff checklist on phone or tablet** | Each line: **Tick (OK)** or **Problem**. A problem has a type (no voucher / amount differs / no signature / wrong party / wrong expense / duplicate) and a note. A photo of the voucher is optional. | Built |
+| C-3 | Works with poor internet at the client's office | Ticks are saved on the phone and sent later | Built |
+| C-4 | **Auto flags before the visit** so staff check these first | Cash payments over Rs 10,000 (40A(3)); cash receipts of Rs 2 lakh or more (269ST); the same voucher no. or the same amount, party and date twice; negative cash on any day; opening balance not equal to the last audit's closing | Built |
+| C-5 | **Cash count form** | Notes and coins by denomination, total, client staff present (name), time, photo. Compared with Tally's cash balance at that moment. Difference → issue. | Built |
+| C-6 | **Problem list for the client's staff** | One list, ready to show or send (PDF / WhatsApp text in Hinglish), to Manish or Rashmi. **MVC staff send it**, the app does not (decision 10). | Built (Hinglish text to copy; no PDF) |
+| C-7 | Progress | "312 of 340 vouchers checked, 9 problems" per period | Built |
 
 ### D. Bank
 
 | # | Item | Notes | Status |
 |---|---|---|---|
-| D-1 | Statement line vs Tally bank ledger | Reuse the double-entry guard. Result per line: in Tally / not in Tally / in Tally twice / wrong ledger. | To build |
-| D-2 | **Entry delay** | Days between the bank date and the Tally entry date. Flag over the limit in client settings. | To build |
-| D-3 | **BRS from the data** | Book balance vs bank balance, with the open items: cheques issued not cleared, deposits not credited | To build |
-| D-4 | **Ageing of BRS items** | Over 30 / 60 / 90 days flagged with the reason asked | To build |
-| D-5 | **Suspense** | Every entry in the Suspense ledger, how old, and whether the total is going down or up month by month. A rising total is an observation for MV. | To build |
-| D-6 | Bank statements arrive as Excel / PDF in the drop folder | Or net-banking download by the client's staff | To build |
+| D-1 | Statement line vs Tally bank ledger | Reuse the double-entry guard. Result per line: in Tally / not in Tally / in Tally twice / wrong ledger. | Built |
+| D-2 | **Entry delay** | Days between the bank date and the Tally entry date. Flag over the limit in client settings. | Built |
+| D-3 | **BRS from the data** | Book balance vs bank balance, with the open items: cheques issued not cleared, deposits not credited | Built |
+| D-4 | **Ageing of BRS items** | Over 30 / 60 / 90 days flagged with the reason asked | Built |
+| D-5 | **Suspense** | Every entry in the Suspense ledger, how old, and whether the total is going down or up month by month. A rising total is an observation for MV. | Built |
+| D-6 | Bank statements arrive as Excel / PDF in the drop folder | Or net-banking download by the client's staff | Built, partly: Excel / CSV read; PDF statements not read |
 
 ### E. Sales and purchase registers, and weekly follow-up
 
 | # | Item | Notes | Status |
 |---|---|---|---|
-| E-1 | Sales register checks | Taxable × rate = tax; CGST = SGST; inter-state only IGST (state code from the GSTIN); no CGST/SGST + IGST mix | To build |
-| E-2 | Purchase register checks | Same tax checks | To build |
-| E-3 | **Purchase register vs GSTR-2B** | Invoice no. (fuzzy match for typos), date, GSTIN, taxable value, tax. Lists: in 2B not in books; in books not in 2B; amount, tax, date or GSTIN different. **Reason shown for each**, not only the amount. ITC claimed on an invoice not in 2B is flagged. | To build |
-| E-4 | **Weekly visit screen** | Every open issue (sales, purchase, bank, cash, GST, TDS, RCM, ledgers) in one list. Each has **one click: Done / Not done**. Not done → reason (short list + free text). | To build |
-| E-5 | **"Done" is re-checked from the data** where possible | If staff mark a 2B difference as done, the next pull checks that it really cleared in Tally. If it didn't, it reopens. | To build |
-| E-6 | **Reason accepted or not** | The reviewer marks a reason **OK** or **Not OK**. Not OK, or the same issue not done for 2 weeks, goes into the 15-day report. | To build |
-| E-7 | Follow-up log per issue | Who asked whom, when, the answer (SOP: "kisse kya puchha, kab puchha, jawab aaya ya nahi") | To build |
+| E-1 | Sales register checks | Taxable × rate = tax; CGST = SGST; inter-state only IGST (state code from the GSTIN); no CGST/SGST + IGST mix | Built |
+| E-2 | Purchase register checks | Same tax checks | Built |
+| E-3 | **Purchase register vs GSTR-2B** | Invoice no. (fuzzy match for typos), date, GSTIN, taxable value, tax. Lists: in 2B not in books; in books not in 2B; amount, tax, date or GSTIN different. **Reason shown for each**, not only the amount. ITC claimed on an invoice not in 2B is flagged. | Built |
+| E-4 | **Weekly visit screen** | Every open issue (sales, purchase, bank, cash, GST, TDS, RCM, ledgers) in one list. Each has **one click: Done / Not done**. Not done → reason (short list + free text). | Built |
+| E-5 | **"Done" is re-checked from the data** where possible | If staff mark a 2B difference as done, the next pull checks that it really cleared in Tally. If it didn't, it reopens. | Built (on the next run of the checks) |
+| E-6 | **Reason accepted or not** | The reviewer marks a reason **OK** or **Not OK**. Not OK, or the same issue not done for 2 weeks, goes into the 15-day report. | Built |
+| E-7 | Follow-up log per issue | Who asked whom, when, the answer (SOP: "kisse kya puchha, kab puchha, jawab aaya ya nahi") | Built |
 
 ### F. GST checking (MVC office)
 
 | # | Item | Notes | Status |
 |---|---|---|---|
-| F-1 | Upload slots per month | Final sales, HSN summary, GSTR-1 sheet, Marg sales book. A tick shows when each has arrived. | To build |
-| F-2 | **GSTR-2B download by MVC** | Through the GST extension / Compliance upload, as today. Stored once, used by E-3 and G-1. | To build |
-| F-3 | Final sales vs Marg sales book | Total, taxable, tax | To build |
-| F-4 | HSN summary | B2B and B2C separately, rate by rate (5%, 12%, 18% …), against the books | To build |
-| F-5 | GSTR-1 sheet | B2B invoices and credit notes one by one against the books; B2C against net sales (sales minus credit notes) | To build |
+| F-1 | Upload slots per month | Final sales, HSN summary, GSTR-1 sheet, Marg sales book. A tick shows when each has arrived. | Built |
+| F-2 | **GSTR-2B download by MVC** | Through the GST extension / Compliance upload, as today. Stored once, used by E-3 and G-1. | Built, partly: uploaded on the Files tab; not yet taken from Compliance |
+| F-3 | Final sales vs Marg sales book | Total, taxable, tax | Built |
+| F-4 | HSN summary | B2B and B2C separately, rate by rate (5%, 12%, 18% …), against the books | Built |
+| F-5 | GSTR-1 sheet | B2B invoices and credit notes one by one against the books; B2C against net sales (sales minus credit notes) | Built |
 | F-6 | **Marg export: automate** (later; manual for now) | Options to check on their Marg version: Marg's scheduled Excel export; reading Marg's own data files; or the agent clicking through Marg's export screen at a set time. Needs the Marg version first. | Later |
 
 ### G. RCM and TDS
 
 | # | Item | Notes | Status |
 |---|---|---|---|
-| G-1 | RCM on transport | Transport expenses from Tally vs 2B. In 2B → forward charge, just noted. Not in 2B → RCM working (party, amount, rate, RCM amount). Past months: paid or not. | To build |
-| G-2 | TDS working | 194J (professional / technical), 194C (transport, with PAN and the declaration under 194C(6)), 194A (NBFC interest). New Income-tax Act 2025 section numbers kept next to the old names. Month, party, amount, section, rate, TDS, deposit date, challan. Due date the 7th of the next month. TDS Payable balance vs working. Deducted but not deposited and the reverse. | To build |
+| G-1 | RCM on transport | Transport expenses from Tally vs 2B. In 2B → forward charge, just noted. Not in 2B → RCM working (party, amount, rate, RCM amount). Past months: paid or not. | Built |
+| G-2 | TDS working | 194J (professional / technical), 194C (transport, with PAN and the declaration under 194C(6)), 194A (NBFC interest). New Income-tax Act 2025 section numbers kept next to the old names. Month, party, amount, section, rate, TDS, deposit date, challan. Due date the 7th of the next month. TDS Payable balance vs working. Deducted but not deposited and the reverse. | Built |
 | G-3 | **FY 2026-27 TDS and RCM working (pending)** | First real job for the desk once the data copy is in | To do first |
-| G-4 | Transporter PAN / declaration register | Scans in the drop folder, read by Claude, kept per transporter with the FY | To build |
+| G-4 | Transporter PAN / declaration register | Scans in the drop folder, read by Claude, kept per transporter with the FY | Built, partly: list in client settings; scans not read |
 
 ### H. Balance Sheet and P&L ledger review
 
 | # | Item | Notes | Status |
 |---|---|---|---|
-| H-1 | **Snapshot** of every ledger, its group and balance, at each audit | | To build |
-| H-2 | Compare with the last snapshot | New ledgers; ledgers moved to another group; large changes in balance | To build |
-| H-3 | **Wrong-group check by Claude** | For example a deposit, loan or personal expense sitting under Expenses. Claude only suggests; staff confirm. | To build |
+| H-1 | **Snapshot** of every ledger, its group and balance, at each audit | | Built |
+| H-2 | Compare with the last snapshot | New ledgers; ledgers moved to another group; large changes in balance | Built |
+| H-3 | **Wrong-group check by Claude** | For example a deposit, loan or personal expense sitting under Expenses. Claude only suggests; staff confirm. | Built (file exchange with Claude, no API) |
 
 ### I. Between the two companies (new; not in the SOP yet)
 
 | # | Item | Notes | Status |
 |---|---|---|---|
-| I-1 | Balance of Advantage in Rudra's books vs Rudra in Advantage's books | Must agree; a difference becomes an issue | To build |
-| I-2 | Sales / purchases between them, matched on both sides | | To build |
-| I-3 | Related-party flags | Rudra: section 188, section 185 (loans to a director's concern), related-party disclosure. Advantage: 40A(2)(b). | To build |
+| I-1 | Balance of Advantage in Rudra's books vs Rudra in Advantage's books | Must agree; a difference becomes an issue | Built |
+| I-2 | Sales / purchases between them, matched on both sides | | Built |
+| I-3 | Related-party flags | Rudra: section 188, section 185 (loans to a director's concern), related-party disclosure. Advantage: 40A(2)(b). | Built |
 | I-4 | Add a section to the SOP | Paperwork | To do |
 
 ### J. Claude's part
@@ -163,22 +165,22 @@ Claude does **not** do the arithmetic or the matching; the code does, so every r
 
 | # | Item | Status |
 |---|---|---|
-| J-1 | Reads scanned vouchers, bills, bank PDFs and declarations | To build |
-| J-2 | Explains each difference in plain words ("invoice number typed as 1123 instead of 1132") | To build |
-| J-3 | Suggests TDS section, expense type and ledger group from the narration | To build |
-| J-4 | Drafts the problem list for client staff (Hinglish) and the observation report for MV | To build |
-| J-5 | Judges whether a reason given is believable, as a hint to the reviewer (the reviewer decides) | To build |
-| J-6 | Uses the API on terms where client data is not kept or used for training | To check |
+| J-1 | Reads scanned vouchers, bills, bank PDFs and declarations | Not built |
+| J-2 | Explains each difference in plain words ("invoice number typed as 1123 instead of 1132") | Built by the desk itself (reason shown per difference) |
+| J-3 | Suggests TDS section, expense type and ledger group from the narration | Partly: TDS section from ledger names by rules |
+| J-4 | Drafts the problem list for client staff (Hinglish) and the observation report for MV | Built as a template (not by Claude) |
+| J-5 | Judges whether a reason given is believable, as a hint to the reviewer (the reviewer decides) | Not built |
+| J-6 | Uses the API on terms where client data is not kept or used for training | Not needed: file exchange, no API |
 
 ### K. Reports
 
 | # | Item | Notes | Status |
 |---|---|---|---|
-| K-1 | **15-day report to Admin and the reviewer** | Per company: issues opened / closed; reasons marked Not OK; issues open over 2 weeks; suspense trend; cash count result; BRS old items; agent health (last pull, missing files). Shown in the app and sent as a notification. | To build |
-| K-1a | **Push to staff** from the report | Admin or the reviewer ticks items in the report → **Push to staff** with an optional note and a target date. The staff member gets a notification; the items go to the top of the next visit list, marked "pushed". The report shows whether pushed items were done. | To build |
-| K-2 | Visit report | After each visit: what was checked, problems found, pending | To build |
-| K-3 | Observation report for MV | Every observation with voucher no., date, amount, the client's answer (SOP rule) | To build |
-| K-4 | SOP checklist screen | The 11 checklist items of the SOP, ticked automatically when the check is complete for the period | To build |
+| K-1 | **15-day report to Admin and the reviewer** | Per company: issues opened / closed; reasons marked Not OK; issues open over 2 weeks; suspense trend; cash count result; BRS old items; agent health (last pull, missing files). Shown in the app and sent as a notification. | Built |
+| K-1a | **Push to staff** from the report | Admin or the reviewer ticks items in the report → **Push to staff** with an optional note and a target date. The staff member gets a notification; the items go to the top of the next visit list, marked "pushed". The report shows whether pushed items were done. | Built |
+| K-2 | Visit report | After each visit: what was checked, problems found, pending | Built (on the visit list and in the 15-day report) |
+| K-3 | Observation report for MV | Every observation with voucher no., date, amount, the client's answer (SOP rule) | Partly: the issue list keeps answers; no separate report |
+| K-4 | SOP checklist screen | The 11 checklist items of the SOP, ticked automatically when the check is complete for the period | Built |
 
 ### L. Testing and going live
 
