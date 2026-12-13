@@ -87,7 +87,9 @@ export const SG_EXTENSION_VERSION = "1.5.0";
 // Gudakesa Desk in its own window, and SG Desk in its window, from 1.6.0
 // (docs/ACCOUNTS.md); the latest version
 export const GK_EXTENSION_VERSION = "1.6.0";
-export const LATEST_EXTENSION_VERSION = GK_EXTENSION_VERSION;
+// Mangalnath & Clump Desk in its own window (/accounts/mc) from 1.7.0; the latest version
+export const MC_EXTENSION_VERSION = "1.7.0";
+export const LATEST_EXTENSION_VERSION = MC_EXTENSION_VERSION;
 function atLeast(version: string | null, wanted: string) {
   if (!version) return false;
   const [a = 0, b = 0, c = 0] = version.split(".").map(Number);
@@ -103,6 +105,9 @@ export const sgExtensionVersionNeeded = () =>
   typeof window !== "undefined" && window.location.pathname.startsWith("/accounts/sg") ? GK_EXTENSION_VERSION : SG_EXTENSION_VERSION;
 export const extensionCanSg = (version: string | null) => atLeast(version, sgExtensionVersionNeeded());
 export const extensionCanGk = (version: string | null) => atLeast(version, GK_EXTENSION_VERSION);
+export const extensionCanMc = (version: string | null) => atLeast(version, MC_EXTENSION_VERSION);
+// The version a desk window needs (Accounts → desk page)
+export const deskExtensionVersion = (code: string) => (code === "mc" ? MC_EXTENSION_VERSION : GK_EXTENSION_VERSION);
 
 export interface SyncFirmInfo {
   company: string;

@@ -126,3 +126,80 @@ GK_PYODIDE_DIR=… GK_WHEELS_DIR=… node --experimental-wasm-jspi tests/account
 **Updating the engine** when the desktop app changes: copy the changed `gk/*.py` into
 `accounts-engine/gudakesa/gk/`, and add or adjust the screen helper in `webui.py` and the React screen. Then run
 both tests.
+
+---
+
+## 5. Mangalnath & Clump Desk (added 13-Dec-2026, branch `claude/mc-desk-bank`)
+
+Card **Mangalnath & Clump** in Accounts (key `g n`). One desk for both of the client's companies, Shri
+Mangalnath Constructions and Clump & Coppice Pvt Ltd, which share one SOP. It opens in its own window at
+`/accounts/mc`.
+
+**Built to the MVC Desk Standard.** This is the first desk built to the standard that every MVC desk will follow
+(SG and Gudakesa move onto it later):
+- the company bar at the top, in the company's colour (Mangalnath blue, Clump green), with the GSTIN, the Tally
+  status and **Switch company**;
+- the standard menu, with the same order, names and Ctrl+1…9 keys as every desk; screens the client does not use
+  are hidden;
+- four steps in every work screen: ① Bring in, ② Check, ③ Post to Tally, ④ Report / Send;
+- green / amber / red / grey for every line;
+- the client's own buttons marked ★.
+
+Switching company asks first when work is not posted, shows the company name full screen, and opens Home.
+
+**What works now: Bank + Suspense** (SOP section 4).
+1. **① Bring in.** The bank statement as the bank gives it (Excel, CSV or PDF). It must be the open company's
+   bank: the account number on the statement is matched to that company's bank ledgers in Tally, so Clump's Canara
+   statement is refused in Mangalnath. Lines already in Tally turn grey. The opening balance is compared with
+   Tally's balance on that day.
+2. **② Check.** Each line gets a ledger from the bank memory, learnt from that company's own Tally, from earlier
+   posts and from Sourabh's answers.
+   - Green means the history agrees. Measured on the real 2025-27 history, about 3 % of green lines were wrong for
+     Mangalnath, mostly where the books themselves were inconsistent.
+   - Amber means staff check the line, choose a ledger, or **send it to Suspense** (the SOP's rule for a narration
+     that is not clear).
+   - **★ Split receipt** is for BMC / DFO payments with deductions: the party is credited the gross, and TDS, GST
+     TDS, security deposit and withheld amounts are debited.
+3. **③ Post.** One Payment / Receipt / Contra per line, with the bank narration and UTR.
+4. **④ Report / Send.**
+   - The closing balance is tied up with Tally.
+   - The Suspense entries are read from Tally (refs S1, S2 …). The list for Sourabh Dixit is made as Excel + PDF
+     (`SMC_Suspense_2026-12.xlsx`), with the WhatsApp message copied, or sent as the **phone link**.
+   - His answers come back from the filled sheet or the link. **Clear answered** posts a NEW journal on the bank
+     entry's date (`[MVC S12] Suspense cleared …`); old vouchers are never changed. The answer is remembered for
+     next month.
+
+The other screens (Sales, Purchases & 2B, Loans, GST) are in the menu with their four steps and say "being built".
+
+**How it is made.** The same design as the Gudakesa window:
+
+| Part | Where |
+|---|---|
+| Engine | `accounts-engine/mc/mvc/`, a copy of the `mvc/` package of repo **ca-mukulverma/mvc-desk** (without the desktop screens). Any engine change is made there first, tested (`tests/test_core.py`, `tests/test_bank.py`), then copied here. |
+| Bridge | `mvc/web.py`: Tally through the extension, R2 saving with replay when two people save at once, a posting lock (one person posts at a time), the Control Centre with the person's sign-in |
+| Runtime | `public/accounts/mc/mc-runtime.mjs` + `mc-worker.mjs` (copies of the Gudakesa ones: engine `mvc.web`, data file `desk.db`) |
+| API | `/api/accounts/mc/{me,engine,db,files,fetch}` (copies of the Gudakesa routes; data under `accounts/mc/` in R2) |
+| Screens | `src/components/accounts/mc/` (`desk.tsx`, `bank.tsx`), reusing the Gudakesa window's building blocks |
+
+**Tally extension 1.7.0** lets the `/accounts/mc` window use the same desk requests as Gudakesa: reading, and one
+new voucher or ledger after a person clicks; never Alter / Delete / Cancel; only the company the request names.
+Test: `node --test tests/tally-extension/desk-windows.test.mjs`.
+
+**Control Centre (suspense phone link).** Each company is its own Control Centre client, so each has its own link:
+Admin → Control Centre → Clients → **Add**:
+- code `MC_SMC`, name Shri Mangalnath Constructions, app *Mangalnath & Clump Desk*;
+- code `MC_CNC`, name Clump & Coppice Private Limited, app *Mangalnath & Clump Desk*.
+
+The window calls the Control Centre with `X-Accounts-Desk: mc-smc` / `mc-cnc` and the person's sign-in (no key).
+
+**MVC PC, one time:**
+1. Reload the MV Company Tally extension (**1.7.0**; download link on the desk's page in Accounts).
+2. TallyPrime with the company open. Both companies have company number 100000: load one, shut it (F3 → Shut)
+   before loading the other, or give one a new number.
+3. Accounts → Mangalnath & Clump → **Open** → Settings → **Read company details from Tally** (once per company).
+   This reads the GSTIN and the bank account numbers the file check uses.
+4. Bank → ① Bring in a month's statement. The first post should be one line, compared in Tally.
+
+**Not yet tried in the browser end to end.** The engine is tested in Python against a fake Tally (made-up data), and
+read-only against the real Tally on 13-Dec-2026. The window has passed type-check and lint. The Pyodide window test
+(`tests/accounts/window-ui.mjs` style) still has to be run with Pyodide and Playwright on a machine that has them.

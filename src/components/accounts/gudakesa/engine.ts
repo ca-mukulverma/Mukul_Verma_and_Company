@@ -25,8 +25,9 @@ export class GkEngine {
   // files the last call made or changed (paths under the data folder)
   lastFiles: string[] = [];
 
-  constructor() {
-    this.worker = new Worker("/accounts/gudakesa/gk-worker.mjs", { type: "module" });
+  // The Gudakesa engine by default; another desk passes its own worker (Mangalnath & Clump: /accounts/mc/mc-worker.mjs)
+  constructor(workerUrl = "/accounts/gudakesa/gk-worker.mjs") {
+    this.worker = new Worker(workerUrl, { type: "module" });
     this.worker.onmessage = (e) => this.message(e.data);
     this.worker.onerror = (e) => {
       for (const w of this.waiting.values()) w.reject(new Error(e.message || "The engine stopped"));
@@ -85,7 +86,7 @@ export class GkEngine {
   }
 
   start(site: string, user: { login: string; name: string; role: string }) {
-    return this.send<{ ok: boolean; version: string; company: string }>({ type: "start", site, user });
+    return this.send<{ ok: boolean; version: string; company: string } & Record<string, unknown>>({ type: "start", site, user });
   }
 
   // One engine function: call("services.post_invoices", [[["orders", 3]]])
