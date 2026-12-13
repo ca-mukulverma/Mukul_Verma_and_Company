@@ -200,6 +200,16 @@ The window calls the Control Centre with `X-Accounts-Desk: mc-smc` / `mc-cnc` an
    This reads the GSTIN and the bank account numbers the file check uses.
 4. Bank → ① Bring in a month's statement. The first post should be one line, compared in Tally.
 
-**Not yet tried in the browser end to end.** The engine is tested in Python against a fake Tally (made-up data), and
-read-only against the real Tally on 13-Dec-2026. The window has passed type-check and lint. The Pyodide window test
-(`tests/accounts/window-ui.mjs` style) still has to be run with Pyodide and Playwright on a machine that has them.
+**Tests** (made-up data only; the fake Tally `tests/accounts/mc_mock_tally.py` uses the client pack's company names):
+- `node --test tests/accounts/mc-engine.test.mjs` runs the engine through the window's own runtime, in Pyodide. It
+  covers the menu, Tally through the extension, refusing another company's statement, bring in / split / Suspense /
+  post / tie-up, the Suspense list saved to R2, the phone link with the sign-in header, two people saving at once,
+  and the company switch. 7 tests.
+- `node tests/accounts/mc-window-ui.mjs [shots-dir]` drives the real window in Chromium like staff would: every
+  screen, read company details, bring in a statement, Suspense, choose a ledger, ★ split receipt, Post, tie-up,
+  the Suspense list download, and the company switch.
+- Both need `GK_PYODIDE_DIR` and `GK_WHEELS_DIR`, as the Gudakesa tests do. The npm package `pyodide@0.27.7`
+  works as `GK_PYODIDE_DIR`. They also need `PYTHON` (with openpyxl) for the fake Tally, and Playwright for the
+  window test. Node 26 needs no `--experimental-wasm-jspi`.
+- First run on 13-Dec-2026: 7/7 engine tests, and the window test end to end with no problem. Not yet tried on the
+  MVC PC with the real extension and the real Tally.

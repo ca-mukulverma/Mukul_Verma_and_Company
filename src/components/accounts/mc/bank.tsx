@@ -46,24 +46,24 @@ interface SusItem {
 }
 
 const LINE_COLS: Col[] = [
-  ["status_word", "Status", 110, "text"],
-  ["date", "Date", 95, "date"],
-  ["inout", "In / Out", 70, "text"],
-  ["amount", "Amount", 110, "money"],
-  ["narration", "Narration (bank)", 330, "text"],
-  ["ledger", "Ledger", 220, "text"],
-  ["reason", "Reason / note", 380, "text"],
+  ["status_word", "Status", 92, "text"],
+  ["date", "Date", 92, "date"],
+  ["inout", "In / Out", 62, "text"],
+  ["amount", "Amount", 104, "money"],
+  ["ledger", "Ledger", 200, "text"],
+  ["narration", "Narration (bank)", 280, "text"],
+  ["reason", "Reason / note", 360, "text"],
 ];
 const SUS_COLS: Col[] = [
-  ["ref", "Ref", 60, "text"],
-  ["status", "Status", 90, "text"],
-  ["date", "Date", 95, "date"],
-  ["bank", "Bank", 160, "text"],
-  ["amount", "Amount", 110, "money"],
-  ["inout", "In / Out", 70, "text"],
-  ["narration", "Narration", 320, "text"],
-  ["answer", "Answer", 220, "text"],
-  ["ledger", "Ledger", 200, "text"],
+  ["ref", "Ref", 52, "text"],
+  ["status", "Status", 86, "text"],
+  ["date", "Date", 92, "date"],
+  ["amount", "Amount", 104, "money"],
+  ["inout", "In / Out", 60, "text"],
+  ["narration", "Narration", 250, "text"],
+  ["answer", "Answer", 200, "text"],
+  ["ledger", "Ledger", 180, "text"],
+  ["bank", "Bank", 140, "text"],
 ];
 const SUS_COLOUR: Record<string, string> = { OPEN: "amber", ASKED: "amber", ANSWERED: "green", CLEARED: "grey", EXPLAINED: "grey" };
 
