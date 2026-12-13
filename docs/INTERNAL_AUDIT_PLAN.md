@@ -20,6 +20,10 @@ MV's decisions so far (13-Dec-2026):
 | 9 | GSTR-2B | **MVC downloads it** directly from the portal. |
 | 10 | Talking to the client | **Only through MVC staff.** The app never messages the client by itself. |
 | 11 | Other clients | Same desk, with client-level changes. |
+| 12 | Agent type (14-Dec-2026) | **Native Windows agent**, not the Chrome extension. Must be fast and reliable. |
+| 13 | Where Tally is open | **Any of the client's PCs** can have Tally open. The agent goes on every PC and works out which one to pull from (B-2). |
+| 14 | Weekly visit staff | **The same staff member** each week. Staff change every **6-8 months**, so handover is built in (section 3A). |
+| 15 | 15-day report | Goes to **Admin and the reviewer**. Either can **push** items from it to the staff member to work on (K-1). |
 
 ---
 
@@ -63,8 +67,11 @@ The agent has to be fast on any PC: old Windows, low RAM, slow internet. Rules f
 
 | # | Item | Notes | Status |
 |---|---|---|---|
-| B-1 | **Decide: Chrome extension or small native program** | The Tally extension already reads Tally from Chrome. It needs Chrome open on that PC. A small native service (single exe, about 10-15 MB, no Python or .NET to install) runs without anyone opening Chrome, and can also watch folders and survive restarts. **Recommendation: native service** for audit clients, because we do not sit at their PC. | To decide |
-| B-2 | **Find Tally on any of the 3-4 PCs** | Install on every PC. Each copy checks if Tally is open with port 9000 on and which companies are loaded. Whichever PC has the company open does the pull. Or Tally is set up once as the server on one fixed PC (decision 7). | To build |
+| B-1 | **Native Windows agent** (decided 14-Dec-2026) | Single small exe (about 10-15 MB), no Python or .NET to install. Runs as a Windows service: starts with Windows, no one has to open anything, restarts itself if it stops. | To build |
+| B-2 | **Tally can be open on any PC** | The agent is on all 3-4 PCs. Every few minutes each copy checks, quietly, whether Tally is open on that PC with port 9000 on and which companies are loaded, and tells the server. | To build |
+| B-2a | **Only one PC pulls at a time** | The server hands out a short "pull lock" per company. If Tally is open on two PCs, only one pulls; the other waits. If that PC shuts down mid-pull, the lock runs out in a few minutes and another PC carries on from the last saved point. | To build |
+| B-2b | **No double data** | Every voucher is stored by Tally's own ID (GUID) and AlterID, so the same voucher pulled from two PCs is stored once, and an edited voucher replaces the old copy (the old copy is kept in history). | To build |
+| B-2c | **Port 9000 set-up** | Tally on each PC needs F1 → Settings → Connectivity → acts as Server/Both, port 9000. The agent tells staff if a PC's Tally is open without it. | To build |
 | B-3 | **Only pull what changed** | First pull is full. After that only vouchers and masters changed since the last pull, using Tally's AlterID. That keeps it fast. | To build |
 | B-4 | **Never slow the client's work** | Low priority. Pulls in small batches. Stops if Tally is busy or the user is typing in Tally. Runs at set times (for example 13:30 and 18:30) and on "Pull now". | To build |
 | B-5 | **Read-only** | Only Tally Export requests. No create, alter or delete, ever. | To build |
@@ -74,6 +81,8 @@ The agent has to be fast on any PC: old Windows, low RAM, slow internet. Rules f
 | B-9 | Heartbeat, auto-update, logs through Control Centre | Already exists for the other desks | To build |
 | B-10 | Installer and first set-up | Key pasted once. Choose company → Tally company name and drop folder. | To build |
 | B-11 | **Speed test** before going live | Target: incremental pull under 1 minute; CPU under 10%; under 100 MB RAM; on the slowest client PC | To test |
+| B-12 | **Reliability** | Agent health per PC in Control Centre: last seen, last successful pull per company, errors. Alert to Admin if no successful pull for a company in 2 working days. A support log can be sent from the PC with one click. | To build |
+| B-13 | **Same Tally data on every PC?** | If each PC has its own copy of the company (not one shared data folder), the books may differ between PCs. The agent compares the last voucher date / AlterID per PC and warns if two PCs disagree. To be confirmed at the visit. | To build |
 
 ### C. Cash book (staff visit)
 
@@ -164,7 +173,8 @@ Claude does **not** do the arithmetic or the matching; the code does, so every r
 
 | # | Item | Notes | Status |
 |---|---|---|---|
-| K-1 | **15-day report to Admin** | Per company: issues opened / closed; reasons marked Not OK; issues open over 2 weeks; suspense trend; cash count result; BRS old items; agent health (last pull, missing files) | To build |
+| K-1 | **15-day report to Admin and the reviewer** | Per company: issues opened / closed; reasons marked Not OK; issues open over 2 weeks; suspense trend; cash count result; BRS old items; agent health (last pull, missing files). Shown in the app and sent as a notification. | To build |
+| K-1a | **Push to staff** from the report | Admin or the reviewer ticks items in the report → **Push to staff** with an optional note and a target date. The staff member gets a notification; the items go to the top of the next visit list, marked "pushed". The report shows whether pushed items were done. | To build |
 | K-2 | Visit report | After each visit: what was checked, problems found, pending | To build |
 | K-3 | Observation report for MV | Every observation with voucher no., date, amount, the client's answer (SOP rule) | To build |
 | K-4 | SOP checklist screen | The 11 checklist items of the SOP, ticked automatically when the check is complete for the period | To build |
@@ -195,6 +205,17 @@ Found (by a check, or by staff on a visit)
 
 The app never contacts the client. The problem lists are for MVC staff to show or send.
 
+## 3A. Staff handover (every 6-8 months)
+
+Issues belong to the **client**, not to a person. When Admin changes the staff member for a client:
+
+- every open issue moves to the new person with its full history (what was found, asked, answered, reasons);
+- the app makes a **handover sheet**: open issues by section, oldest first; pending work (e.g. TDS months not
+  done); the client's contacts and habits noted by the old staff member; the last cash count and last visit;
+- the old staff member can add notes to the sheet before leaving; the new one marks it read;
+- for the first 2 visits the reviewer sees both names on the visit report;
+- the old staff member keeps read-only access for 30 days (Admin can switch it off earlier).
+
 ---
 
 ## 4. What MVC needs for the test
@@ -223,8 +244,8 @@ From MVC:
 
 ## 5. Open points for MV
 
-1. B-1: native Windows service (recommended) or the existing Chrome extension?
-2. Can Tally be set up as a server on one fixed PC at the client, or must the agent find whichever PC has it open?
-3. Weekly visit: the same staff member each week, or rotating? (Changes who "owns" an issue.)
-4. 15-day report: Admin only, or also the reviewer?
-5. Should Vijay Deshmukh ever see a report (through MV), or is everything internal to MVC?
+Decided 14-Dec-2026: native agent; Tally on any PC; same staff, changed every 6-8 months; 15-day report to
+Admin and reviewer with push to staff. Still open:
+
+1. Should Vijay Deshmukh ever see a report (through MV), or is everything internal to MVC?
+2. At the visit: does each PC keep its own copy of the Tally data, or do all open one shared data folder (B-13)?
