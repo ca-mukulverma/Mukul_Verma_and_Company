@@ -120,3 +120,24 @@ test("sync: same voucher from two PCs once, edits replace, date moves, sweep dro
   assert.ok(SY.validVoucher(v("a", "2026-11-02", 1)));
   assert.ok(!SY.validVoucher({ guid: "x", date: "02-11-2026", lines: [] }));
 });
+
+test("files: month from the name; Claude answer to findings; problem list for the accounts team", async () => {
+  const FI = await jiti.import(path.join(root, "src/lib/audit/files.ts"));
+  const CL = await jiti.import(path.join(root, "src/lib/audit/claude.ts"));
+  assert.equal(FI.guessMonth("SBI Nov 2026.xlsx"), "2026-11");
+  assert.equal(FI.guessMonth("GSTR2B_112026.json"), "2026-11");
+  assert.equal(FI.guessMonth("sales 2026-11.xlsx"), "2026-11");
+  assert.equal(FI.guessMonth("returns_11_2026.csv"), "2026-11");
+  assert.equal(FI.guessMonth("statement.xlsx", "2026-12-04T10:00:00Z"), "2026-11");
+  assert.equal(FI.safeName("SBI Current A/c"), "SBI Current A_c");
+  const m = { company: { name: "X" }, groups: [], ledgers: [{ name: "Security Deposit", parent: "Indirect Expenses", opening: 0 }], at: "" };
+  const ans = "```json\n" + JSON.stringify({ format: "mvc-audit-ledgers", points: [{ ledger: "Security Deposit", now: "Indirect Expenses", should: "Deposits (Asset)", why: "refundable" }, { ledger: "Made Up", now: "a", should: "b", why: "c" }] }) + "\n```";
+  const r = CL.ledgerAnswer(ans, m);
+  assert.equal(r.findings.length, 1, "a ledger Claude made up is dropped");
+  assert.match(CL.ledgerAnswer("hello", m).problem, /not Claude/);
+  const s = { ...S.defaultSettings("ADVANTAGE", "Advantage Marketing"), contacts: [{ name: "Manish" }] };
+  const issues = I.syncFindings([], [{ ...f("a"), voucher: "12", amount: 5000, date: "2026-11-02" }], run, null).issues;
+  const text = CL.queryList(issues, s, { by: "Ravi" });
+  assert.match(text, /^Manish ji/);
+  assert.match(text, /1\. a \(2026-11-02, Vch 12, Rs 5,000\)/);
+});

@@ -273,6 +273,8 @@ export async function alertMissingDeskReports(now = new Date()) {
     where: {
       active: true,
       expectReports: true,
+      // The Audit Agent sends no daily report: its health is on the Audit Desk and in the 15-day report
+      app: { not: "AUDIT_DESK" },
       createdAt: { lt: dayDate },
       reports: { none: { reportDate: dayDate } },
       OR: [{ lastAlertDate: null }, { lastAlertDate: { lt: dayDate } }],

@@ -192,3 +192,15 @@ export function partyOf(tree: Tree, v: Voucher) {
   if (v.party) return v.party;
   return v.lines.find((l) => tree.isParty(l.ledger))?.ledger ?? "";
 }
+
+/** Every ledger's balance at the end of a day (normalised name -> balance), in one pass. */
+export function allBalances(b: Books, day: string): Map<string, number> {
+  const fy = fyOf(day).from;
+  const bal = new Map<string, number>();
+  for (const l of b.masters.ledgers) bal.set(norm(l.name), l.opening ?? 0);
+  for (const v of b.vouchers) {
+    if (v.cancelled || v.optional || v.date < fy || v.date > day) continue;
+    for (const ln of v.lines) bal.set(norm(ln.ledger), r2((bal.get(norm(ln.ledger)) ?? 0) + ln.amount));
+  }
+  return bal;
+}

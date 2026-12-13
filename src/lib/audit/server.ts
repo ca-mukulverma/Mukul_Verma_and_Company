@@ -23,7 +23,7 @@ import { NextResponse } from "next/server";
 import { authOptions, getSessionUser } from "@/lib/auth";
 import { R2Conflict, listObjects, putObjectIf, r2Configured, readJson, readObject, writeJson } from "@/lib/r2";
 import { readStatement, type StatementLine, type SuspenseTrend } from "./bank";
-import { fyOf, monthsBetween, normName } from "./books";
+import { allBalances, fyOf, monthsBetween, normName } from "./books";
 import { mergeVouching, vouchingList } from "./cash";
 import { readHsn, readSales, type HsnRow, type SaleDoc } from "./gst-returns";
 import { parse2b, type B2bDoc } from "./gstr2b";
@@ -342,10 +342,7 @@ export async function runFor(code: string, s: AuditSettings, from: string, to: s
 export async function saveSnapshot(code: string, date: string) {
   const books = await loadBooks(code, date, date);
   if (!books) throw new Refused("No books from Tally yet.");
-  const bal = new Map<string, number>();
-  for (const l of books.masters.ledgers) bal.set(normName(l.name), l.opening);
-  for (const v of books.vouchers) if (v.date <= date) for (const ln of v.lines) bal.set(normName(ln.ledger), (bal.get(normName(ln.ledger)) ?? 0) + ln.amount);
-  const snap = snapshot(books.masters, date, bal);
+  const snap = snapshot(books.masters, date, allBalances(books, date));
   await writeJson(K.snapshot(code, date), snap, undefined);
   return snap;
 }
