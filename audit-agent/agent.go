@@ -1,0 +1,467 @@
+package main
+
+// The agent's work loop (docs/AUDIT_DESK.md "The Windows agent"):
+//   every few minutes  - is Tally open on this PC, with which companies? tell the website (heartbeat)
+//                      - send anything waiting in the queue
+//   when the website says so (something changed in Tally, "Pull now", first pull) or at the set pull times
+//                      - take the pull lock (only one PC pulls a company at a time), read Tally, send, give the lock back
+//   every 10 minutes   - upload new files from the drop folder
+// Reading Tally is done in small pieces (a month at a time) with pauses, and stops when Tally is slow, so the person
+// working in Tally does not notice.
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type ClientConf struct {
+	Key        string `json:"key"`        // the client's key from Control Centre (mvcd_...)
+	DropFolder string `json:"dropFolder"` // e.g. D:\MVC Audit\Advantage
+}
+
+type Config struct {
+	Server   string       `json:"server"` // https://mvcompany.vercel.app
+	TallyURL string       `json:"tallyUrl"`
+	PC       string       `json:"pc,omitempty"` // defaults to the computer name
+	Clients  []ClientConf `json:"clients"`
+}
+
+var (
+	confPC  string
+	version = "0.0.0" // set by build.sh
+)
+
+func pcName() string {
+	if confPC != "" {
+		return confPC
+	}
+	h, _ := os.Hostname()
+	if h == "" {
+		h = "PC"
+	}
+	return h
+}
+
+func LoadConfig(path string) (*Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var c Config
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, fmt.Errorf("%s is not valid: %w", path, err)
+	}
+	if c.TallyURL == "" {
+		c.TallyURL = "http://localhost:9000"
+	}
+	if c.Server == "" {
+		c.Server = "https://mvcompany.vercel.app"
+	}
+	confPC = c.PC
+	return &c, nil
+}
+
+// ---------------------------------------------------------------- per-client state kept on this PC
+
+type seenFile struct {
+	Size int64  `json:"size"`
+	Mod  int64  `json:"mod"`
+	SHA  string `json:"sha"`
+	Done bool   `json:"done"`
+}
+
+type LocalState struct {
+	LastSweep string              `json:"lastSweep"` // yyyy-mm-dd
+	LastTimed string              `json:"lastTimed"` // the last set-time pull: yyyy-mm-dd hh:mm
+	Files     map[string]seenFile `json:"files"`     // drop-folder path -> what was uploaded
+}
+
+type Agent struct {
+	Conf    *Config
+	Dir     string // %ProgramData%\MVC Audit Agent
+	Tally   *Tally
+	HTTP    *http.Client
+	Log     *log.Logger
+	Pause   time.Duration // between Tally requests during a pull
+	Now     func() time.Time
+	mu      sync.Mutex
+	clients []*clientRun
+}
+
+type clientRun struct {
+	conf  ClientConf
+	site  *Site
+	queue *Queue
+	hello *Hello
+	state LocalState
+	path  string
+}
+
+func NewAgent(c *Config, dir string, logger *log.Logger) *Agent {
+	a := &Agent{Conf: c, Dir: dir, Tally: NewTally(c.TallyURL), HTTP: &http.Client{Timeout: 2 * time.Minute}, Log: logger, Pause: 400 * time.Millisecond, Now: time.Now}
+	for i, cc := range c.Clients {
+		id := fmt.Sprintf("client%d", i+1)
+		cr := &clientRun{conf: cc, site: &Site{Base: c.Server, Key: cc.Key, Client: a.HTTP, Version: version},
+			queue: &Queue{Dir: filepath.Join(dir, "queue", id)}, path: filepath.Join(dir, "state-"+id+".json")}
+		if b, err := os.ReadFile(cr.path); err == nil {
+			_ = json.Unmarshal(b, &cr.state)
+		}
+		if cr.state.Files == nil {
+			cr.state.Files = map[string]seenFile{}
+		}
+		a.clients = append(a.clients, cr)
+	}
+	return a
+}
+
+func (a *Agent) logf(f string, v ...any) { a.Log.Printf(f, v...) }
+
+func (cr *clientRun) save() {
+	b, _ := json.MarshalIndent(cr.state, "", " ")
+	_ = os.WriteFile(cr.path+".tmp", b, 0o600)
+	_ = os.Rename(cr.path+".tmp", cr.path)
+}
+
+// Run loops until ctx ends.
+func (a *Agent) Run(ctx context.Context) {
+	a.logf("MVC Audit Agent %s started on %s (Tally %s, %d client(s))", version, pcName(), a.Conf.TallyURL, len(a.clients))
+	lastFiles := time.Time{}
+	for {
+		a.Tick(ctx, a.Now().Sub(lastFiles) >= 10*time.Minute)
+		if a.Now().Sub(lastFiles) >= 10*time.Minute {
+			lastFiles = a.Now()
+		}
+		every := 5 * time.Minute
+		for _, cr := range a.clients {
+			if cr.hello != nil && cr.hello.HeartbeatMinutes > 0 {
+				every = time.Duration(cr.hello.HeartbeatMinutes) * time.Minute
+			}
+		}
+		select {
+		case <-ctx.Done():
+			a.logf("stopping")
+			return
+		case <-time.After(every):
+		}
+	}
+}
+
+// Tick is one round: heartbeat, queue, pull if needed, files.
+func (a *Agent) Tick(ctx context.Context, files bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	up := a.Tally.Up(ctx)
+	var comps []CompanyInfo
+	var terr string
+	if up {
+		var err error
+		comps, err = a.Tally.Companies(ctx)
+		if err != nil {
+			terr = err.Error()
+		}
+	}
+	names := []string{}
+	for _, c := range comps {
+		names = append(names, c.Name)
+	}
+	for _, cr := range a.clients {
+		if cr.hello == nil {
+			h, err := cr.site.Hello(ctx)
+			if err != nil {
+				a.logf("hello: %v", err)
+				continue
+			}
+			cr.hello = h
+			a.makeFolders(cr)
+		}
+		cr.queue.Flush(ctx, cr.site, a.logf)
+		var mine *CompanyInfo
+		for i := range comps {
+			if strings.EqualFold(strings.TrimSpace(comps[i].Name), strings.TrimSpace(cr.hello.TallyCompany)) {
+				mine = &comps[i]
+			}
+		}
+		hb := map[string]any{"pc": pcName(), "version": version, "tally": up, "companies": names, "queue": cr.queue.Len()}
+		if terr != "" {
+			hb["error"] = terr
+		}
+		if mine != nil {
+			hb["altVchId"], hb["altMstId"], hb["dataPath"] = mine.AltVchID, mine.AltMstID, mine.DataPath
+		}
+		var ans struct {
+			Pull          bool  `json:"pull"`
+			PullNow       bool  `json:"pullNow"`
+			MastersChange bool  `json:"mastersChanged"`
+			LastAlterID   int64 `json:"lastAlterId"`
+			FullDone      bool  `json:"fullDone"`
+		}
+		if err := cr.site.Post(ctx, "heartbeat", hb, &ans); err != nil {
+			a.logf("%s heartbeat: %v", cr.hello.Name, err)
+		}
+		timed := a.timedPullDue(cr)
+		if mine != nil && (ans.Pull || timed) {
+			if err := a.Pull(ctx, cr, *mine, ans.LastAlterID, ans.FullDone); err != nil {
+				a.logf("%s pull: %v", cr.hello.Name, err)
+			} else if timed {
+				cr.state.LastTimed = a.Now().Format("2006-01-02 15:04")
+				cr.save()
+			}
+		}
+		if files {
+			a.ScanFolder(ctx, cr)
+		}
+	}
+}
+
+// One of the set pull times (13:30, 18:30) has passed today and no set-time pull was made since.
+func (a *Agent) timedPullDue(cr *clientRun) bool {
+	now := a.Now()
+	for _, t := range cr.hello.PullTimes {
+		at, err := time.ParseInLocation("2006-01-02 15:04", now.Format("2006-01-02")+" "+t, now.Location())
+		if err != nil || now.Before(at) {
+			continue
+		}
+		if cr.state.LastTimed < at.Format("2006-01-02 15:04") {
+			return true
+		}
+	}
+	return false
+}
+
+func monthRanges(from, to time.Time) [][2]time.Time {
+	var out [][2]time.Time
+	m := time.Date(from.Year(), from.Month(), 1, 0, 0, 0, 0, time.Local)
+	for !m.After(to) {
+		end := m.AddDate(0, 1, -1)
+		s := m
+		if s.Before(from) {
+			s = from
+		}
+		if end.After(to) {
+			end = to
+		}
+		out = append(out, [2]time.Time{s, end})
+		m = m.AddDate(0, 1, 0)
+	}
+	return out
+}
+
+func fyStart(t time.Time) time.Time {
+	y := t.Year()
+	if t.Month() < time.April {
+		y--
+	}
+	return time.Date(y, time.April, 1, 0, 0, 0, 0, time.Local)
+}
+
+// Pull reads the company and sends it. The first pull sends every month from the books' start (at most two
+// financial years back); later pulls send only vouchers changed since the last AlterID.
+func (a *Agent) Pull(ctx context.Context, cr *clientRun, c CompanyInfo, lastAlter int64, fullDone bool) error {
+	var lock struct {
+		Granted bool   `json:"granted"`
+		Holder  string `json:"holder"`
+	}
+	if err := cr.site.Post(ctx, "lock", map[string]any{"pc": pcName()}, &lock); err != nil {
+		return err
+	}
+	if !lock.Granted {
+		a.logf("%s: %s is pulling; this PC waits", cr.hello.Name, lock.Holder)
+		return nil
+	}
+	defer func() {
+		_ = cr.site.Post(context.Background(), "lock", map[string]any{"pc": pcName(), "release": true}, nil)
+	}()
+	start := a.Now()
+	m, err := a.Tally.Masters(ctx, c)
+	if err != nil {
+		return err
+	}
+	if err := cr.site.Send(ctx, cr.queue, "masters", map[string]any{"pc": pcName(), "masters": m, "altMstId": c.AltMstID}, nil); err != nil {
+		return err
+	}
+	now := a.Now()
+	first := fyStart(now).AddDate(-1, 0, 0) // this and the last financial year
+	if bf, err := time.ParseInLocation("2006-01-02", c.BooksFrom, time.Local); err == nil && bf.After(first) {
+		first = bf
+	}
+	sent := 0
+	if !fullDone || lastAlter == 0 {
+		ranges := monthRanges(first, now)
+		for i, r := range ranges {
+			if err := a.renewLock(ctx, cr); err != nil {
+				return err
+			}
+			vs, took, err := a.Tally.Vouchers(ctx, c.Name, m.vtypes, r[0], r[1], 0)
+			if err != nil {
+				return err
+			}
+			if err := a.sendVouchers(ctx, cr, c, vs, true, i == len(ranges)-1); err != nil {
+				return err
+			}
+			sent += len(vs)
+			if err := a.breathe(ctx, took); err != nil {
+				return err
+			}
+		}
+	} else {
+		vs, _, err := a.Tally.Vouchers(ctx, c.Name, m.vtypes, first, now, lastAlter)
+		if err != nil {
+			return err
+		}
+		if err := a.sendVouchers(ctx, cr, c, vs, false, false); err != nil {
+			return err
+		}
+		sent = len(vs)
+	}
+	// once a day: the GUIDs of this financial year's months, so vouchers deleted in Tally go on the website too
+	today := now.Format("2006-01-02")
+	if fullDone && cr.state.LastSweep != today {
+		for _, r := range monthRanges(fyStart(now), now) {
+			ids, err := a.Tally.GUIDs(ctx, c.Name, r[0], r[1])
+			if err != nil {
+				return err
+			}
+			if err := cr.site.Send(ctx, cr.queue, "sweep", map[string]any{"pc": pcName(), "month": r[0].Format("2006-01"), "guids": ids}, nil); err != nil {
+				return err
+			}
+			time.Sleep(a.Pause)
+		}
+		cr.state.LastSweep = today
+		cr.save()
+	}
+	a.logf("%s: pulled %d voucher(s) in %s", cr.hello.Name, sent, a.Now().Sub(start).Round(time.Second))
+	return nil
+}
+
+func (a *Agent) renewLock(ctx context.Context, cr *clientRun) error {
+	var lock struct {
+		Granted bool `json:"granted"`
+	}
+	if err := cr.site.Post(ctx, "lock", map[string]any{"pc": pcName()}, &lock); err != nil {
+		return err
+	}
+	if !lock.Granted {
+		return fmt.Errorf("lost the pull lock to another PC")
+	}
+	return nil
+}
+
+// Wait between requests; when Tally answered slowly someone is busy in it, so wait longer (plan B-4).
+func (a *Agent) breathe(ctx context.Context, took time.Duration) error {
+	wait := a.Pause
+	if took > a.Tally.Slow {
+		wait = 30 * time.Second
+		a.logf("Tally answered slowly (%s): waiting %s", took.Round(time.Second), wait)
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(wait):
+		return nil
+	}
+}
+
+// Vouchers go in parts of at most 1,500 so each request stays small.
+func (a *Agent) sendVouchers(ctx context.Context, cr *clientRun, c CompanyInfo, vs []Voucher, full, last bool) error {
+	const part = 1500
+	if vs == nil {
+		vs = []Voucher{} // "vouchers": [] rather than null
+	}
+	for i := 0; i < len(vs) || (i == 0 && last); i += part {
+		j := i + part
+		if j > len(vs) {
+			j = len(vs)
+		}
+		done := last && j == len(vs)
+		body := map[string]any{"pc": pcName(), "company": c.Name, "full": full, "vouchers": vs[i:j], "altVchId": c.AltVchID, "done": done}
+		if err := cr.site.Send(ctx, cr.queue, "vouchers", body, nil); err != nil {
+			return err
+		}
+		if len(vs) == 0 {
+			break
+		}
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------- the drop folder (plan B-7)
+
+func (a *Agent) makeFolders(cr *clientRun) {
+	if cr.conf.DropFolder == "" {
+		return
+	}
+	for _, f := range cr.hello.Folders {
+		_ = os.MkdirAll(filepath.Join(cr.conf.DropFolder, f), 0o755)
+	}
+	for _, b := range cr.hello.BankFolders {
+		_ = os.MkdirAll(filepath.Join(cr.conf.DropFolder, "Bank Statements", b), 0o755)
+	}
+}
+
+func fileSHA(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// ScanFolder uploads files that are new or changed. Files still being written (changed in the last minute) wait.
+func (a *Agent) ScanFolder(ctx context.Context, cr *clientRun) {
+	root := cr.conf.DropFolder
+	if root == "" {
+		return
+	}
+	n := 0
+	_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() || ctx.Err() != nil {
+			return nil
+		}
+		base := strings.ToLower(info.Name())
+		if strings.HasPrefix(base, "~$") || strings.HasPrefix(base, ".") || strings.HasSuffix(base, ".tmp") || info.Size() == 0 || info.Size() > 50<<20 {
+			return nil
+		}
+		if a.Now().Sub(info.ModTime()) < time.Minute {
+			return nil
+		}
+		prev, ok := cr.state.Files[p]
+		if ok && prev.Done && prev.Size == info.Size() && prev.Mod == info.ModTime().Unix() {
+			return nil
+		}
+		sha, err := fileSHA(p)
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, filepath.Dir(p))
+		uploaded, err := cr.site.Upload(ctx, p, filepath.ToSlash(rel), info.Size(), sha, info.ModTime())
+		if err != nil {
+			a.logf("%s: upload %s: %v", cr.hello.Name, info.Name(), err)
+			return nil
+		}
+		cr.state.Files[p] = seenFile{Size: info.Size(), Mod: info.ModTime().Unix(), SHA: sha, Done: true}
+		if uploaded {
+			n++
+		}
+		return nil
+	})
+	cr.save()
+	if n > 0 {
+		a.logf("%s: %d file(s) uploaded from the drop folder", cr.hello.Name, n)
+	}
+}
