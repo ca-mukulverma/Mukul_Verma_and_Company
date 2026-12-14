@@ -141,7 +141,11 @@ interface GhRelease {
   assets: GhAsset[];
 }
 
-const versionOfTag = (tag: string) => tag.replace(/^v/i, "");
+const prefixOf = (app: DeskApp) => DESK_APPS[app].tagPrefix ?? "v";
+/** "v1.2.0" -> "1.2.0" (or "audit-agent-v1.2.0" for the Audit Agent); null for another app's tag in the same repo. */
+export function versionOfTag(tag: string, prefix = "v") {
+  return tag.toLowerCase().startsWith(prefix.toLowerCase()) ? tag.slice(prefix.length) : null;
+}
 
 /** Releases of one app on GitHub that carry an installer, newest first (for the Updates screen). */
 export async function githubReleases(app: DeskApp) {
@@ -149,9 +153,9 @@ export async function githubReleases(app: DeskApp) {
   if (!r.ok) throw new GitHubError(`GitHub answered ${r.status} for ${repo(app)}: check that GITHUB_DESK_TOKEN can read it`);
   const list = (await r.json()) as GhRelease[];
   return list
-    .filter((x) => !x.draft)
+    .filter((x) => !x.draft && versionOfTag(x.tag_name, prefixOf(app)) !== null)
     .map((x) => {
-      const version = versionOfTag(x.tag_name);
+      const version = versionOfTag(x.tag_name, prefixOf(app))!;
       const asset = x.assets.find((a) => a.name === installerName(app, version));
       return {
         version,
@@ -191,9 +195,10 @@ async function sha256OfAsset(app: DeskApp, assetId: string) {
 
 /** The installer of a version on GitHub with its SHA-256 (from GitHub, or worked out here). */
 export async function findInstaller(app: DeskApp, version: string) {
-  const r = await gh(app, `/releases/tags/v${encodeURIComponent(version)}`);
+  const tag = `${prefixOf(app)}${version}`;
+  const r = await gh(app, `/releases/tags/${encodeURIComponent(tag)}`);
   if (r.status === 404)
-    throw new GitHubError(`There is no release v${version} of ${DESK_APPS[app].name} on GitHub. Build it first (Actions → Build installer).`);
+    throw new GitHubError(`There is no release ${tag} of ${DESK_APPS[app].name} on GitHub. Build it first${DESK_APPS[app].buildWorkflow ? " (Build new version, above)" : " (Actions → Build installer)"}.`);
   if (!r.ok) throw new GitHubError(`GitHub answered ${r.status} for ${repo(app)}: check that GITHUB_DESK_TOKEN can read it`);
   const rel = (await r.json()) as GhRelease;
   const name = installerName(app, version);
@@ -202,6 +207,26 @@ export async function findInstaller(app: DeskApp, version: string) {
   const fromGitHub = /^sha256:([0-9a-f]{64})$/i.exec(asset.digest ?? "")?.[1];
   const sha256 = (fromGitHub ?? (await sha256OfAsset(app, String(asset.id)))).toLowerCase();
   return { assetId: String(asset.id), assetName: asset.name, size: asset.size, sha256 };
+}
+
+/**
+ * Starts the app's build on GitHub Actions (Control Centre → Updates → Build). The workflow tests, builds the
+ * installer and makes the release <tagPrefix><version>; it then shows under "Built on GitHub", ready to publish.
+ * GITHUB_DESK_TOKEN needs "Actions: write" on the repository for this.
+ */
+export async function startBuild(app: DeskApp, version: string, notes: string) {
+  const wf = DESK_APPS[app].buildWorkflow;
+  if (!wf) throw new GitHubError(`${DESK_APPS[app].name} is built in its own repository (Actions → Build installer)`);
+  const ref = process.env.GITHUB_BUILD_REF || "master";
+  const r = await gh(app, `/actions/workflows/${encodeURIComponent(wf)}/dispatches`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ref, inputs: { version, notes: notes.slice(0, 500) } }),
+  });
+  if (r.status === 204) return;
+  if (r.status === 403 || r.status === 401) throw new GitHubError("GitHub refused: GITHUB_DESK_TOKEN needs \"Actions: write\" on the repository");
+  if (r.status === 404) throw new GitHubError(`GitHub has no workflow ${wf} on ${ref} yet (it arrives when this work is merged)`);
+  throw new GitHubError(`GitHub answered ${r.status} when starting the build`);
 }
 
 // ------------------------------------------------------------------ support files

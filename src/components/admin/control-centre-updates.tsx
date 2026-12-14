@@ -7,6 +7,7 @@ import { AlertTriangle, Download, ExternalLink, Loader2, Rocket, Trash2 } from "
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { apiErrorMessage } from "@/components/billing/bill-types";
@@ -59,13 +60,16 @@ export function UpdatesTab() {
   const [app, setApp] = useState("GUDAKESA_DESK");
   const [data, setData] = useState<{
     app: string;
-    apps: { id: string; name: string; repo: string }[];
+    apps: { id: string; name: string; repo: string; canBuild?: boolean }[];
     published: Published[];
     github: GithubRelease[];
     githubError: string | null;
     desks: DeskVersion[];
     codes: string[];
+    perPc?: Record<string, { pc: string; version: string; seen: string; lastUpdate?: { to: string; at: string; error?: string } | null }[]>;
+    latest?: string | null;
   } | null>(null);
+  const [build, setBuild] = useState({ version: "", notes: "" });
   const [form, setForm] = useState({ version: "", notes: "", mandatory: false, clients: [] as string[] });
   const [busy, setBusy] = useState(false);
 
@@ -102,8 +106,24 @@ export function UpdatesTab() {
     load();
   };
 
+  const startBuild = async () => {
+    if (!window.confirm(`Build ${appName} ${build.version} on GitHub now?`)) return;
+    setBusy(true);
+    try {
+      const r = await axios.put("/api/admin/desk/updates", { app, version: build.version, notes: build.notes });
+      toast.success(r.data.message);
+      setBuild({ version: "", notes: "" });
+    } catch (e) {
+      toast.error(apiErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!data) return <Loader2 className="h-5 w-5 animate-spin" />;
   const ready = data.github.filter((g) => g.installer);
+  const canBuild = !!data.apps.find((a) => a.id === app)?.canBuild;
+  const isAgent = app === "AUDIT_DESK";
 
   return (
     <div className="space-y-4">
@@ -124,14 +144,32 @@ export function UpdatesTab() {
         ))}
         <span className="text-muted-foreground">Installers from GitHub: {data.apps.find((a) => a.id === app)?.repo}</span>
       </div>
+      {canBuild && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Build a new version of {appName}</CardTitle>
+            <CardDescription>GitHub tests and builds it (about 3 minutes); it then appears under &quot;Built on GitHub&quot;, ready to publish.{data.latest ? ` Published now: ${data.latest}.` : ""}</CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 text-sm sm:grid-cols-3">
+            <Input placeholder="Version, e.g. 0.2.0" value={build.version} onChange={(e) => setBuild({ ...build, version: e.target.value })} />
+            <Input placeholder="What changed (optional)" value={build.notes} onChange={(e) => setBuild({ ...build, notes: e.target.value })} />
+            <Button disabled={busy || !build.version} onClick={startBuild}>Build</Button>
+          </CardContent>
+        </Card>
+      )}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <Rocket className="h-4 w-4" /> Publish a new version of {appName}
           </CardTitle>
           <CardDescription>
-            Pick a version GitHub has built. Its check-sum is filled in automatically. Clients&apos; PCs show
-            &quot;Update – Install&quot; at their next contact; nothing installs until someone there clicks it.
+            {isAgent ? (
+              <>Pick a version GitHub has built. Every PC of the clients installs it by itself within 5 minutes and restarts
+                (clients set to &quot;ask&quot; wait until MVC staff press Update now on the Audit Desk). Nothing is copied to any PC.</>
+            ) : (
+              <>Pick a version GitHub has built. Its check-sum is filled in automatically. Clients&apos; PCs show
+                &quot;Update – Install&quot; at their next contact; nothing installs until someone there clicks it.</>
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-3 text-sm">
@@ -232,15 +270,28 @@ export function UpdatesTab() {
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Version on each client&apos;s PC</CardTitle>
-            <CardDescription>From the latest daily report.</CardDescription>
+            <CardDescription>{isAgent ? "Every PC, from its heartbeat (every 5 minutes)." : "From the latest daily report."}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-1 text-sm">
             {data.desks.map((d) => (
-              <div key={d.code} className="flex justify-between gap-2">
-                <span>{d.name}</span>
-                <span className="text-muted-foreground">
-                  {d.appVersion ?? "–"} ({when(d.lastReportAt)})
-                </span>
+              <div key={d.code}>
+                <div className="flex justify-between gap-2">
+                  <span>{d.name}</span>
+                  {!isAgent && <span className="text-muted-foreground">{d.appVersion ?? "–"} ({when(d.lastReportAt)})</span>}
+                </div>
+                {isAgent && (data.perPc?.[d.code] ?? []).map((p) => {
+                  const behind = !!data.latest && p.version !== data.latest;
+                  return (
+                    <div key={p.pc} className="ml-3 flex flex-wrap justify-between gap-2 text-xs">
+                      <span>{p.pc}</span>
+                      <span className={behind ? "text-amber-600" : "text-green-700"}>
+                        {p.version || "–"} {behind ? `(not on ${data.latest} yet)` : "(latest)"} · seen {when(p.seen)}
+                        {p.lastUpdate?.error ? ` · update to ${p.lastUpdate.to} failed: ${p.lastUpdate.error}` : ""}
+                      </span>
+                    </div>
+                  );
+                })}
+                {isAgent && !(data.perPc?.[d.code] ?? []).length && <p className="ml-3 text-xs text-muted-foreground">No PC has the agent yet</p>}
               </div>
             ))}
           </CardContent>

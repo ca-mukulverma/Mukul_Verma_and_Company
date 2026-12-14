@@ -55,6 +55,8 @@ export const K = {
   snapshot: (c: string, date: string) => P(c) + `snapshots/${date}.json`,
   report: (c: string, to: string) => P(c) + `reports/${to}.json`,
   handover: (c: string, id: string) => P(c) + `handover/${id}.json`,
+  auto: (c: string) => P(c) + "runs/auto.json", // the last automatic run (new files / Tally changes)
+  imports: (c: string, sha: string) => P(c) + `import/${sha}.json.gz`, // a Tally export for testing (agent `export`)
 };
 
 export const CODE_RE = /^[A-Z0-9_-]{2,30}$/;

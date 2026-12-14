@@ -93,6 +93,11 @@ export interface AuditSettings {
   staff?: { id: string; name: string; since: string } | null; // who visits (handover, section 3A)
   former?: { id: string; name: string; until: string }[]; // earlier staff: read-only until this day
   reviewer?: { id: string; name: string } | null;
+  // The folder on the client's shared drive where their staff put the documents every day (bank statements, Marg
+  // files ...), as the PCs see it, e.g. \\ACCOUNTS-PC\MVC Audit\Advantage. The agent reads it; nothing is set on the PCs.
+  sharedFolder?: string;
+  // New agent versions: "auto" installs them by itself; "ask" waits until MVC staff press Update now on the desk
+  updates?: "auto" | "ask";
 }
 
 // ------------------------------------------------------------------ findings and issues

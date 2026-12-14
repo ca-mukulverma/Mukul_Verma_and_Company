@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import type { AuditSettings } from "@/lib/audit/types";
-import { call, todayIst } from "./api";
+import { call, sha256Hex, todayIst } from "./api";
 import type { Overview } from "./overview";
 
 const NUMBERS: [keyof AuditSettings, string][] = [
@@ -68,6 +68,16 @@ export function SettingsTab({ code, o, reload }: { code: string; o: Overview; re
             </label>
           </div>
           <label className="block space-y-1"><span className="text-xs text-muted-foreground">Other company in the group (code, for checks between the two)</span><Input disabled={!admin} value={s.partner ?? ""} onChange={(e) => set("partner", e.target.value.toUpperCase() || undefined)} /></label>
+          <label className="block space-y-1">
+            <span className="text-xs text-muted-foreground">Shared documents folder, as the client&apos;s PCs see it (their staff put bank statements, Marg files … here every day)</span>
+            <Input disabled={!admin} placeholder={"\\\\ACCOUNTS-PC\\MVC Audit\\" + s.name} value={s.sharedFolder ?? ""} onChange={(e) => set("sharedFolder", e.target.value)} />
+          </label>
+          <label className="block space-y-1"><span className="text-xs text-muted-foreground">New agent versions</span>
+            <select disabled={!admin} className="w-full rounded border bg-background px-2 py-2" value={s.updates ?? "auto"} onChange={(e) => set("updates", e.target.value as AuditSettings["updates"])}>
+              <option value="auto">Install by themselves (recommended)</option>
+              <option value="ask">Wait until MVC staff press Update now</option>
+            </select>
+          </label>
           <label className="block space-y-1"><span className="text-xs text-muted-foreground">Client&apos;s accounts team (name | phone | for), one per line – used only by MVC staff</span><Textarea disabled={!admin} rows={3} value={contacts} onChange={(e) => setContacts(e.target.value)} /></label>
         </CardContent>
       </Card>
@@ -101,6 +111,7 @@ export function SettingsTab({ code, o, reload }: { code: string; o: Overview; re
       )}
 
       <ClaudeReview code={code} canWrite={o.who.role !== "viewer"} />
+      {admin && <LoadExport code={code} reload={reload} />}
     </div>
   );
 }
@@ -140,6 +151,38 @@ function ClaudeReview({ code, canWrite }: { code: string; canWrite: boolean }) {
             <Button disabled={answer.length < 2} onClick={send}>Add Claude&apos;s points</Button>
           </>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// Testing on a copy (plan L-2): Admin loads a file made by `MVCAuditAgent.exe export` on a PC with the client's
+// Tally backup restored. It goes in exactly as the agent would have sent it.
+function LoadExport({ code, reload }: { code: string; reload: () => void }) {
+  const [busy, setBusy] = useState("");
+  async function load(f: File | undefined) {
+    if (!f) return;
+    if (!confirm(`Load ${f.name} as this client's books? Use it for testing on a copy, before the agent is installed.`)) return;
+    setBusy("Reading the file…");
+    const buf = await f.arrayBuffer();
+    const sha256 = await sha256Hex(buf);
+    const link = await call<{ url: string; contentType: string }>(code, "import", "POST", { sha256, size: f.size });
+    if (!link) return setBusy("");
+    setBusy("Uploading…");
+    const put = await fetch(link.url, { method: "PUT", headers: { "Content-Type": link.contentType }, body: buf }).catch(() => null);
+    if (!put?.ok) { setBusy(""); return toast.error("Upload failed – try again"); }
+    setBusy("Storing the books (can take a minute)…");
+    const r = await call<{ vouchers: number; ledgers: number; unreadable: number }>(code, "import", "POST", { sha256, size: f.size, go: true });
+    setBusy("");
+    if (r) { toast.success(`Loaded ${r.ledgers} ledgers and ${r.vouchers} vouchers${r.unreadable ? ` (${r.unreadable} not readable)` : ""}. Run the checks on the Overview.`); reload(); }
+  }
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-base">Load a Tally export (testing)</CardTitle></CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        <p className="text-muted-foreground">On a PC with the client&apos;s Tally backup open, run <code>MVCAuditAgent.exe export</code>. It saves one file per company on the Desktop. Choose it here.</p>
+        <input type="file" accept=".gz" disabled={!!busy} onChange={(e) => load(e.target.files?.[0])} />
+        {busy && <p className="text-muted-foreground">{busy}</p>}
       </CardContent>
     </Card>
   );

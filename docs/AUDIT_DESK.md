@@ -11,13 +11,16 @@ staff copy the problem list and give it to the accounts team themselves.
 
 | Part | Where | What it does |
 |---|---|---|
-| Windows agent | `audit-agent/` (Go) | On every PC at the client's office. Reads Tally **read-only** (export requests on port 9000 only) and the drop folder, and sends both to the website. |
-| Agent API | `src/app/api/audit/agent/[action]` | `hello`, `heartbeat`, `lock`, `masters`, `vouchers`, `sweep`, `file`, `file-done`. Key = the client's Control Centre key (app "Audit Agent"). |
+| Windows agent | `audit-agent/` (Go) | On every PC at the client's office. Reads Tally **read-only** (export requests on port 9000 only) and the shared documents folder, and sends both to the website. Updates itself. |
+| Agent API | `src/app/api/audit/agent/[action]` | `hello`, `heartbeat`, `lock`, `masters`, `vouchers`, `sweep`, `file`, `file-done`, `changed`. Key = the client's Control Centre key (app "Audit Agent"). |
+| Automatic checks | `src/lib/audit/auto.ts`, `auto-rules.ts` | After new documents or Tally entries: runs the checks and notifies the visit staff, the reviewer and Admin. |
+| Build | `.github/workflows/audit-agent.yml` | Builds the agent and makes the release `audit-agent-v<version>`; started from Control Centre → Updates. |
 | Check engine | `src/lib/audit/*.ts` | Pure functions: cash, bank / BRS / suspense, registers, GSTR-2B, GSTR-1 / HSN / Marg, RCM, TDS, ledgers, the two companies. Tests in `tests/audit/`. |
 | Storage | Cloudflare R2, `audit/<CODE>/…` | Books, files, issues, vouching lists, cash counts, visits, reports, handover sheets. Nothing in Neon (keeps it asleep). Redis keeps the agent heartbeats and the pull lock. |
 | Staff API | `src/app/api/audit/[code]/[section]` | Everything the screens do (list at the top of the file). |
 | Screens | `/dashboard/audit`, `/dashboard/audit/<CODE>` | Menu "Audit Desk" (Accounts group, shortcut g i). |
 | 15-day report | daily cron step `audit-15-day-reports` | Makes the report for each half-month and sends it to Admin and the reviewer. |
+| Daily catch-up | daily cron step `audit-auto-checks` | Runs the automatic checks for any client whose new data was not checked yet. |
 
 ## 2. Screens
 
@@ -50,20 +53,63 @@ snapshots; Admin changes settings and hands over. Earlier staff after a handover
 
 ## 3. Setting up a client
 
-1. **Control Centre** → add the client with the app **Audit Agent** (code e.g. `ADVANTAGE`, `RUDRA`). Copy the key.
+1. **Control Centre** → add the client with the app **Audit Agent** (code e.g. `ADVANTAGE`, `RUDRA`). Note the key.
 2. **Audit Desk** → **Set up**. The two SOP clients start with their kind, contacts and partner company.
-3. **Settings** tab: check the Tally company name (exactly as in Tally), GSTIN, limits, transport ledgers.
+3. **Settings** tab: the Tally company name (exactly as in Tally), GSTIN, limits, transport ledgers, and the
+   **shared documents folder** as the client's PCs see it, e.g. `\\ACCOUNTS-PC\MVC Audit\Advantage`. The agent
+   makes the sub-folders there (Bank Statements\<each bank>, GSTR-2B, Marg Sales, Final Sales, HSN Summary,
+   GSTR-1 Sheet, BRS, Vouchers, TDS Declarations, Other).
 4. Allot staff and the reviewer on the Audit Desk page.
-5. On **every** PC at the client's office (as administrator), with `MVCAuditAgent.exe` from Control Centre → Updates:
+5. Once, MVC makes `MVCAuditAgent.json` (the website and the keys of the client's companies, see
+   `audit-agent/README.md`) and puts it with `MVCAuditAgent.exe` (Control Centre → Updates → Built on GitHub) in
+   one folder, e.g. on the client's shared drive.
+6. On **every** PC at the client's office:
    - In Tally: F1 → Settings → Connectivity → acts as **Both**, port **9000**.
-   - `MVCAuditAgent.exe setup` (website, the key of each company, the drop folder of each company),
-     `MVCAuditAgent.exe status` (Tally seen?), `MVCAuditAgent.exe once` (one round now),
-     `MVCAuditAgent.exe install` (Windows service, starts with Windows).
-6. The first pull brings last year and this year month by month; the Overview shows "first full pull not
+   - Right-click `MVCAuditAgent.exe` → **Run as administrator**. It takes the settings file, copies itself to
+     Program Files, installs the Windows service and says "Connected: <client>". Nothing to type.
+7. The first pull brings last year and this year month by month; the Overview shows "first full pull not
    finished" until then. After that only changes come, plus one sweep a day for deleted vouchers.
 
-Building and publishing the agent: `audit-agent/README.md` (`./build.sh 0.1.0`, then publish the exe as a
-release asset of the agent repo, `GITHUB_AUDIT_AGENT_REPO`, default `ca-mukulverma/audit-agent`).
+### The shared documents folder
+
+The client's staff put the day's documents in the sub-folders (bank statements, Marg sales book, final sales,
+HSN summary, GSTR-1 sheet …). Every 10 minutes one PC (a lock makes it one at a time) uploads new or changed
+files; a file already sent is not sent again (SHA-256). Each PC reports whether it can open the folder; the
+Overview warns when none can.
+
+A Windows service cannot always open a network path. So on the PC that holds the shared folder, the agent finds
+the share's own local path (Windows' share list) and reads it there. Other PCs read it over the network when
+they can. The agent is on every PC, so the PC holding the share always reads it.
+
+### Automatic checks and who is told
+
+When a pull brings new Tally entries or files come in from the folder, the agent tells the desk (`changed`) and
+the desk runs every check for the financial year (April and May: also the last year). A daily job catches
+anything missed. New points, and points back again, go to the **visit staff, the reviewer and Admin** as a
+notification with the first five (high first) and a link to the visit list. A file that could not be read is
+told once, so the staff can ask the client's staff to put it again. The client is never messaged.
+
+### Updates
+
+1. Admin: Control Centre → Updates → **Audit Agent** → **Build a new version** (e.g. 0.2.0). GitHub tests and
+   builds it in about 3 minutes (`.github/workflows/audit-agent.yml`).
+2. **Publish** it (all clients, or chosen ones; "mandatory" if it must go everywhere).
+3. Every PC learns of it at its next heartbeat (5 minutes), downloads it with its key, checks the SHA-256,
+   replaces itself and restarts. A client set to **"Wait until MVC staff press Update now"** waits until a staff
+   member presses **Update now** on its Overview (mandatory versions do not wait).
+4. Control Centre → Updates shows **every PC's version** (green: latest, amber: not yet) and the reason of a
+   failed try; the client's Overview shows the same. A failed try is repeated every hour; the old program is
+   kept as `.old` and stays in place if anything goes wrong.
+
+One-time set-up for the Build button: `GITHUB_DESK_TOKEN` must be able to read releases **and** start Actions
+("Actions: write", "Contents: read") on this repository, and the workflow must be on `master` (it arrives when
+this work is merged). Without it, run the workflow from GitHub → Actions → Build Audit Agent → Run workflow.
+
+### Testing on a copy (before installing at the client)
+
+On a PC with the client's Tally backup restored and the company open: `MVCAuditAgent.exe export` (no internet,
+no key). It saves `<Company> - Tally export <date>.json.gz` on the Desktop for each company open. On the desk:
+client → **Settings** → **Load a Tally export** (Admin). Then **Run checks** on the Overview.
 
 ## 4. Not checked on real data yet
 
@@ -76,12 +122,15 @@ Built and tested on **made-up data only**. Before going live (plan L-1 to L-5):
   export must be tried.
 - **GSTR-2B JSON**: tried on the portal's documented layout, not on the clients' own files.
 - Speed on the slowest client PC (B-11) and the Windows / RAM of the PCs (visit question V-3).
+- The shared folder read by the Windows service on the client's network (workgroup or domain), and the
+  automatic update on a real Windows PC (the swap and the service restart are tested only on Linux here).
+- Loading a very large export: the import runs in one request (60 seconds on the website); a year of a busy
+  company may need splitting with `-from`.
 
 ## 5. Known limits
 
 - The agent waits when Tally answers slowly, but does not detect someone typing in Tally.
 - PDF bank statements and old `.xls` files are not read (save as `.xlsx` / CSV).
-- No installer wizard: set-up is the console `setup` command.
 - Logs stay on the PC (`%ProgramData%\MVC Audit Agent\agent.log`).
 - Voucher scans and transporter declarations are stored, not read.
 - The problem list is a template in Hinglish, not written by Claude.
@@ -89,7 +138,7 @@ Built and tested on **made-up data only**. Before going live (plan L-1 to L-5):
 ## 6. Tests
 
 ```bash
-node --test tests/audit/engine.test.mjs tests/audit/issues.test.mjs
+node --test tests/audit/engine.test.mjs tests/audit/issues.test.mjs tests/audit/auto.test.mjs
 ```
 
 ```bash
@@ -97,5 +146,7 @@ cd audit-agent && go test ./...
 ```
 
 The agent's tests run it against a fake Tally and a fake website: first full pull, changes only, daily sweep,
-another PC holding the lock, the website down (queue), the drop folder, UTF-16 answers from Tally, and that only
-export requests ever reach Tally.
+another PC holding the lock, the website down (queue), the documents folder (set on the desk, one PC at a time,
+reported when it cannot be opened), the share's local path, updates (a wrong SHA-256 refused and reported, the
+right one installed, never an older one), the export file, UTF-16 answers from Tally, and that only export
+requests ever reach Tally.

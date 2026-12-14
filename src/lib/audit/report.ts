@@ -57,7 +57,7 @@ export function missingFiles(files: FileEntry[], s: AuditSettings, ym: string, b
 // ------------------------------------------------------------------ the 15-day report
 
 export interface AgentHealth {
-  pcs: { pc: string; seen: string; tally: boolean; companies: string[]; dataPath?: string; version?: string; error?: string }[];
+  pcs: { pc: string; seen: string; tally: boolean; companies: string[]; dataPath?: string; version?: string; error?: string; folder?: { path: string; ok: boolean; error?: string } | null; lastUpdate?: { to: string; at: string; error?: string } | null }[];
   lastPull: string | null; // last successful pull of this company
   lastPullPc?: string;
 }

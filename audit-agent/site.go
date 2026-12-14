@@ -109,6 +109,7 @@ type Hello struct {
 	LastAlterID      int64    `json:"lastAlterId"`
 	FullDone         bool     `json:"fullDone"`
 	BooksFrom        string   `json:"booksFrom"`
+	DropFolder       string   `json:"dropFolder"` // the client's shared-drive documents folder, set on the desk
 }
 
 func (s *Site) Hello(ctx context.Context) (*Hello, error) {

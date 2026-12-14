@@ -26,8 +26,10 @@ import (
 )
 
 type ClientConf struct {
-	Key        string `json:"key"`        // the client's key from Control Centre (mvcd_...)
-	DropFolder string `json:"dropFolder"` // e.g. D:\MVC Audit\Advantage
+	Key string `json:"key"` // the client's key from Control Centre (mvcd_...)
+	// Only to override the website: the documents folder normally comes from the client's settings on the desk
+	// (the shared-drive folder the client's staff fill every day), so nothing is set on the PCs.
+	DropFolder string `json:"dropFolder,omitempty"`
 }
 
 type Config struct {
@@ -95,6 +97,10 @@ type Agent struct {
 	Log     *log.Logger
 	Pause   time.Duration // between Tally requests during a pull
 	Now     func() time.Time
+	Exe     string                   // the program to replace on update (default: this program)
+	MinSize int64                    // a download smaller than this is not a program
+	Restart func()                   // after an update: stop so Windows starts the new program
+	Shares  func() map[string]string // this PC's shared folders: share name -> local path (Windows)
 	mu      sync.Mutex
 	clients []*clientRun
 }
@@ -106,10 +112,15 @@ type clientRun struct {
 	hello *Hello
 	state LocalState
 	path  string
+	// set when Tally changes or files were sent: the website is told so it runs the checks
+	changed bool
+	// the documents folder as last seen from this PC (for the heartbeat)
+	folder map[string]any
 }
 
 func NewAgent(c *Config, dir string, logger *log.Logger) *Agent {
-	a := &Agent{Conf: c, Dir: dir, Tally: NewTally(c.TallyURL), HTTP: &http.Client{Timeout: 2 * time.Minute}, Log: logger, Pause: 400 * time.Millisecond, Now: time.Now}
+	a := &Agent{Conf: c, Dir: dir, Tally: NewTally(c.TallyURL), HTTP: &http.Client{Timeout: 2 * time.Minute}, Log: logger, Pause: 400 * time.Millisecond, Now: time.Now,
+		MinSize: 1 << 20, Restart: func() { os.Exit(3) }, Shares: localShares}
 	for i, cc := range c.Clients {
 		id := fmt.Sprintf("client%d", i+1)
 		cr := &clientRun{conf: cc, site: &Site{Base: c.Server, Key: cc.Key, Client: a.HTTP, Version: version},
@@ -175,6 +186,8 @@ func (a *Agent) Tick(ctx context.Context, files bool) {
 	for _, c := range comps {
 		names = append(names, c.Name)
 	}
+	var offer *UpdateOffer
+	var offerSite *Site
 	for _, cr := range a.clients {
 		if cr.hello == nil {
 			h, err := cr.site.Hello(ctx)
@@ -192,7 +205,10 @@ func (a *Agent) Tick(ctx context.Context, files bool) {
 				mine = &comps[i]
 			}
 		}
-		hb := map[string]any{"pc": pcName(), "version": version, "tally": up, "companies": names, "queue": cr.queue.Len()}
+		hb := map[string]any{"pc": pcName(), "version": version, "tally": up, "companies": names, "queue": cr.queue.Len(), "folder": cr.folder}
+		if u := a.loadUpdateStatus(); u != nil {
+			hb["lastUpdate"] = u
+		}
 		if terr != "" {
 			hb["error"] = terr
 		}
@@ -200,14 +216,24 @@ func (a *Agent) Tick(ctx context.Context, files bool) {
 			hb["altVchId"], hb["altMstId"], hb["dataPath"] = mine.AltVchID, mine.AltMstID, mine.DataPath
 		}
 		var ans struct {
-			Pull          bool  `json:"pull"`
-			PullNow       bool  `json:"pullNow"`
-			MastersChange bool  `json:"mastersChanged"`
-			LastAlterID   int64 `json:"lastAlterId"`
-			FullDone      bool  `json:"fullDone"`
+			Pull          bool         `json:"pull"`
+			PullNow       bool         `json:"pullNow"`
+			MastersChange bool         `json:"mastersChanged"`
+			LastAlterID   int64        `json:"lastAlterId"`
+			FullDone      bool         `json:"fullDone"`
+			DropFolder    string       `json:"dropFolder"`
+			Update        *UpdateOffer `json:"update"`
 		}
 		if err := cr.site.Post(ctx, "heartbeat", hb, &ans); err != nil {
 			a.logf("%s heartbeat: %v", cr.hello.Name, err)
+		} else {
+			if ans.DropFolder != cr.hello.DropFolder { // changed on the desk: use it from now on
+				cr.hello.DropFolder = ans.DropFolder
+				a.makeFolders(cr)
+			}
+			if ans.Update != nil && offer == nil {
+				offer, offerSite = ans.Update, cr.site
+			}
 		}
 		timed := a.timedPullDue(cr)
 		if mine != nil && (ans.Pull || timed) {
@@ -221,7 +247,56 @@ func (a *Agent) Tick(ctx context.Context, files bool) {
 		if files {
 			a.ScanFolder(ctx, cr)
 		}
+		if cr.changed {
+			var r struct {
+				Checks string `json:"checks"`
+			}
+			if err := cr.site.Post(ctx, "changed", map[string]any{"pc": pcName()}, &r); err == nil {
+				cr.changed = false
+				a.logf("%s: checks on the desk: %s", cr.hello.Name, r.Checks)
+			}
+		}
 	}
+	// last, when nothing is half done: a newer version published in Control Centre
+	a.maybeUpdate(ctx, offerSite, offer)
+}
+
+// The documents folder of a client as this PC reaches it: the settings file's own folder if set, else the
+// shared-drive folder from the desk. On the PC that holds the shared folder, its local path is used, because a
+// Windows service cannot always open the network path of its own PC's share.
+func (a *Agent) folderOf(cr *clientRun) string {
+	if cr.conf.DropFolder != "" {
+		return cr.conf.DropFolder
+	}
+	if cr.hello == nil || cr.hello.DropFolder == "" {
+		return ""
+	}
+	var shares map[string]string
+	if a.Shares != nil {
+		shares = a.Shares()
+	}
+	return resolveShare(cr.hello.DropFolder, pcName(), shares)
+}
+
+// resolveShare turns \\THISPC\Share\rest into the share's local folder + rest; any other path stays as it is.
+func resolveShare(p, host string, shares map[string]string) string {
+	if !strings.HasPrefix(p, `\\`) && !strings.HasPrefix(p, "//") {
+		return p
+	}
+	parts := strings.FieldsFunc(p, func(r rune) bool { return r == '\\' || r == '/' })
+	if len(parts) < 2 {
+		return p
+	}
+	h := strings.ToLower(parts[0])
+	if h != strings.ToLower(host) && h != "localhost" && h != "127.0.0.1" {
+		return p
+	}
+	for name, local := range shares {
+		if strings.EqualFold(name, parts[1]) && local != "" {
+			return filepath.Join(append([]string{local}, parts[2:]...)...)
+		}
+	}
+	return p
 }
 
 // One of the set pull times (13:30, 18:30) has passed today and no set-time pull was made since.
@@ -340,6 +415,9 @@ func (a *Agent) Pull(ctx context.Context, cr *clientRun, c CompanyInfo, lastAlte
 		cr.state.LastSweep = today
 		cr.save()
 	}
+	if sent > 0 {
+		cr.changed = true
+	}
 	a.logf("%s: pulled %d voucher(s) in %s", cr.hello.Name, sent, a.Now().Sub(start).Round(time.Second))
 	return nil
 }
@@ -398,14 +476,26 @@ func (a *Agent) sendVouchers(ctx context.Context, cr *clientRun, c CompanyInfo, 
 // ---------------------------------------------------------------- the drop folder (plan B-7)
 
 func (a *Agent) makeFolders(cr *clientRun) {
-	if cr.conf.DropFolder == "" {
+	root := a.folderOf(cr)
+	if root == "" {
+		cr.folder = nil
 		return
 	}
+	_ = os.MkdirAll(root, 0o755) // a new client's folder: made once (the shared drive itself must exist)
+	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
+		msg := "cannot open the folder"
+		if err != nil {
+			msg = err.Error()
+		}
+		cr.folder = map[string]any{"path": root, "ok": false, "error": msg}
+		return
+	}
+	cr.folder = map[string]any{"path": root, "ok": true}
 	for _, f := range cr.hello.Folders {
-		_ = os.MkdirAll(filepath.Join(cr.conf.DropFolder, f), 0o755)
+		_ = os.MkdirAll(filepath.Join(root, f), 0o755)
 	}
 	for _, b := range cr.hello.BankFolders {
-		_ = os.MkdirAll(filepath.Join(cr.conf.DropFolder, "Bank Statements", b), 0o755)
+		_ = os.MkdirAll(filepath.Join(root, "Bank Statements", b), 0o755)
 	}
 }
 
@@ -424,10 +514,21 @@ func fileSHA(path string) (string, error) {
 
 // ScanFolder uploads files that are new or changed. Files still being written (changed in the last minute) wait.
 func (a *Agent) ScanFolder(ctx context.Context, cr *clientRun) {
-	root := cr.conf.DropFolder
-	if root == "" {
+	a.makeFolders(cr) // also notes whether this PC can open the folder (shown on the desk)
+	root := a.folderOf(cr)
+	if root == "" || cr.folder == nil || cr.folder["ok"] != true {
 		return
 	}
+	// every PC that sees the shared folder could read it: one at a time
+	var lock struct {
+		Granted bool `json:"granted"`
+	}
+	if err := cr.site.Post(ctx, "lock", map[string]any{"pc": pcName(), "what": "files"}, &lock); err != nil || !lock.Granted {
+		return
+	}
+	defer func() {
+		_ = cr.site.Post(context.Background(), "lock", map[string]any{"pc": pcName(), "what": "files", "release": true}, nil)
+	}()
 	n := 0
 	_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() || ctx.Err() != nil {
@@ -462,6 +563,7 @@ func (a *Agent) ScanFolder(ctx context.Context, cr *clientRun) {
 	})
 	cr.save()
 	if n > 0 {
-		a.logf("%s: %d file(s) uploaded from the drop folder", cr.hello.Name, n)
+		cr.changed = true
+		a.logf("%s: %d file(s) uploaded from the documents folder", cr.hello.Name, n)
 	}
 }

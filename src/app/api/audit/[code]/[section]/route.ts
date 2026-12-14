@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { downloadUrl, readJson, uploadUrl, viewUrl, writeJson } from "@/lib/r2";
+import { gunzipSync } from "zlib";
+import { downloadUrl, readJson, readObject, uploadUrl, viewUrl, writeJson } from "@/lib/r2";
 import { redis } from "@/lib/redis";
-import { health } from "@/lib/audit/agent";
+import { approvedVersion, approveUpdate, health, latestAgent } from "@/lib/audit/agent";
+import { autoCheck, type AutoRun } from "@/lib/audit/auto";
+import { validVoucher } from "@/lib/audit/sync";
 import { allBalances, balanceOn, monthsBetween, r2, Tree } from "@/lib/audit/books";
 import { cashCountDifference, cashLedgers } from "@/lib/audit/cash";
 import { LEDGER_PROMPT, ledgerAnswer, ledgerRequest, queryList } from "@/lib/audit/claude";
@@ -13,7 +16,7 @@ import { lastWindow, makeReport, notifyPush, sendReport } from "@/lib/audit/noti
 import { CHECK_AREAS, withDefaults } from "@/lib/audit/settings";
 import {
   actOn, addCashCount, addFile, addIssue, bad, cashCounts, fileIndex, forClient, handovers, issuesOf, K, lastRun, loadBooks, makeVouching,
-  markVouch, read, vouchIssues, reportsOf, runFor, saveSnapshot, saveVisit, syncState, update, visitsOf, vouchingLists, vouchingOf,
+  markFullDone, markVouch, read, storeMasters, storeVouchers, vouchIssues, reportsOf, runFor, saveSnapshot, saveVisit, syncState, update, visitsOf, vouchingLists, vouchingOf,
 } from "@/lib/audit/server";
 import { AREAS, DENOMINATIONS, VOUCH_PROBLEMS, type Area, type AuditSettings, type CashCount, type Issue, type Masters, type Visit } from "@/lib/audit/types";
 
@@ -37,6 +40,8 @@ export const maxDuration = 60;
 //   snapshot  POST           keep the ledger snapshot for an audit date
 //   claude    GET / POST     the ledger-review file and prompt / Claude's answer
 //   query     POST           the problem list text for the client's accounts team (staff send it)
+//   update    POST           approve the newest agent version (clients on "ask"): every PC installs it
+//   import    POST           Admin: load a Tally export made with `MVCAuditAgent.exe export` (testing on a copy)
 
 type Ctx = { params: Promise<{ code: string; section: string }> };
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -71,6 +76,8 @@ export async function GET(req: NextRequest, ctx: Ctx) {
           }),
           lastRun: run ? { at: run.at, from: run.from, to: run.to, by: run.by, findings: run.findings.length, skipped: run.skipped, problems: run.problems } : null,
           lastVisit: visits[0] ?? null, lastCash: cash[0] ?? null,
+          updates: { mode: s.updates ?? "auto", latest: await latestAgent(code).catch(() => null), approved: await approvedVersion(code) },
+          auto: await read<AutoRun | null>(K.auto(code), null),
           areas: AREAS, checkAreas: CHECK_AREAS, problems: VOUCH_PROBLEMS, denominations: DENOMINATIONS, fileKinds: FILE_KINDS,
         });
       }
@@ -233,6 +240,33 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         }));
         return NextResponse.json({ sheet });
       }
+      case "update": {
+        const latest = await latestAgent(code).catch(() => null);
+        if (!latest) return bad("No agent version is published in Control Centre → Updates");
+        try { await approveUpdate(code, latest.version); } catch { return bad("Could not reach the agent queue (Redis)", 503); }
+        return NextResponse.json({ ok: true, version: latest.version, message: `Every PC installs version ${latest.version} at its next contact (within 5 minutes) and restarts by itself.` });
+      }
+      case "check": {
+        // the same automatic run the agent triggers, now (new points are notified)
+        return NextResponse.json({ ok: true, message: await autoCheck(code, { force: true }) });
+      }
+      case "import": {
+        if (who.role !== "admin") return bad("Only Admin loads a Tally export", 403);
+        const p = z.object({ sha256: z.string().regex(/^[a-f0-9]{64}$/), size: z.number().int().min(1).max(200 * 1024 * 1024), go: z.boolean().optional() }).safeParse(b);
+        if (!p.success) return bad("Choose the export file (.json.gz) made by MVCAuditAgent.exe export");
+        const key = K.imports(code, p.data.sha256);
+        if (!p.data.go) return NextResponse.json({ key, url: await uploadUrl(key, "application/gzip", false), contentType: "application/gzip" });
+        let x: { format?: string; company?: { name?: string }; masters?: Masters; vouchers?: unknown[]; altVchId?: number; altMstId?: number };
+        try { x = JSON.parse(gunzipSync(await readObject(key)).toString("utf-8")); } catch { return bad("The file is not an export of the Audit Agent"); }
+        if (x.format !== "mvc-audit-export" || !x.masters || !Array.isArray(x.vouchers)) return bad("The file is not an export of the Audit Agent");
+        const name = x.company?.name ?? x.masters.company?.name ?? "";
+        if (name.trim().toLowerCase() !== s.tallyCompany.trim().toLowerCase()) return bad(`This export is of "${name}"; this client's Tally company is "${s.tallyCompany}" (change it in Settings if that is right)`, 409);
+        const ok = x.vouchers.filter(validVoucher);
+        await storeMasters(code, { ...x.masters, at: new Date().toISOString() }, "export", { altMstId: x.altMstId });
+        for (let i = 0; i < ok.length; i += 3000) await storeVouchers(code, ok.slice(i, i + 3000), "export", { full: true });
+        await markFullDone(code, "export", x.altVchId);
+        return NextResponse.json({ ok: true, vouchers: ok.length, unreadable: x.vouchers.length - ok.length, ledgers: x.masters.ledgers.length });
+      }
       case "pull": {
         try { await redis.set(`audit:pullnow:${code}`, "1", "EX", 3600); } catch { return bad("Could not reach the agent queue (Redis)", 503); }
         return NextResponse.json({ ok: true, message: "The agent pulls at its next contact (within 5 minutes) on the PC where Tally has this company open." });
@@ -286,6 +320,10 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
         if (!b || typeof b !== "object") return bad("Bad settings");
         const next = withDefaults({ ...s, ...(b as Partial<AuditSettings>), code: s.code });
         if (next.gstin && !/^\d{2}[A-Z0-9]{13}$/.test(next.gstin)) return bad("GSTIN is not valid");
+        next.sharedFolder = next.sharedFolder?.trim() || undefined;
+        if (next.sharedFolder && (next.sharedFolder.length > 300 || !/^(\\\\[^\\/]+[\\/][^\\/]+|[A-Za-z]:[\\/])/.test(next.sharedFolder)))
+          return bad("Write the shared folder like \\\\ACCOUNTS-PC\\MVC Audit\\Advantage (or D:\\MVC Audit\\Advantage)");
+        if (next.updates !== "auto" && next.updates !== "ask") next.updates = "auto";
         await writeJson(K.settings(code), next, undefined);
         await update<{ code: string; name: string }[]>(K.clients, () => [], (list) => list.map((c) => (c.code === code ? { code, name: next.name } : c)));
         return NextResponse.json({ settings: next });

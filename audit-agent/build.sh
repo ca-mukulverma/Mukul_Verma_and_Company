@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Windows agent: ./build.sh 0.1.0  ->  dist/MVCAuditAgent_Setup_0.1.0.exe (+ its SHA-256)
-# Publish the file as a release asset of the agent repo (GITHUB_AUDIT_AGENT_REPO); Control Centre > Updates offers it.
+# Normally built by .github/workflows/audit-agent.yml (Control Centre > Updates > Build); this is the same by hand.
 set -euo pipefail
 cd "$(dirname "$0")"
 v="${1:?version, e.g. 0.1.0}"

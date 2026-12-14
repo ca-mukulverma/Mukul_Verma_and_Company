@@ -7,6 +7,11 @@
 //	MVCAuditAgent.exe once       one round now (heartbeat, pull if needed, files) and show what happened
 //	MVCAuditAgent.exe run        run in this window (for checking; the service does the same)
 //	MVCAuditAgent.exe status     Tally on this PC: open? companies?
+//	MVCAuditAgent.exe export     save the Tally company open on this PC to a file (testing on a copy; no internet)
+//
+// Installing with nothing to type: put MVCAuditAgent.exe and MVCAuditAgent.json (the settings: website and the
+// client keys, made once by MVC) in one folder, e.g. on the shared drive. On each PC run MVCAuditAgent.exe as
+// administrator: it takes the settings, copies itself to Program Files and installs the service.
 package main
 
 import (
@@ -62,12 +67,35 @@ func main() {
 		runService(dir, confPath)
 		return
 	}
+	if cmd == "" && setupFile() != "" {
+		cmd = "install" // double-clicked next to its settings file
+	}
 	switch cmd {
 	case "setup":
 		setup(confPath)
 	case "install":
-		must(installService())
-		fmt.Println("Installed and started: MVC Audit Agent. It runs by itself from now on, also after a restart.")
+		if f := setupFile(); f != "" {
+			if _, err := LoadConfig(f); err != nil {
+				must(err)
+			}
+			b, _ := os.ReadFile(f)
+			must(os.MkdirAll(dir, 0o700))
+			must(os.WriteFile(confPath, b, 0o600))
+			fmt.Println("Settings taken from", f)
+		}
+		c := loadOrExit(confPath)
+		checkKeys(c, dir)
+		err := installService()
+		if err != nil && err.Error() == "already installed" {
+			fmt.Println("Already installed on this PC: it updates by itself.")
+		} else {
+			must(err)
+			fmt.Println("Installed and started: MVC Audit Agent. It runs by itself from now on, also after a restart, and updates itself.")
+		}
+		if len(os.Args) < 2 { // double-clicked: keep the window open
+			fmt.Print("\nPress Enter to close.")
+			_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+		}
 	case "uninstall":
 		must(removeService())
 		fmt.Println("Removed.")
@@ -95,6 +123,8 @@ func main() {
 			return
 		}
 		a.Run(ctx)
+	case "export":
+		exportTally(os.Args[2:])
 	case "version":
 		fmt.Println(version)
 	default:
@@ -149,7 +179,7 @@ func setup(p string) {
 		}
 		fmt.Printf("\nCompany %d\n", i+1)
 		k := ask("  Key from Control Centre (mvcd_...)", old.Key)
-		f := ask("  Drop folder", firstNonEmpty(old.DropFolder, fmt.Sprintf(`D:\MVC Audit\Company %d`, i+1)))
+		f := ask("  Documents folder (leave empty: the shared folder set on the desk)", old.DropFolder)
 		cl = append(cl, ClientConf{Key: k, DropFolder: f})
 	}
 	c.Clients = cl
@@ -157,7 +187,24 @@ func setup(p string) {
 	must(os.MkdirAll(filepath.Dir(p), 0o700))
 	must(os.WriteFile(p, b, 0o600))
 	fmt.Println("\nSaved:", p)
-	a := NewAgent(c, filepath.Dir(p), openLog(filepath.Dir(p), true))
+	checkKeys(c, filepath.Dir(p))
+}
+
+// setupFile: MVCAuditAgent.json next to the program, if there is one.
+func setupFile() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	f := filepath.Join(filepath.Dir(exe), "MVCAuditAgent.json")
+	if _, err := os.Stat(f); err != nil {
+		return ""
+	}
+	return f
+}
+
+func checkKeys(c *Config, dir string) {
+	a := NewAgent(c, dir, openLog(dir, false))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	for _, cr := range a.clients {

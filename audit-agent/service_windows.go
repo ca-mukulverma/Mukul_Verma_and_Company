@@ -5,10 +5,14 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 )
@@ -47,7 +51,7 @@ func (s *service) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<
 				continue
 			}
 			a := NewAgent(c, s.dir, logger)
-			go checkUpdates(ctx, a)
+			go checkMandatory(ctx, a)
 			a.Run(ctx)
 		}
 	}()
@@ -74,10 +78,22 @@ func runService(dir, conf string) {
 	_ = svc.Run(serviceName, &service{dir: dir, conf: conf})
 }
 
+// The program is copied to Program Files first, so the service never depends on the Downloads folder and an
+// update can replace it there.
 func installService() error {
-	exe, err := os.Executable()
+	src, err := os.Executable()
 	if err != nil {
 		return err
+	}
+	dir := filepath.Join(os.Getenv("ProgramFiles"), "MVC Audit Agent")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("run this as administrator (%w)", err)
+	}
+	exe := filepath.Join(dir, "MVCAuditAgent.exe")
+	if !strings.EqualFold(filepath.Clean(src), filepath.Clean(exe)) {
+		if err := copyFile(src, exe); err != nil {
+			return fmt.Errorf("could not copy the program to %s: %w", dir, err)
+		}
 	}
 	m, err := mgr.Connect()
 	if err != nil {
@@ -117,4 +133,50 @@ func removeService() error {
 	_, _ = s.Control(svc.Stop)
 	time.Sleep(2 * time.Second)
 	return s.Delete()
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst + ".tmp")
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	return os.Rename(dst+".tmp", dst)
+}
+
+// localShares: the folders this PC shares on the network (share name -> local path), from the registry.
+func localShares() map[string]string {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\LanmanServer\Shares`, registry.QUERY_VALUE)
+	if err != nil {
+		return nil
+	}
+	defer k.Close()
+	names, err := k.ReadValueNames(0)
+	if err != nil {
+		return nil
+	}
+	out := map[string]string{}
+	for _, n := range names {
+		vals, _, err := k.GetStringsValue(n)
+		if err != nil {
+			continue
+		}
+		for _, v := range vals {
+			if strings.HasPrefix(strings.ToLower(v), "path=") {
+				out[n] = v[5:]
+			}
+		}
+	}
+	return out
 }

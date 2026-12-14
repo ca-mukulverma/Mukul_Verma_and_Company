@@ -13,6 +13,10 @@ export interface DeskAppInfo {
   installer: string; // file name start: <installer>_Setup_<version>.exe
   agent: string; // User-Agent the app sends: <agent>/<version>
   usedFor: string; // one line for the download page
+  // Release tags are <tagPrefix><version> (default "v"); an app built inside another repository uses its own prefix
+  tagPrefix?: string;
+  // GitHub Actions workflow file that builds a version; Control Centre → Updates can start it ("Build")
+  buildWorkflow?: string;
 }
 
 export const DESK_APPS: Record<DeskApp, DeskAppInfo> = {
@@ -37,10 +41,13 @@ export const DESK_APPS: Record<DeskApp, DeskAppInfo> = {
   AUDIT_DESK: {
     id: "AUDIT_DESK",
     name: "Audit Agent",
-    repo: () => process.env.GITHUB_AUDIT_AGENT_REPO || "ca-mukulverma/audit-agent",
+    // built from audit-agent/ in this repository by .github/workflows/audit-agent.yml (tags audit-agent-v1.2.0)
+    repo: () => process.env.GITHUB_AUDIT_AGENT_REPO || "ca-mukulverma/Mukul_Verma_and_Company",
     installer: "MVCAuditAgent",
     agent: "MVCAuditAgent",
-    usedFor: "internal audit: reads Tally (read-only) and the drop folder for MVC",
+    usedFor: "internal audit: reads Tally (read-only) and the shared documents folder for MVC",
+    tagPrefix: "audit-agent-v",
+    buildWorkflow: "audit-agent.yml",
   },
 };
 

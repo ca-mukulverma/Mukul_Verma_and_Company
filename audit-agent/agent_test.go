@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -106,6 +109,8 @@ type fakeSite struct {
 	down     bool
 	known    map[string]bool
 	store    *httptest.Server
+	shared   string       // the documents folder set on the desk (hello / heartbeat)
+	offer    *UpdateOffer // an update offered in the heartbeat
 }
 
 func (s *fakeSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -132,9 +137,9 @@ func (s *fakeSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch action {
 	case "hello":
-		json.NewEncoder(w).Encode(map[string]any{"code": "ADVANTAGE", "name": "Advantage Marketing", "tallyCompany": "Advantage Marketing", "folders": []string{"Bank Statements", "GSTR-2B", "Marg Sales"}, "bankFolders": []string{"SBI Current A_c"}, "pullTimes": []string{}, "heartbeatMinutes": 5})
+		json.NewEncoder(w).Encode(map[string]any{"code": "ADVANTAGE", "name": "Advantage Marketing", "tallyCompany": "Advantage Marketing", "folders": []string{"Bank Statements", "GSTR-2B", "Marg Sales"}, "bankFolders": []string{"SBI Current A_c"}, "pullTimes": []string{}, "heartbeatMinutes": 5, "dropFolder": s.shared})
 	case "heartbeat":
-		json.NewEncoder(w).Encode(map[string]any{"pull": true, "lastAlterId": s.lastAlt, "fullDone": s.fullDone})
+		json.NewEncoder(w).Encode(map[string]any{"pull": true, "lastAlterId": s.lastAlt, "fullDone": s.fullDone, "dropFolder": s.shared, "update": s.offer})
 	case "lock":
 		json.NewEncoder(w).Encode(map[string]any{"granted": s.lockFree || body["release"] == true, "holder": map[bool]string{true: "THIS", false: "OTHER-PC"}[s.lockFree]})
 	case "file":
@@ -184,6 +189,8 @@ func setupAgent(t *testing.T, ft *fakeTally, fs *fakeSite) (*Agent, string) {
 	confPC = "PC-1"
 	a := NewAgent(c, dir, log.New(io.Discard, "", 0))
 	a.Pause = time.Millisecond
+	a.Restart = func() {}
+	a.Shares = func() map[string]string { return nil }
 	a.Now = func() time.Time { return time.Date(2026, 12, 13, 15, 0, 0, 0, time.Local) }
 	return a, drop
 }
@@ -266,8 +273,8 @@ func TestFirstPullThenChanges(t *testing.T) {
 	if months != 2 || withVch != 2 || !done {
 		t.Fatalf("months %d vouchers %d done %v", months, withVch, done)
 	}
-	if acts[len(acts)-1] != "lock" {
-		t.Fatalf("the lock is given back at the end: %v", acts)
+	if acts[len(acts)-2] != "lock" || acts[len(acts)-1] != "changed" {
+		t.Fatalf("the lock is given back, then the desk is told to run the checks: %v", acts)
 	}
 	for _, c := range fs.calls {
 		if c.Action == "sweep" {
@@ -390,8 +397,10 @@ func TestDropFolderUpload(t *testing.T) {
 	fs.calls = nil
 	fs.mu.Unlock()
 	a.ScanFolder(ctx, a.clients[0])
-	if len(fs.actions()) != 0 {
-		t.Fatalf("unchanged file sent again: %v", fs.actions())
+	for _, x := range fs.actions() {
+		if x != "lock" { // the file lock is taken and given back; nothing is sent
+			t.Fatalf("unchanged file sent again: %v", fs.actions())
+		}
 	}
 }
 
@@ -404,5 +413,180 @@ func TestNewer(t *testing.T) {
 	}
 	if !bytes.Equal([]byte(decodeTally([]byte{0xff, 0xfe, 'A', 0, 'B', 0})), []byte("AB")) {
 		t.Fatal("utf16")
+	}
+}
+
+func TestSharedFolderFromTheDesk(t *testing.T) {
+	shared := filepath.Join(t.TempDir(), "Shared", "MVC Audit", "Advantage")
+	fs := &fakeSite{lockFree: true, shared: shared}
+	a, _ := setupAgent(t, &fakeTally{}, fs)
+	a.clients[0].conf.DropFolder = "" // nothing set on the PC
+	ctx := context.Background()
+	a.Tick(ctx, false)
+	if _, err := os.Stat(filepath.Join(shared, "Marg Sales")); err != nil {
+		t.Fatal("sub-folders made in the folder set on the desk")
+	}
+	p := filepath.Join(shared, "Marg Sales", "Marg sales Nov.xlsx")
+	os.WriteFile(p, []byte("marg"), 0o644)
+	old := time.Date(2026, 12, 13, 14, 0, 0, 0, time.Local)
+	os.Chtimes(p, old, old)
+	fs.mu.Lock()
+	fs.calls = nil
+	fs.mu.Unlock()
+	a.Tick(ctx, true)
+	var hbFolder map[string]any
+	got := map[string]int{}
+	for _, c := range fs.calls {
+		got[c.Action]++
+		if c.Action == "heartbeat" {
+			hbFolder, _ = c.Body["folder"].(map[string]any)
+		}
+		if c.Action == "lock" && c.Body["what"] == "files" && c.Body["release"] != true {
+			got["fileslock"]++
+		}
+	}
+	if got["file"] != 1 || got["file-done"] != 1 || got["fileslock"] != 1 || got["changed"] != 1 {
+		t.Fatalf("calls %v", got)
+	}
+	if hbFolder == nil || hbFolder["ok"] != true || hbFolder["path"] != shared {
+		t.Fatalf("the heartbeat says this PC can open the folder: %v", hbFolder)
+	}
+	// another PC is reading the folder: this one leaves it
+	fs.mu.Lock()
+	fs.calls, fs.lockFree = nil, false
+	fs.mu.Unlock()
+	os.WriteFile(filepath.Join(shared, "Marg Sales", "second.xlsx"), []byte("x"), 0o644)
+	os.Chtimes(filepath.Join(shared, "Marg Sales", "second.xlsx"), old, old)
+	a.ScanFolder(ctx, a.clients[0])
+	for _, x := range fs.actions() {
+		if x == "file" {
+			t.Fatal("must not read the folder while another PC does")
+		}
+	}
+	// a folder the PC cannot open is reported, not an error
+	fs.mu.Lock()
+	fs.shared = string(filepath.Separator) + filepath.Join("proc", "no-such", "x") // cannot be made
+	fs.calls = nil
+	fs.mu.Unlock()
+	a.Tick(ctx, false)
+	a.Tick(ctx, false)
+	for _, c := range fs.calls {
+		if c.Action == "heartbeat" {
+			hbFolder, _ = c.Body["folder"].(map[string]any)
+		}
+	}
+	if hbFolder == nil || hbFolder["ok"] != false || hbFolder["error"] == "" {
+		t.Fatalf("an unreadable folder is reported: %v", hbFolder)
+	}
+}
+
+func TestResolveShare(t *testing.T) {
+	shares := map[string]string{"Tally Data": `D:\Tally Data`, "Docs": `E:\Office`}
+	cases := []struct{ in, host, want string }{
+		{`\\ACCOUNTS-PC\Docs\MVC Audit\Advantage`, "accounts-pc", filepath.Join(`E:\Office`, "MVC Audit", "Advantage")},
+		{`\\ACCOUNTS-PC\Docs\MVC Audit`, "OTHER-PC", `\\ACCOUNTS-PC\Docs\MVC Audit`},
+		{`\\ACCOUNTS-PC\Missing\x`, "ACCOUNTS-PC", `\\ACCOUNTS-PC\Missing\x`},
+		{`D:\MVC Audit`, "ACCOUNTS-PC", `D:\MVC Audit`},
+	}
+	for _, c := range cases {
+		if got := resolveShare(c.in, c.host, shares); got != c.want {
+			t.Errorf("%s on %s: %s, want %s", c.in, c.host, got, c.want)
+		}
+	}
+}
+
+func TestUpdateFromTheHeartbeat(t *testing.T) {
+	newProgram := bytes.Repeat([]byte("NEW"), 400)
+	sum := sha256.Sum256(newProgram)
+	var downloads int
+	dl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer mvcd_testkey_0123456789abcdef" {
+			w.WriteHeader(401)
+			return
+		}
+		downloads++
+		w.Write(newProgram)
+	}))
+	defer dl.Close()
+	old := version
+	version = "1.0.0"
+	defer func() { version = old }()
+	fs := &fakeSite{lockFree: true}
+	a, _ := setupAgent(t, &fakeTally{}, fs)
+	exe := filepath.Join(t.TempDir(), "MVCAuditAgent.exe")
+	os.WriteFile(exe, []byte("OLD PROGRAM"), 0o755)
+	a.Exe, a.MinSize = exe, 100
+	restarted := 0
+	a.Restart = func() { restarted++ }
+	ctx := context.Background()
+
+	// a bad download (wrong SHA-256) is not installed, and the failure is reported in the next heartbeat
+	fs.offer = &UpdateOffer{Version: "1.1.0", URL: dl.URL + "/v", SHA256: strings.Repeat("0", 64)}
+	a.Tick(ctx, false)
+	if b, _ := os.ReadFile(exe); string(b) != "OLD PROGRAM" || restarted != 0 {
+		t.Fatal("a wrong download must not replace the program")
+	}
+	fs.mu.Lock()
+	fs.calls = nil
+	fs.mu.Unlock()
+	a.Tick(ctx, false)
+	if downloads != 1 {
+		t.Fatalf("a failed version waits an hour before trying again: %d downloads", downloads)
+	}
+	var lu map[string]any
+	for _, c := range fs.calls {
+		if c.Action == "heartbeat" {
+			lu, _ = c.Body["lastUpdate"].(map[string]any)
+		}
+	}
+	if lu == nil || lu["to"] != "1.1.0" || !strings.Contains(fmt.Sprint(lu["error"]), "SHA-256") {
+		t.Fatalf("the failure is reported: %v", lu)
+	}
+
+	// the right one: installed, old program kept aside, restart asked
+	fs.offer = &UpdateOffer{Version: "1.2.0", URL: dl.URL + "/v", SHA256: hex.EncodeToString(sum[:])}
+	a.Tick(ctx, false)
+	if b, _ := os.ReadFile(exe); !bytes.Equal(b, newProgram) || restarted != 1 {
+		t.Fatalf("installed and restarted: restarted=%d", restarted)
+	}
+	if b, _ := os.ReadFile(exe + ".old"); string(b) != "OLD PROGRAM" {
+		t.Fatal("the old program is kept as .old")
+	}
+	if u := a.loadUpdateStatus(); u == nil || u.To != "1.2.0" || u.Error != "" {
+		t.Fatalf("status %+v", u)
+	}
+	// no offer, or an older one: nothing happens
+	fs.offer = &UpdateOffer{Version: "0.9.0", URL: dl.URL + "/v", SHA256: hex.EncodeToString(sum[:])}
+	a.Tick(ctx, false)
+	if restarted != 1 {
+		t.Fatal("never goes back to an older version")
+	}
+}
+
+func TestExportFile(t *testing.T) {
+	srv := httptest.NewServer(&fakeTally{})
+	defer srv.Close()
+	tl := NewTally(srv.URL)
+	ctx := context.Background()
+	cs, err := tl.Companies(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	n, err := Export(ctx, tl, cs[0], time.Date(2026, 10, 1, 0, 0, 0, 0, time.Local), time.Date(2026, 12, 13, 0, 0, 0, 0, time.Local), &buf, func(string) {})
+	if err != nil || n != 2 {
+		t.Fatalf("export: %d %v", n, err)
+	}
+	zr, err := gzip.NewReader(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f map[string]any
+	if err := json.NewDecoder(zr).Decode(&f); err != nil {
+		t.Fatal(err)
+	}
+	m := f["masters"].(map[string]any)
+	if f["format"] != "mvc-audit-export" || len(f["vouchers"].([]any)) != 2 || len(m["ledgers"].([]any)) != 3 || f["company"].(map[string]any)["name"] != "Advantage Marketing" {
+		t.Fatalf("file %v", f["format"])
 	}
 }

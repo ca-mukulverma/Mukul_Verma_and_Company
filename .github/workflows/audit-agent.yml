@@ -1,0 +1,50 @@
+# Builds the Windows Audit Agent (audit-agent/) and makes the release audit-agent-v<version> with
+# MVCAuditAgent_Setup_<version>.exe. Started from the admin app (Control Centre → Updates → Audit Agent → Build)
+# or here (Run workflow). Publishing to clients is then one click in Control Centre (docs/AUDIT_DESK.md).
+name: Build Audit Agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, e.g. 0.2.0"
+        required: true
+      notes:
+        description: "What changed"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: audit-agent/go.mod
+      - name: Check the version
+        env:
+          V: ${{ inputs.version }}
+        run: echo "$V" | grep -Eq '^[0-9]{1,4}(\.[0-9]{1,4}){1,3}$' || { echo "Version must look like 1.2.0"; exit 1; }
+      - name: Test
+        working-directory: audit-agent
+        run: go vet ./... && GOOS=windows go vet ./... && go test ./...
+      - name: Build
+        working-directory: audit-agent
+        env:
+          V: ${{ inputs.version }}
+        run: |
+          mkdir -p dist
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$V" -o "dist/MVCAuditAgent_Setup_$V.exe" .
+          sha256sum "dist/MVCAuditAgent_Setup_$V.exe"
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          gh release create "audit-agent-v$V" "audit-agent/dist/MVCAuditAgent_Setup_$V.exe" \
+            --target "$GITHUB_SHA" --latest=false --title "Audit Agent $V" --notes "${NOTES:-Audit Agent $V}"

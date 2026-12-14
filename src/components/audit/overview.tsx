@@ -30,6 +30,8 @@ export interface Overview {
   problems: string[];
   denominations: number[];
   fileKinds: { id: string; name: string }[];
+  updates: { mode: "auto" | "ask"; latest: { version: string; notes: string; mandatory: boolean } | null; approved: string | null };
+  auto: { at: string; from: string; to: string; opened: number; reopened: number; closed: number; problems: string[] } | null;
 }
 
 const fyStart = (d: string) => (Number(d.slice(5, 7)) >= 4 ? d.slice(0, 4) : String(Number(d.slice(0, 4)) - 1)) + "-04-01";
@@ -49,12 +51,27 @@ export function OverviewTab({ code, o, reload, go }: { code: string; o: Overview
     toast.success(`Checks done: ${r.findings} point(s); ${r.opened} new, ${r.reopened} back again, ${r.closed} closed`);
     reload();
   }
+  async function approve() {
+    const r = await call<{ message: string }>(code, "update", "POST", {});
+    if (r) { toast.success(r.message); reload(); }
+  }
+  async function checkNow() {
+    setBusy(true);
+    const r = await call<{ message: string }>(code, "check", "POST", {});
+    setBusy(false);
+    if (r) { toast.success(`Checked: ${r.message}`); reload(); }
+  }
   async function pull() {
     const r = await call<{ message: string }>(code, "pull", "POST", {});
     if (r) toast.success(r.message);
   }
 
   const seen = o.agent.pcs.length ? o.agent.pcs.map((p) => p.seen).sort().pop()! : null;
+  const latest = o.updates.latest?.version ?? null;
+  const behind = latest ? o.agent.pcs.filter((p) => p.version && p.version !== latest) : [];
+  const recent = o.agent.pcs.filter((p) => Date.now() - new Date(p.seen).getTime() < 26 * 3600e3);
+  const folderSet = !!o.settings.sharedFolder;
+  const folderOk = recent.some((p) => p.folder?.ok);
   const stale = !seen || Date.now() - new Date(seen).getTime() > 26 * 3600e3;
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -83,13 +100,27 @@ export function OverviewTab({ code, o, reload, go }: { code: string; o: Overview
           <ul className="space-y-1">
             {o.agent.pcs.map((p) => (
               <li key={p.pc} className="rounded border p-2">
-                <span className="font-medium">{p.pc}</span> · seen {when(p.seen)} · Tally {p.tally ? "open" : "closed"}{p.version ? ` · v${p.version}` : ""}
+                <span className="font-medium">{p.pc}</span> · seen {when(p.seen)} · Tally {p.tally ? "open" : "closed"}
+                {p.version && <span className={latest && p.version !== latest ? " text-amber-600" : ""}> · v{p.version}{latest && p.version !== latest ? ` (latest ${latest})` : ""}</span>}
+                {p.lastUpdate?.error && p.version !== p.lastUpdate.to && <span className="block text-destructive">Update to {p.lastUpdate.to} failed: {p.lastUpdate.error} (tries again every hour)</span>}
+                {p.folder && <span className={`block text-xs ${p.folder.ok ? "text-muted-foreground" : "text-destructive"}`}>Documents folder: {p.folder.ok ? "opens" : `cannot open (${p.folder.error ?? "no access"})`}</span>}
                 {p.error && <span className="block text-destructive">{p.error}</span>}
               </li>
             ))}
             {!o.agent.pcs.length && <li className="text-muted-foreground">No PC has the agent yet (Control Centre → client key → MVCAuditAgent.exe setup).</li>}
           </ul>
-          {canWrite && <Button variant="outline" size="sm" onClick={pull}><RefreshCw className="mr-2 h-4 w-4" />Pull now</Button>}
+          {!folderSet && <p className="text-amber-600">The shared documents folder is not set yet (Settings).</p>}
+          {folderSet && recent.length > 0 && !folderOk && <p className="text-destructive"><AlertTriangle className="mr-1 inline h-4 w-4" />No PC can open the documents folder {o.settings.sharedFolder}: files the client puts there are not coming in.</p>}
+          {latest && behind.length > 0 && (
+            <p className="text-amber-600">
+              Version {latest} is published; {behind.length} PC(s) not on it yet.{" "}
+              {o.updates.mode === "ask" && !o.updates.latest?.mandatory && o.updates.approved !== latest ? "This client waits for your OK." : "They install it by themselves within minutes."}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {canWrite && <Button variant="outline" size="sm" onClick={pull}><RefreshCw className="mr-2 h-4 w-4" />Pull now</Button>}
+            {canWrite && latest && behind.length > 0 && o.updates.mode === "ask" && o.updates.approved !== latest && <Button size="sm" onClick={approve}>Update now to {latest}</Button>}
+          </div>
         </CardContent>
       </Card>
 
@@ -101,6 +132,11 @@ export function OverviewTab({ code, o, reload, go }: { code: string; o: Overview
             <label className="space-y-1"><span className="text-xs text-muted-foreground">To</span><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
             <Button onClick={run} disabled={busy || !canWrite}>{busy ? "Checking…" : "Run checks"}</Button>
           </div>
+          <p className="text-muted-foreground">
+            The desk also checks by itself whenever new documents or Tally entries come in, and tells the visit staff, the reviewer and Admin what is new.
+            {o.auto ? ` Last automatic check ${when(o.auto.at)}: ${o.auto.opened} new, ${o.auto.reopened} back, ${o.auto.closed} closed.` : " No automatic check yet."}
+            {canWrite && <Button variant="link" size="sm" className="h-auto p-0 pl-1" disabled={busy} onClick={checkNow}>Check now</Button>}
+          </p>
           {o.lastRun ? (
             <div className="space-y-1">
               <p className="text-muted-foreground">Last run {when(o.lastRun.at)} by {o.lastRun.by} for {day(o.lastRun.from)} – {day(o.lastRun.to)}: {o.lastRun.findings} point(s).</p>

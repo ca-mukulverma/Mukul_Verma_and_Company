@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { deskFromRequest } from "@/lib/desk";
 import { r2Configured, uploadUrl } from "@/lib/r2";
 import { redis } from "@/lib/redis";
-import { heartbeat, LOCK_SECONDS, PC_RE, releaseLock, takeLock } from "@/lib/audit/agent";
+import { approvedVersion, heartbeat, latestAgent, LOCK_SECONDS, PC_RE, releaseLock, syncClientVersion, takeLock, updateFor } from "@/lib/audit/agent";
+import { autoCheckSoon } from "@/lib/audit/auto";
 import { FILE_KINDS, kindOfFolder } from "@/lib/audit/report";
 import { addFile, fileIndex, K, markFullDone, read, settingsOf, storeMasters, storeSweep, storeVouchers, syncState } from "@/lib/audit/server";
 import { validVoucher } from "@/lib/audit/sync";
@@ -25,6 +26,10 @@ export const maxDuration = 60;
 //   POST sweep      all voucher GUIDs of a month, so deleted vouchers go here too
 //   POST file       a file in the drop folder: an upload link (or skip when the same file is already in)
 //   POST file-done  the file is uploaded: put it in the client's file list
+//   POST changed    the agent sent Tally changes or files: the desk runs the checks and tells MVC staff what is new
+//
+// The heartbeat also carries updates: a newer agent published in Control Centre is installed by each PC by itself
+// (or once MVC staff approved it, for clients set to "ask"), and each PC reports its version and the last try.
 
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status });
 const MAX = 8 * 1024 * 1024; // after unzipping
@@ -62,6 +67,7 @@ async function handle(request: NextRequest, action: string) {
     const st = await syncState(code);
     return NextResponse.json({
       code, name: s.name, tallyCompany: s.tallyCompany,
+      dropFolder: s.sharedFolder || null, // the shared-drive folder the client's staff fill every day
       folders: FILE_KINDS.map((k) => k.folder),
       bankFolders: banks.map(safeName),
       pullTimes: ["13:30", "18:30"], heartbeatMinutes: 5, lockSeconds: LOCK_SECONDS,
@@ -80,7 +86,12 @@ async function handle(request: NextRequest, action: string) {
     await heartbeat(code, {
       pc, version: String(b.version ?? "").slice(0, 20), tally: !!b.tally, port: Number(b.port) || undefined, companies,
       dataPath: b.dataPath ? String(b.dataPath).slice(0, 300) : undefined, queue: Number(b.queue) || 0, error: b.error ? String(b.error).slice(0, 300) : undefined,
+      folder: b.folder && typeof b.folder === "object" ? (() => { const f = b.folder as Record<string, unknown>; return { path: String(f.path ?? "").slice(0, 300), ok: !!f.ok, error: f.error ? String(f.error).slice(0, 300) : undefined }; })() : null,
+      lastUpdate: b.lastUpdate && typeof b.lastUpdate === "object" ? (() => { const u = b.lastUpdate as Record<string, unknown>; return { to: String(u.to ?? "").slice(0, 20), at: String(u.at ?? "").slice(0, 40), error: u.error ? String(u.error).slice(0, 300) : undefined }; })() : null,
     });
+    await syncClientVersion(code);
+    const [latest, approved] = await Promise.all([latestAgent(code).catch(() => null), approvedVersion(code)]);
+    const update = updateFor(String(b.version ?? ""), latest, s, approved);
     const st = await syncState(code);
     let pullNow = false;
     try {
@@ -89,16 +100,27 @@ async function handle(request: NextRequest, action: string) {
     const open = companies.some((c) => normName(c) === normName(s.tallyCompany));
     const changed = b.altVchId !== undefined && Number(b.altVchId) !== st.altVchId;
     const mChanged = b.altMstId !== undefined && Number(b.altMstId) !== st.altMstId;
-    return NextResponse.json({ companyOpen: open, pull: open && (pullNow || !st.fullDone || changed || mChanged), pullNow, mastersChanged: mChanged, lastAlterId: st.lastAlterId, fullDone: st.fullDone });
+    return NextResponse.json({ companyOpen: open, pull: open && (pullNow || !st.fullDone || changed || mChanged), pullNow, mastersChanged: mChanged, lastAlterId: st.lastAlterId, fullDone: st.fullDone, dropFolder: s.sharedFolder || null, update });
   }
 
   if (action === "lock") {
+    const what = b.what === "files" ? "files" : "pull";
     if (b.release) {
-      await releaseLock(code, pc);
-      try { await redis.del(`audit:pullnow:${code}`); } catch { /* optional */ }
+      await releaseLock(code, pc, what);
+      if (what === "pull") {
+        try { await redis.del(`audit:pullnow:${code}`); } catch { /* optional */ }
+      }
       return NextResponse.json({ ok: true });
     }
-    return NextResponse.json(await takeLock(code, pc));
+    return NextResponse.json(await takeLock(code, pc, what));
+  }
+
+  if (action === "changed") {
+    try {
+      return NextResponse.json({ ok: true, checks: await autoCheckSoon(code) });
+    } catch (e) {
+      return NextResponse.json({ ok: false, checks: (e as Error).message }); // the daily job tries again
+    }
   }
 
   if (action === "masters") {

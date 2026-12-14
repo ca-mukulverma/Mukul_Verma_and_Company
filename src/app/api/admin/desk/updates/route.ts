@@ -3,7 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { CODE_RE } from "@/lib/desk";
 import { bad, onlyAdmin, requireDeskAdmin } from "@/lib/desk-admin";
 import { asDeskApp, DESK_APP_IDS, DESK_APPS } from "@/lib/desk-apps";
-import { findInstaller, GitHubError, githubConfigured, githubReleases, releasesChanged, VERSION_RE } from "@/lib/desk-updates";
+import { compareVersions, findInstaller, GitHubError, githubConfigured, githubReleases, releasesChanged, startBuild, VERSION_RE } from "@/lib/desk-updates";
+import { pcs } from "@/lib/audit/agent";
 
 export const dynamic = "force-dynamic";
 
@@ -28,11 +29,32 @@ export async function GET(request: NextRequest) {
       githubError = e instanceof GitHubError ? e.message : "GitHub not reachable just now";
     }
   }
+  // The Audit Agent runs on every PC of a client: each PC's version and its last update try (from its heartbeats)
+  const perPc: Record<string, { pc: string; version: string; seen: string; lastUpdate?: { to: string; at: string; error?: string } | null }[]> = {};
+  if (app === "AUDIT_DESK") {
+    for (const d of desks) perPc[d.code] = (await pcs(d.code)).map((p) => ({ pc: p.pc, version: p.version, seen: p.seen, lastUpdate: p.lastUpdate ?? null }));
+  }
+  const live = published.filter((p) => !p.withdrawn).map((p) => p.version).sort(compareVersions).pop() ?? null;
   return NextResponse.json({
     app,
-    apps: DESK_APP_IDS.map((id) => ({ id, name: DESK_APPS[id].name, repo: DESK_APPS[id].repo() })),
-    published, github, githubError, desks, codes: desks.map((d) => d.code),
+    apps: DESK_APP_IDS.map((id) => ({ id, name: DESK_APPS[id].name, repo: DESK_APPS[id].repo(), canBuild: !!DESK_APPS[id].buildWorkflow })),
+    published, github, githubError, desks, codes: desks.map((d) => d.code), perPc, latest: live,
   });
+}
+
+// PUT /api/admin/desk/updates – start building { app, version, notes? } on GitHub (apps with a build workflow)
+export async function PUT(request: NextRequest) {
+  if (!(await requireDeskAdmin())) return onlyAdmin();
+  const b = await request.json().catch(() => ({}));
+  const app = asDeskApp(b.app);
+  const version = String(b.version ?? "").trim().replace(/^v/i, "");
+  if (!VERSION_RE.test(version)) return bad("Choose a version like 1.2.0");
+  try {
+    await startBuild(app, version, String(b.notes ?? ""));
+  } catch (e) {
+    return bad(e instanceof GitHubError ? e.message : "GitHub not reachable just now; try again");
+  }
+  return NextResponse.json({ ok: true, message: `Building ${DESK_APPS[app].name} ${version} on GitHub (about 3 minutes). Then publish it below.` });
 }
 
 // POST /api/admin/desk/updates – publish { app, version, notes?, mandatory?, clientCodes? }.
