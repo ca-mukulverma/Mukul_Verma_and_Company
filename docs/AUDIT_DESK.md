@@ -40,13 +40,32 @@ staff copy the problem list and give it to the accounts team themselves.
   and sent in batches, so a weak signal loses nothing. A problem goes on the visit list; marking it Seen later closes it.
 - **Cash count**: notes and coins, who was present, photo; compared with Tally's cash at the last pull. A
   difference over ₹1 goes on the visit list as high.
-- **Workings**: the last run's BRS per bank, suspense ageing and trend, purchase register vs GSTR-2B, TDS by month
-  and by bill, RCM on transport, the two companies' accounts.
+- **GST** (a return month at a time, monthly filer; section 3A):
+  - the GSTR-2B follow-up lists, cleared by themselves;
+  - the 3B working;
+  - RCM;
+  - the GSTR-1 working from today's Marg (else Tally);
+  - the filed GSTR-1 against Marg;
+  - Marg's back-dated changes;
+  - mail of 2B bills to the client's staff.
+- **Parties**: the debtors and creditors review, with **Check now** (section 3B).
+- **Workings**: the last run's:
+  - BRS per bank, and suspense ageing and trend;
+  - purchase register vs GSTR-2B;
+  - TDS by month and by bill;
+  - RCM;
+  - the two companies ledger pair by ledger pair;
+  - purchases against sales month by month.
 - **Files**: upload (GSTR-2B JSON, statements, Marg exports …), fix the month / kind / bank of a file.
 - **Reports**: the 15-day reports; the reviewer can make one now and send it.
 - **Handover**: Admin hands the client to new staff; open points move; the earlier person reads for 30 days.
-- **Settings**: client settings (Admin), ledger snapshot, and the ledger review with Claude (download file +
-  prompt, paste Claude's answer: each point goes on the visit list).
+- **Settings** (Admin edits):
+  - client settings, including contacts with email (name | phone | email | for);
+  - **Materiality**: suggested from the books, and Admin's own figure for any area;
+  - **RCM ledgers**;
+  - ledger snapshot;
+  - the ledger review with Claude: download the file and prompt, paste Claude's answer, and each point goes on the
+    visit list. Every 10 days a reminder asks for it.
 
 Who can do what: Staff mark and add; the reviewer and Admin also judge reasons, push, close, make reports and
 snapshots; Admin changes settings and hands over. Earlier staff after a handover read only.
@@ -129,6 +148,117 @@ On a PC with the client's Tally backup restored and the company open: `MVCAuditA
 no key). It saves `<Company> - Tally export <date>.json.gz` on the Desktop for each company open. On the desk:
 client → **Settings** → **Load a Tally export** (Admin). Then **Run checks** on the Overview.
 
+## 3A. GST (monthly filers)
+
+**GSTR-2B follow-up**
+- MVC loads each month's 2B JSON (Files → GSTR-2B). On the 14th a reminder asks for it.
+- On day one, load every month of the year so far; the lists cover them all.
+- Two lists come out:
+  - **In 2B, not in books**: a bill to enter.
+  - **In books, not in 2B**: the supplier has to file. A bill dated after the last 2B loaded is left out.
+- **Every day, and after every pull**, both lists are matched again against Tally.
+  - A bill entered on the 15th is marked **cleared on the 15th**, with "entered in Tally: voucher … of …" (or
+    "appeared in the 2B of …").
+  - Cleared bills stay on the list for two months, then drop off.
+  - Open ones stay on the visit list; older than 30 days, they become high.
+- **Mail**: tick bills, tick the client's staff (contacts with an email) and press **Send**.
+  - It goes from the firm's existing Gmail (`EMAIL_USER`) as **"Audit - Mukul Verma"**.
+  - Each bill keeps when it was mailed, and the desk keeps who sent what to whom.
+  - Nothing goes to the client unless MVC staff press Send.
+
+**GSTR-3B working**
+- Output tax from Tally's sales less credit notes.
+- Input tax:
+  - the month's 2B for bills that are in the books;
+  - plus earlier 2B bills entered this month (cleared);
+  - bills in 2B but not in the books are **held back**.
+- RCM is paid in cash and taken back as credit.
+- Set-off in the GST order:
+  - IGST credit to IGST, then CGST, then SGST;
+  - CGST credit to CGST, then IGST;
+  - SGST credit to SGST, then IGST.
+
+**RCM**
+- Only on the ledgers chosen in Settings. The GST tab suggests them from the books' names (transport, rent,
+  godown, advocate, legal); Admin confirms.
+- The rules:
+  - transport (5%): unless the transporter's bill (with GST) is in 2B;
+  - rent (18%): when the landlord has no GSTIN;
+  - advocate (18%): always.
+- When the 3B is filed, the reviewer presses **close the month**: its entries are taken. Anything of that month
+  entered or changed later comes in the next month's RCM, marked **late**.
+
+**GSTR-1**
+- The working (B2B, B2C small by rate, credit notes, document series) comes from **today's Marg sales book**.
+  "Latest" means a file from today or yesterday.
+- When Marg is not latest, it comes from Tally, with a warning to get today's file. On the 8th a reminder asks for
+  it.
+- After filing, load the GSTR-1 JSON from the portal (Files → GSTR-1 filed (JSON)). It is compared with Marg bill
+  by bill (B2B, credit notes) and in total (B2C). Every difference is a point.
+
+**Marg's back-dated changes**
+- Every Marg sales book that comes in is compared with the one before. Bills of earlier dates **added, changed or
+  removed** become high points, and the visit staff, reviewer and Admin are told.
+- The client's staff then correct Tally, and the GSTR-1 if it is filed.
+- Ways to get Marg's data without the daily export: section 5.
+
+## 3B. Debtors and creditors (Parties tab)
+
+Runs by itself on the 1st of every month; **Check now** runs it any time. For every party ledger of the year:
+- **only the opening balance**: no billing, no money;
+- **money moves but no billing**;
+- **billed but not paid for over 90 days**;
+- **dues older than 180 days**, worked out bill by bill with the oldest settled first;
+- **balance on the wrong side**;
+- **balance above overall materiality** (get a confirmation);
+- **loans or advances kept among parties**;
+- **the same party in more than one ledger** (same GSTIN, or the same name without HO / BR / brand prefixes);
+- **dead ledgers**.
+
+The points, except dead ledgers and duplicates, go on the visit list for Admin and the checker. The whole list
+downloads as CSV.
+
+## 3C. Materiality
+
+Worked out from the books each time:
+- **turnover**: last full year's sales, else this year's so far made up to twelve months;
+- **overall**: 0.5% of turnover;
+- **working level**: 75% of overall;
+- **a single entry worth looking at**: 5% of overall.
+
+The areas follow from these: cash, bank, expenses, debtors, creditors, GST, journals, and the Claude file. Admin
+can set any area in Settings. A figure Admin set stays; a blank area follows the books.
+
+## 3D. Reminders (daily job, to the visit staff, reviewer and Admin)
+
+| Day | Reminder |
+|---|---|
+| 8th | GSTR-1 working (ask for today's Marg) |
+| 14th | load the 2B |
+| 17th | 3B working |
+| 1st, 11th, 21st | give the data to Claude |
+| 1st | parties review is in |
+
+The same job re-matches the 2B lists every day.
+
+## 3E. Checks added after the first real books
+
+- Cash loans of ₹20,000 or more, taken (269SS) or repaid (269T).
+- 40A(3) per payee per day (several vouchers to one supplier on one day).
+- Purchases ÷ sales by month against last year's ratio.
+- The two group companies matched **ledger pair by ledger pair**.
+  - Pairs are found by equal and opposite opening balances, then by brand words (KAL ↔ KERLA, SANDU, MW …).
+    Admin can fix pairs in the settings file.
+  - Each pair checks that the balances cancel out and that each side's bills are in the other's books.
+- **The books agree with Tally**: every ledger's balance worked out from the vouchers received is compared with
+  Tally's own closing. Ledgers that differ mean entries are missing on the desk.
+- Fixes from real data:
+  - **Tally's ledger opening is at the start of the current year**; earlier years run backwards from it.
+  - "Primary" is Tally's top of the group tree, not a group.
+  - Discounts given after tax on purchase bills are neither taxable value nor taxed.
+  - Bills with two rates are checked rate ledger by rate ledger.
+  - Renamed built-in voucher types ("Receipt BR") are read by their built-in name (agent 0.1.3).
+
 ## 4. Not checked on real data yet
 
 Built and tested on **made-up data only**. Before going live (plan L-1 to L-5):
@@ -146,6 +276,14 @@ Built and tested on **made-up data only**. Before going live (plan L-1 to L-5):
   company may need splitting with `-from`.
 
 ## 5. Known limits
+
+**Marg's data.** Marg has no port like Tally's 9000. Today it comes from the daily export the client's staff put in
+the shared folder. Ways to make it automatic, to be tried on the visit:
+- Marg's own "export to Tally" (XML), scheduled if their version allows;
+- reading Marg's data folder or its backup read-only (older Marg versions keep FoxPro tables);
+- Marg's partner API, through the dealer.
+Each needs the client's Marg version and one copy of the data folder or backup.
+
 
 - The agent waits when Tally answers slowly, but does not detect someone typing in Tally.
 - PDF bank statements and old `.xls` files are not read (save as `.xlsx` / CSV).

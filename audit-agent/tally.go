@@ -353,20 +353,27 @@ func (t *Tally) Masters(ctx context.Context, c CompanyInfo) (*Masters, error) {
 		m.Ledgers = append(m.Ledgers, Ledger{Name: n, Parent: x.Val("PARENT"), Opening: -num(x.Val("OPENINGBALANCE")), Closing: -num(x.Val("CLOSINGBALANCE")),
 			GSTIN: gst, PAN: strings.ToUpper(x.Val("INCOMETAXNUMBER")), State: x.Val("LEDSTATENAME")})
 	}
-	vt, _, err := t.Post(ctx, collection("MVCAuditVT", c.Name, "VoucherType", "Name, Parent", "", "", "", ""))
+	vt, _, err := t.Post(ctx, collection("MVCAuditVT", c.Name, "VoucherType", "Name, Parent, ReservedName", "", "", "", ""))
 	if err != nil {
 		return nil, err
 	}
 	parent := map[string]string{}
+	reserved := map[string]string{} // a built-in type's own name, also when the company renamed it ("Receipt BR" -> Receipt)
 	for _, x := range vt.All("VOUCHERTYPE") {
 		if n := x.NameOf(); n != "" {
 			parent[n] = x.Val("PARENT")
+			if r := strings.TrimSpace(x.Val("RESERVEDNAME")); r != "" {
+				reserved[n] = r
+			}
 		}
 	}
 	for n := range parent { // a voucher type's base: follow Parent up to a built-in type (no parent / parent itself)
 		b := n
 		for i := 0; i < 10 && parent[b] != "" && parent[b] != b; i++ {
 			b = parent[b]
+		}
+		if r := reserved[b]; r != "" {
+			b = r
 		}
 		m.vtypes[n] = b
 	}

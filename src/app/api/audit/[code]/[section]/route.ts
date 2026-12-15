@@ -4,6 +4,7 @@ import { gunzipSync } from "zlib";
 import { downloadUrl, readJson, readObject, uploadUrl, viewUrl, writeJson } from "@/lib/r2";
 import { approvedVersion, approveUpdate, askPcs, health, lastAsk, latestAgent } from "@/lib/audit/agent";
 import { autoCheck, type AutoRun } from "@/lib/audit/auto";
+import { closeRcm, gstMonth, mail2b, materialityOf, onMargFile, refresh2b, runParties, type PartyRun, type SentMail } from "@/lib/audit/gst-desk";
 import { validVoucher } from "@/lib/audit/sync";
 import { allBalances, balanceOn, monthsBetween, r2, Tree } from "@/lib/audit/books";
 import { cashCountDifference, cashLedgers } from "@/lib/audit/cash";
@@ -41,10 +42,14 @@ export const maxDuration = 60;
 //   query     POST           the problem list text for the client's accounts team (staff send it)
 //   update    POST           approve the newest agent version (clients on "ask"): every PC installs it
 //   import    POST           Admin: load a Tally export made with `MVCAuditAgent.exe export` (testing on a copy)
+//   gst       GET ?month     the GST tab: 2B lists, RCM, 3B and GSTR-1 workings, filed GSTR-1 vs Marg, Marg changes
+//             POST           refresh the 2B lists / close a month's RCM / mail 2B bills to the client's staff
+//   parties   GET / POST     the debtors / creditors review (POST runs it now)
 
 type Ctx = { params: Promise<{ code: string; section: string }> };
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const today = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+const prevYm = (d: string) => { const [y, m] = d.slice(0, 7).split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; };
 const json = async (req: NextRequest) => req.json().catch(() => null);
 const writes = (role: string) => role !== "viewer";
 
@@ -82,7 +87,15 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         });
       }
       case "settings":
-        return NextResponse.json({ settings: s });
+        return NextResponse.json({ settings: s, materiality: await materialityOf(code, s).catch(() => null) });
+      case "gst": {
+        const month = q.get("month") ?? prevYm(today());
+        if (!/^\d{4}-\d{2}$/.test(month)) return bad("Bad month");
+        const [g, mails] = await Promise.all([gstMonth(code, s, month), read<SentMail[]>(K.mails(code), [])]);
+        return NextResponse.json({ ...g, mails: mails.slice(0, 30), contacts: s.contacts.filter((c) => c.email) });
+      }
+      case "parties":
+        return NextResponse.json({ run: await read<PartyRun | null>(K.parties(code), null) });
       case "run":
         return NextResponse.json({ run: await lastRun(code) });
       case "issues": {
@@ -240,6 +253,34 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         }));
         return NextResponse.json({ sheet });
       }
+      case "gst": {
+        const p = z.object({ action: z.enum(["refresh", "rcm-close", "mail"]), month: z.string().regex(/^\d{4}-\d{2}$/).optional(), guids: z.array(z.string().max(80)).max(5000).optional(), ids: z.array(z.string().max(200)).max(2000).optional(), to: z.array(z.string().email()).max(10).optional(), note: z.string().max(1000).optional() }).safeParse(b);
+        if (!p.success) return bad("Bad request");
+        if (p.data.action === "refresh") {
+          const r = await refresh2b(code);
+          return NextResponse.json({ ok: true, open: r.items.filter((i) => i.status === "open").length, counts: r.counts });
+        }
+        if (p.data.action === "rcm-close") {
+          if (who.role === "staff") return bad("Only the reviewer or Admin", 403);
+          if (!p.data.month || !p.data.guids) return bad("Choose the month");
+          await closeRcm(code, p.data.month, p.data.guids);
+          return NextResponse.json({ ok: true });
+        }
+        if (!p.data.ids?.length || !p.data.to?.length) return bad("Choose the bills and who gets the mail");
+        try {
+          return NextResponse.json({ ok: true, ...(await mail2b(code, s, p.data.ids, p.data.to, who, p.data.note)) });
+        } catch (e) {
+          return bad((e as Error).message, 409);
+        }
+      }
+      case "parties": {
+        try {
+          const r = await runParties(code, s, who);
+          return NextResponse.json({ ok: true, counts: r.counts, rows: r.rows.length });
+        } catch (e) {
+          return bad((e as Error).message, 409);
+        }
+      }
       case "update": {
         const latest = await latestAgent(code).catch(() => null);
         if (!latest) return bad("No agent version is published in Control Centre → Updates");
@@ -328,6 +369,16 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
         if (next.sharedFolder && (next.sharedFolder.length > 300 || !/^(\\\\[^\\/]+[\\/][^\\/]+|[A-Za-z]:[\\/])/.test(next.sharedFolder)))
           return bad("Write the shared folder like \\\\ACCOUNTS-PC\\MVC Audit\\Advantage (or D:\\MVC Audit\\Advantage)");
         if (next.updates !== "auto" && next.updates !== "ask") next.updates = "auto";
+        const mat = z.record(z.string(), z.number().min(0).max(1e10)).safeParse(next.materiality ?? {});
+        if (!mat.success) return bad("Materiality: amounts only");
+        next.materiality = mat.data;
+        const rcm = z.array(z.object({ ledger: z.string().min(1).max(200), kind: z.enum(["transport", "rent", "advocate", "security", "other"]), rate: z.number().min(0).max(40) })).max(100).safeParse(next.rcmLedgers ?? []);
+        if (!rcm.success) return bad("RCM ledgers: ledger, kind and rate");
+        next.rcmLedgers = rcm.data;
+        const pairs = z.array(z.object({ mine: z.string().min(1).max(200), theirs: z.string().min(1).max(200) })).max(100).safeParse(next.pairs ?? []);
+        if (!pairs.success) return bad("Ledger pairs: this company's ledger and the other's");
+        next.pairs = pairs.data;
+        if (next.contacts.some((c) => c.email && !z.string().email().safeParse(c.email).success)) return bad("A contact's email is not valid");
         await writeJson(K.settings(code), next, undefined);
         await update<{ code: string; name: string }[]>(K.clients, () => [], (list) => list.map((c) => (c.code === code ? { code, name: next.name } : c)));
         return NextResponse.json({ settings: next });
@@ -344,6 +395,8 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
         if (!p.success || !p.data.key.startsWith(`audit/${code}/files/`)) return bad("Bad file");
         const e: FileEntry = { key: p.data.key, name: p.data.name, kind: (FILE_KINDS.find((k) => k.id === p.data.kind)?.id ?? "other") as FileKind, month: p.data.month ?? guessMonth(p.data.name), bank: p.data.bank || undefined, size: p.data.size, sha256: p.data.sha256, from: who.name, at: new Date().toISOString() };
         await addFile(code, e);
+        if (e.kind === "marg") await onMargFile(code, e).catch(() => null); // back-dated changes since the last Marg file
+        if (e.kind === "gstr2b") await refresh2b(code).catch(() => null);
         return NextResponse.json({ file: e });
       }
       default:

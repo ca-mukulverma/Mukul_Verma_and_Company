@@ -41,7 +41,8 @@ const ledXML = `<ENVELOPE><COLLECTION>
 <LEDGER NAME="Rent"><PARENT>Indirect Expenses</PARENT><OPENINGBALANCE></OPENINGBALANCE></LEDGER>
 <LEDGER NAME="Alpha &amp; Co"><PARENT>Sundry Debtors</PARENT><LEDGSTREGDETAILS.LIST><GSTIN>23aaaca9999a1z1</GSTIN></LEDGSTREGDETAILS.LIST><INCOMETAXNUMBER>aaaca9999a</INCOMETAXNUMBER></LEDGER>
 </COLLECTION></ENVELOPE>`
-const vtXML = `<ENVELOPE><COLLECTION><VOUCHERTYPE NAME="Payment"><PARENT>Payment</PARENT></VOUCHERTYPE><VOUCHERTYPE NAME="Cash Payment"><PARENT>Payment</PARENT></VOUCHERTYPE></COLLECTION></ENVELOPE>`
+const vtXML = `<ENVELOPE><COLLECTION><VOUCHERTYPE NAME="Payment"><PARENT>Payment</PARENT></VOUCHERTYPE><VOUCHERTYPE NAME="Cash Payment"><PARENT>Payment</PARENT></VOUCHERTYPE>` +
+	`<VOUCHERTYPE NAME="Receipt BR"><PARENT>Receipt BR</PARENT><RESERVEDNAME>Receipt</RESERVEDNAME></VOUCHERTYPE><VOUCHERTYPE NAME="RECEIVED HO"><PARENT>Receipt BR</PARENT></VOUCHERTYPE></COLLECTION></ENVELOPE>`
 
 func vch(guid, date string, alter int, num string) string {
 	return `<VOUCHER VCHTYPE="Cash Payment"><GUID>` + guid + `</GUID><ALTERID>` + itoa(alter) + `</ALTERID><DATE>` + date + `</DATE><VOUCHERTYPENAME>Cash Payment</VOUCHERTYPENAME><VOUCHERNUMBER>` + num + `</VOUCHERNUMBER><NARRATION>Rent paid</NARRATION>` +
@@ -803,5 +804,23 @@ func TestDayRanges(t *testing.T) {
 	r := dayRanges(time.Date(2025, 4, 1, 0, 0, 0, 0, time.Local), time.Date(2025, 4, 16, 0, 0, 0, 0, time.Local), 7)
 	if len(r) != 3 || r[0][1].Day() != 7 || r[1][0].Day() != 8 || r[2][0].Day() != 15 || r[2][1].Day() != 16 {
 		t.Fatalf("%v", r)
+	}
+}
+
+// A company that renamed a built-in voucher type: its types still get the built-in base.
+func TestRenamedVoucherTypes(t *testing.T) {
+	srv := httptest.NewServer(&fakeTally{})
+	defer srv.Close()
+	tl := NewTally(srv.URL)
+	cs, err := tl.Companies(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := tl.Masters(context.Background(), cs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.vtypes["RECEIVED HO"] != "Receipt" || m.vtypes["Receipt BR"] != "Receipt" || m.vtypes["Cash Payment"] != "Payment" {
+		t.Fatalf("bases %v", m.vtypes)
 	}
 }

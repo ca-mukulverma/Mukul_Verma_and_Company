@@ -8,7 +8,7 @@ import { call, day, inr, when } from "./api";
 
 type Run = RunResult & { by: string; problems: string[] };
 
-function T({ head, rows }: { head: string[]; rows: (string | number | null | undefined)[][] }) {
+export function T({ head, rows }: { head: string[]; rows: (string | number | null | undefined)[][] }) {
   if (!rows.length) return <p className="text-sm text-muted-foreground">Nothing.</p>;
   return (
     <div className="max-h-96 overflow-auto">
@@ -86,7 +86,7 @@ export function WorkingsTab({ code }: { code: string }) {
       </Card>
 
       <Card>
-        <CardHeader><CardTitle className="text-base">RCM on transport</CardTitle></CardHeader>
+        <CardHeader><CardTitle className="text-base">RCM (ledgers chosen in Settings; month by month on the GST tab)</CardTitle></CardHeader>
         <CardContent>
           <T head={["Date", "Vch", "Transporter", "Bill", "Amount", "In 2B", "RCM due"]} rows={w.rcm.map((r) => [day(r.date), r.voucher, r.party, r.billNo, inr(r.amount), r.in2b ? "yes" : "no", inr(r.rcm)])} />
         </CardContent>
@@ -99,6 +99,33 @@ export function WorkingsTab({ code }: { code: string }) {
             <p>Here: {w.interco.aLedger ?? "no ledger"} {inr(w.interco.aBalance)} · other company: {w.interco.bLedger ?? "no ledger"} {inr(w.interco.bBalance)} · <span className={Math.abs(w.interco.difference) > 1 ? "text-destructive" : ""}>difference {inr(w.interco.difference)}</span></p>
             <p className="text-xs text-muted-foreground">Sales {inr(w.interco.aToB.sales)} · purchases {inr(w.interco.aToB.purchases)} · loans {inr(w.interco.aToB.loans)} · other {inr(w.interco.aToB.other)}</p>
             <T head={["Books", "No.", "Date", "Amount"]} rows={w.interco.unmatched.map((u) => [u.side === "A" ? "Here" : "Other company", u.no, day(u.date), inr(u.amount)])} />
+          </CardContent>
+        </Card>
+      )}
+
+      {!!w.pairs?.length && (
+        <Card>
+          <CardHeader><CardTitle className="text-base">The two companies, ledger by ledger</CardTitle></CardHeader>
+          <CardContent>
+            <T head={["Here", "In the other's books", "Here", "There", "Difference", "Their bills not here", "Our bills not there"]} rows={w.pairs.map((p) => [p.mine, p.theirs, inr(p.mineBal), inr(p.theirsBal), inr(p.difference), p.missing.filter((m) => m.side === "mine").length, p.missing.filter((m) => m.side === "theirs").length])} />
+          </CardContent>
+        </Card>
+      )}
+
+      {!!w.closing?.length && (
+        <Card>
+          <CardHeader><CardTitle className="text-base text-destructive">Ledgers that do not agree with Tally ({w.closing.length})</CardTitle></CardHeader>
+          <CardContent>
+            <T head={["Ledger", "Tally's closing", "Here", "Difference"]} rows={w.closing.map((c) => [c.ledger, inr(c.tally), inr(c.here), inr(Math.round((c.here - c.tally) * 100) / 100)])} />
+          </CardContent>
+        </Card>
+      )}
+
+      {w.ratio && (
+        <Card>
+          <CardHeader><CardTitle className="text-base">Purchases against sales, month by month (usual {w.ratio.base ?? "–"}%, {w.ratio.basis})</CardTitle></CardHeader>
+          <CardContent>
+            <T head={["Month", "Sales", "Purchases", "Purchases ÷ sales"]} rows={w.ratio.months.map((m) => [m.month, inr(m.sales), inr(m.purchases), m.ratio === null ? "–" : m.ratio + "%"])} />
           </CardContent>
         </Card>
       )}

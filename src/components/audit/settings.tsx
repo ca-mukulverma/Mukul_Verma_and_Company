@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -28,7 +28,7 @@ const NUMBERS: [keyof AuditSettings, string][] = [
 export function SettingsTab({ code, o, reload }: { code: string; o: Overview; reload: () => void }) {
   const admin = o.who.role === "admin";
   const [s, setS] = useState<AuditSettings>(o.settings);
-  const [contacts, setContacts] = useState(o.settings.contacts.map((c) => [c.name, c.phone ?? "", c.for ?? ""].join(" | ")).join("\n"));
+  const [contacts, setContacts] = useState(o.settings.contacts.map((c) => [c.name, c.phone ?? "", c.email ?? "", c.for ?? ""].join(" | ")).join("\n"));
   const [snapDate, setSnapDate] = useState(todayIst());
   const set = <K extends keyof AuditSettings>(k: K, v: AuditSettings[K]) => setS({ ...s, [k]: v });
   const lines = (v: string) => v.split("\n").map((x) => x.trim()).filter(Boolean);
@@ -36,7 +36,13 @@ export function SettingsTab({ code, o, reload }: { code: string; o: Overview; re
   async function save() {
     const body: Partial<AuditSettings> = {
       ...s,
-      contacts: lines(contacts).map((l) => { const [name, phone, f] = l.split("|").map((x) => x.trim()); return { name, phone: phone || undefined, for: f || undefined }; }),
+      // name | phone | email | for (an older 3-part line: name | phone | for)
+      contacts: lines(contacts).map((l) => {
+        const p = l.split("|").map((x) => x.trim());
+        const email = p.find((x) => /@/.test(x));
+        const rest = p.filter((x) => x !== email);
+        return { name: rest[0], phone: rest[1] || undefined, email: email || undefined, for: rest[2] || undefined };
+      }),
     };
     delete body.staff; delete body.former; delete body.reviewer; // changed through allotment and handover only
     const r = await call<{ settings: AuditSettings }>(code, "settings", "PUT", body);
@@ -78,7 +84,7 @@ export function SettingsTab({ code, o, reload }: { code: string; o: Overview; re
               <option value="ask">Wait until MVC staff press Update now</option>
             </select>
           </label>
-          <label className="block space-y-1"><span className="text-xs text-muted-foreground">Client&apos;s accounts team (name | phone | for), one per line – used only by MVC staff</span><Textarea disabled={!admin} rows={3} value={contacts} onChange={(e) => setContacts(e.target.value)} /></label>
+          <label className="block space-y-1"><span className="text-xs text-muted-foreground">Client&apos;s accounts team (name | phone | email | for), one per line. Mail from &quot;Audit - Mukul Verma&quot; goes only to those with an email, only when MVC staff press Send.</span><Textarea disabled={!admin} rows={3} value={contacts} onChange={(e) => setContacts(e.target.value)} /></label>
         </CardContent>
       </Card>
 
@@ -110,6 +116,8 @@ export function SettingsTab({ code, o, reload }: { code: string; o: Overview; re
         </Card>
       )}
 
+      <MaterialityCard code={code} admin={admin} />
+      <RcmCard code={code} admin={admin} initial={o.settings.rcmLedgers ?? []} />
       <ClaudeReview code={code} canWrite={o.who.role !== "viewer"} />
       {admin && <LoadExport code={code} reload={reload} />}
     </div>
@@ -183,6 +191,76 @@ function LoadExport({ code, reload }: { code: string; reload: () => void }) {
         <p className="text-muted-foreground">On a PC with the client&apos;s Tally backup open, run <code>MVCAuditAgent.exe export</code>. It saves one file per company on the Desktop. Choose it here.</p>
         <input type="file" accept=".gz" disabled={!!busy} onChange={(e) => load(e.target.files?.[0])} />
         {busy && <p className="text-muted-foreground">{busy}</p>}
+      </CardContent>
+    </Card>
+  );
+}
+
+interface Mat { basis: string; turnover: number; overall: number; performance: number; trivial: number; areas: { id: string; name: string; suggested: number; set: number | null; used: number }[] }
+
+// Materiality: suggested from the books (0.5% of turnover; working level 75%; a single entry 5%), Admin can set any area.
+function MaterialityCard({ code, admin }: { code: string; admin: boolean }) {
+  const [m, setM] = useState<Mat | null | undefined>(undefined);
+  const [set, setSet] = useState<Record<string, string>>({});
+  useEffect(() => {
+    call<{ materiality: Mat | null }>(code, "settings").then((d) => {
+      setM(d?.materiality ?? null);
+      setSet(Object.fromEntries((d?.materiality?.areas ?? []).filter((a) => a.set !== null).map((a) => [a.id, String(a.set)])));
+    });
+  }, [code]);
+  async function save() {
+    const materiality = Object.fromEntries(Object.entries(set).filter(([, v]) => v.trim() !== "").map(([k, v]) => [k, Number(v)]));
+    const r = await call(code, "settings", "PUT", { materiality });
+    if (r) toast.success("Materiality saved: blank areas follow the books");
+  }
+  const f = (n: number) => "₹" + n.toLocaleString("en-IN");
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-base">Materiality</CardTitle></CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        {m === undefined ? <p className="text-muted-foreground">Working it out from the books…</p> : !m ? <p className="text-muted-foreground">No books from Tally yet.</p> : (
+          <>
+            <p className="text-muted-foreground">Turnover {f(m.turnover)} ({m.basis}) → overall {f(m.overall)}, working level {f(m.performance)}, a single entry {f(m.trivial)}. Leave an area blank to follow the books.</p>
+            {m.areas.map((a) => (
+              <label key={a.id} className="flex items-center justify-between gap-2">
+                <span>{a.name}<span className="block text-xs text-muted-foreground">from the books {f(a.suggested)}</span></span>
+                <Input disabled={!admin} type="number" className="w-32" placeholder={String(a.suggested)} value={set[a.id] ?? ""} onChange={(e) => setSet({ ...set, [a.id]: e.target.value })} />
+              </label>
+            ))}
+            {admin && <Button onClick={save}>Save materiality</Button>}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+type RcmL = NonNullable<AuditSettings["rcmLedgers"]>[number];
+
+// RCM ledgers: which expense ledgers carry RCM and at what rate (transport 5%, rent / advocate 18%).
+function RcmCard({ code, admin, initial }: { code: string; admin: boolean; initial: RcmL[] }) {
+  const [rows, setRows] = useState<RcmL[]>(initial);
+  const put = (i: number, r: Partial<RcmL>) => setRows(rows.map((x, j) => (j === i ? { ...x, ...r } : x)));
+  async function save() {
+    const r = await call(code, "settings", "PUT", { rcmLedgers: rows.filter((x) => x.ledger.trim()) });
+    if (r) toast.success("RCM ledgers saved");
+  }
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-base">RCM ledgers</CardTitle></CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        <p className="text-muted-foreground">Transport: RCM unless the transporter&apos;s bill is in 2B. Rent: when the landlord has no GSTIN. Advocate: always. The GST tab can fill these in from the books.</p>
+        {rows.map((r, i) => (
+          <div key={i} className="flex flex-wrap gap-2">
+            <Input disabled={!admin} className="min-w-48 flex-1" placeholder="Ledger name as in Tally" value={r.ledger} onChange={(e) => put(i, { ledger: e.target.value })} />
+            <select disabled={!admin} className="rounded border bg-background px-2" value={r.kind} onChange={(e) => put(i, { kind: e.target.value as RcmL["kind"], rate: e.target.value === "transport" ? 5 : 18 })}>
+              <option value="transport">Transport (GTA)</option><option value="rent">Rent</option><option value="advocate">Advocate / legal</option><option value="security">Security</option><option value="other">Other</option>
+            </select>
+            <Input disabled={!admin} type="number" className="w-20" value={r.rate} onChange={(e) => put(i, { rate: Number(e.target.value) })} />
+            {admin && <Button variant="ghost" size="sm" onClick={() => setRows(rows.filter((_, j) => j !== i))}>Remove</Button>}
+          </div>
+        ))}
+        {admin && <div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => setRows([...rows, { ledger: "", kind: "transport", rate: 5 }])}>Add a ledger</Button><Button size="sm" onClick={save}>Save RCM ledgers</Button></div>}
       </CardContent>
     </Card>
   );

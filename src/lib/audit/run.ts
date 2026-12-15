@@ -1,7 +1,7 @@
 // Runs every check that is switched on for a client over a period and returns the findings and the workings the
 // screens show. Pure: the caller (src/lib/audit/server.ts) loads the books and files from R2.
 import { bankFindings, bookLines, brs, matchBank, suspense, suspenseFindings, type BankMatch, type Brs, type StatementLine, type SuspenseTrend } from "./bank";
-import { booksFor, Tree } from "./books";
+import { booksFor, closingCheck, Tree } from "./books";
 import { cashFindings } from "./cash";
 import { compareDocs, compareGstr1, compareHsn, compareTotals, fromRegister, type HsnRow, type SaleDoc } from "./gst-returns";
 import { match2b, match2bFindings, type B2bDoc, type MatchRow } from "./gstr2b";
@@ -49,6 +49,7 @@ export interface RunResult {
     interco: InterCo | null;
     pairs: PairRow[];
     ratio: ReturnType<typeof purchaseRatio> | null;
+    closing: { ledger: string; tally: number; here: number }[];
   };
 }
 
@@ -168,8 +169,14 @@ export function runChecks(i: RunInput): RunResult {
     ran.push("intercompany");
   } else if (on("intercompany") && s.partner) skipped.push({ area: "intercompany", why: "The other company's books are not in yet" });
 
+  // the books here agree with Tally's own closing (only when the run reaches the day of the last pull)
+  const pulled = (i.books.masters.at || "").slice(0, 10);
+  const closing = pulled && i.to >= pulled ? closingCheck(i.books, i.to) : [];
+  if (closing.length)
+    findings.push({ key: `ledgers:books_incomplete:${i.to.slice(0, 7)}`, area: "ledgers", check: "books_incomplete", severity: "high", title: `${closing.length} ledger(s) here do not agree with Tally`, detail: `Worked out from the entries received, these differ from Tally's own closing: ${closing.slice(0, 6).map((c) => `${c.ledger} (Tally ${c.tally}, here ${c.here})`).join("; ")}${closing.length > 6 ? " …" : ""}. Entries are missing on the desk: ask MVC to check the agent's pull (Workings).`, period: i.to.slice(0, 7), date: i.to });
+
   // one finding per key (two checks can find the same thing)
   const seen = new Set<string>();
   const unique = findings.filter((f) => (seen.has(f.key) ? false : (seen.add(f.key), true)));
-  return { at: new Date().toISOString(), from: i.from, to: i.to, findings: unique, ran, skipped, work: { bank: bankWork, suspense: trends, b2b: b2bRows, tds, tdsMonths, rcm, snapshot: snap, diff, interco, pairs, ratio } };
+  return { at: new Date().toISOString(), from: i.from, to: i.to, findings: unique, ran, skipped, work: { bank: bankWork, suspense: trends, b2b: b2bRows, tds, tdsMonths, rcm, snapshot: snap, diff, interco, pairs, ratio, closing } };
 }

@@ -13,6 +13,7 @@ export const FILE_KINDS = [
   { id: "final_sales", name: "Final sales", folder: "Final Sales", marg: true },
   { id: "hsn", name: "HSN summary", folder: "HSN Summary" },
   { id: "gstr1", name: "GSTR-1 sheet", folder: "GSTR-1 Sheet" },
+  { id: "gstr1_json", name: "GSTR-1 filed (JSON)", folder: "GSTR-1 JSON", byMvc: true, optional: true },
   { id: "vouchers", name: "Voucher scans", folder: "Vouchers", optional: true },
   { id: "tds_decl", name: "Transporter PAN / declarations", folder: "TDS Declarations", optional: true },
   { id: "other", name: "Other", folder: "Other", optional: true },

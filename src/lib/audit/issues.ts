@@ -29,7 +29,8 @@ export interface SyncResult {
 export function syncFindings(
   issues: Issue[],
   findings: Finding[],
-  run: { areas: Area[]; from: string; to: string },
+  // keys: only points whose key starts so are this run's (a separate check: the 2B lists, parties); skip: never these
+  run: { areas: Area[]; from: string; to: string; keys?: string[]; skip?: string[] },
   owner?: { id: string; name: string } | null,
   now = new Date(),
 ): SyncResult {
@@ -60,7 +61,8 @@ export function syncFindings(
     }
   }
   const inRun = (i: Issue) =>
-    run.areas.includes(i.area) && (!i.period || (i.period >= run.from.slice(0, 7) && i.period <= run.to.slice(0, 7)));
+    run.areas.includes(i.area) && (!i.period || (i.period >= run.from.slice(0, 7) && i.period <= run.to.slice(0, 7))) &&
+    (!run.keys || run.keys.some((k) => i.key.startsWith(k))) && !(run.skip ?? []).some((k) => i.key.startsWith(k));
   for (const i of out) {
     if (i.source !== "check" || seen.has(i.key) || i.status === "closed" || !inRun(i)) continue;
     i.events.push(ev("Desk", "closed", i.status === "done" ? "Done, and the checks confirm it" : "No longer found: cleared in the data", at));

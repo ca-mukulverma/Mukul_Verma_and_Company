@@ -58,7 +58,16 @@ export const K = {
   auto: (c: string) => P(c) + "runs/auto.json", // the last automatic run (new files / Tally changes)
   imports: (c: string, sha: string) => P(c) + `import/${sha}.json.gz`, // a Tally export for testing (agent `export`)
   ask: (c: string) => P(c) + "ask.json", // "check now" from the desk; each PC reads it every 3 minutes (agent.ts askPcs)
+  track2b: (c: string) => P(c) + "gst/2b-track.json", // the 2B follow-up lists (gst.ts track2b)
+  rcmTaken: (c: string) => P(c) + "gst/rcm-taken.json", // month -> GUIDs taken in that month's RCM
+  margLast: (c: string) => P(c) + "gst/marg-last.json", // the last Marg sales book read, to see what changed
+  margChanges: (c: string) => P(c) + "gst/marg-changes.json",
+  parties: (c: string) => P(c) + "parties.json", // the last debtors / creditors review
+  mails: (c: string) => P(c) + "mails.json", // mails sent to the client's staff
 };
+
+/** Points kept by their own checks (gst-desk.ts), not closed by the main run. */
+export const SEPARATE = ["purchase:track:", "gst:filed:", "gst:marg:", "parties:"];
 
 export const CODE_RE = /^[A-Z0-9_-]{2,30}$/;
 export class Refused extends Error {}
@@ -336,7 +345,7 @@ export async function runFor(code: string, s: AuditSettings, from: string, to: s
   const areas = [...new Set(result.ran.flatMap((r) => areaOf[r] ?? []))];
   let counts = { opened: 0, reopened: 0, closed: 0 };
   await update<Issue[]>(K.issues(code), () => [], (issues) => {
-    const r = syncFindings(issues, result.findings, { areas, from, to }, s.staff ? { id: s.staff.id, name: s.staff.name } : null);
+    const r = syncFindings(issues, result.findings, { areas, from, to, skip: SEPARATE }, s.staff ? { id: s.staff.id, name: s.staff.name } : null);
     counts = { opened: r.opened, reopened: r.reopened, closed: r.closed };
     return r.issues;
   });

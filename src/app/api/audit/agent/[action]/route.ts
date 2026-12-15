@@ -5,6 +5,7 @@ import { r2Configured, uploadUrl } from "@/lib/r2";
 import { redis } from "@/lib/redis";
 import { approvedVersion, askLink, heartbeat, latestAgent, LOCK_SECONDS, PC_RE, releaseLock, syncClientVersion, takeLock, updateFor } from "@/lib/audit/agent";
 import { autoCheckSoon } from "@/lib/audit/auto";
+import { onMargFile } from "@/lib/audit/gst-desk";
 import { FILE_KINDS, kindOfFolder } from "@/lib/audit/report";
 import { addFile, fileIndex, K, markFullDone, read, settingsOf, storeMasters, storeSweep, storeVouchers, syncState } from "@/lib/audit/server";
 import { validVoucher } from "@/lib/audit/sync";
@@ -171,7 +172,9 @@ async function handle(request: NextRequest, action: string) {
       const m = await read<Masters | null>(K.masters(code), null);
       bank = m?.ledgers.find((l) => safeName(l.name) === sub || normName(l.name) === normName(sub))?.name;
     }
-    await addFile(code, { key, name, kind, month: guessMonth(name, String(b.modified ?? "")), bank, size, sha256, from: `agent:${pc}`, at: new Date().toISOString() });
+    const entry = { key, name, kind, month: guessMonth(name, String(b.modified ?? "")), bank, size, sha256, from: `agent:${pc}`, at: new Date().toISOString() };
+    await addFile(code, entry);
+    if (kind === "marg") await onMargFile(code, entry).catch(() => null); // back-dated changes since the last Marg file
     return NextResponse.json({ ok: true });
   }
 

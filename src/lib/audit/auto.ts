@@ -16,7 +16,7 @@ export const DESK: Actor = { id: "desk", name: "Desk (automatic)", role: "admin"
 
 const istToday = (now = new Date()) => new Date(now.getTime() + 330 * 60000).toISOString().slice(0, 10);
 
-async function recipients(s: AuditSettings) {
+export async function recipients(s: AuditSettings) {
   const admins = await prisma.user.findMany({ where: { role: "ADMIN", isActive: true }, select: { id: true } });
   const ids = new Set(admins.map((a) => a.id));
   if (s.staff?.id) ids.add(s.staff.id);
@@ -34,6 +34,8 @@ export async function autoCheck(code: string, opts: { force?: boolean; now?: Dat
   const start = (opts.now ?? new Date()).toISOString();
   const to = istToday(opts.now), from = autoFrom(to);
   const r = await runFor(code, s, from, to, DESK);
+  // the 2B follow-up lists: a bill entered today clears today
+  await import("./gst-desk").then((g) => g.refresh2b(code, to)).catch(() => null);
   const run: AutoRun = { at: start, from, to, ...r.sync, problems: r.run.problems };
   await writeJson(K.auto(code), run, undefined);
   const points = newPoints(await issuesOf(code), start);
@@ -63,6 +65,17 @@ export async function autoCheckSoon(code: string, { asked = false } = {}): Promi
     } else if (!(await redis.set(`audit:autocheck:${code}`, "1", "EX", 3600, "NX"))) return { checks: "checked less than an hour ago", pending: true };
   } catch { /* no Redis: run anyway */ }
   return { checks: await autoCheck(code, { force: asked }), pending: false };
+}
+
+/** Daily job step: the 2B lists, the monthly parties review and the reminders, for every client. */
+export async function runDailyGst() {
+  if (!r2Configured()) return { message: "R2 not set up" };
+  const { dailyGst } = await import("./gst-desk");
+  const out: string[] = [];
+  for (const c of await auditClients()) {
+    try { out.push(`${c.code}: ${await dailyGst(c.code)}`); } catch (e) { out.push(`${c.code}: ${(e as Error).message}`); }
+  }
+  return { message: out.join("; ") || "no audit clients" };
 }
 
 /** Daily job step: catches anything the agent's triggers missed. */
