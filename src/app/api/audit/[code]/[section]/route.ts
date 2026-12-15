@@ -5,6 +5,7 @@ import { downloadUrl, readJson, readObject, uploadUrl, viewUrl, writeJson } from
 import { askPcs, health, lastAsk, latestAgent } from "@/lib/audit/agent";
 import { autoCheck, type AutoRun } from "@/lib/audit/auto";
 import { complianceDocs } from "@/lib/audit/compliance-src";
+import { checkTb, claudeFile, loadAudited, OPENING_PROMPT, runOpening, saveClaudeAnswer, type OpeningResult } from "@/lib/audit/opening-desk";
 import { closeRcm, gstMonth, mail2b, materialityOf, onMargFile, refresh2b, runParties, type PartyRun, type SentMail } from "@/lib/audit/gst-desk";
 import { validVoucher } from "@/lib/audit/sync";
 import { allBalances, balanceOn, monthsBetween, r2, Tree } from "@/lib/audit/books";
@@ -46,6 +47,8 @@ export const maxDuration = 60;
 //   gst       GET ?month     the GST tab: 2B lists, RCM, 3B and GSTR-1 workings, filed GSTR-1 vs Marg, Marg changes
 //             POST           refresh the 2B lists / close a month's RCM / mail 2B bills to the client's staff
 //   parties   GET / POST     the debtors / creditors review (POST runs it now)
+//   opening   GET / POST     last year's finalised (audited) books against the client's Tally: entries to add / delete /
+//                            change, ledger closings, the finalised trial balance; ?claude=1 the file for Claude
 
 type Ctx = { params: Promise<{ code: string; section: string }> };
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -98,6 +101,14 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       }
       case "parties":
         return NextResponse.json({ run: await read<PartyRun | null>(K.parties(code), null) });
+      case "opening": {
+        if (q.get("claude")) {
+          const f = await claudeFile(code);
+          if (!f) return bad("Run the opening check first", 404);
+          return NextResponse.json({ ...f, prompt: OPENING_PROMPT });
+        }
+        return NextResponse.json({ result: await read<OpeningResult | null>(K.opening(code), null) });
+      }
       case "run":
         return NextResponse.json({ run: await lastRun(code) });
       case "issues": {
@@ -271,6 +282,50 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         if (!p.data.ids?.length || !p.data.to?.length) return bad("Choose the bills and who gets the mail");
         try {
           return NextResponse.json({ ok: true, ...(await mail2b(code, s, p.data.ids, p.data.to, who, p.data.note)) });
+        } catch (e) {
+          return bad((e as Error).message, 409);
+        }
+      }
+      case "opening": {
+        const p = z.object({
+          action: z.enum(["upload", "load", "check", "tb", "claude"]),
+          what: z.enum(["audited", "tb"]).optional(),
+          sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+          size: z.number().int().min(1).max(200 * 1024 * 1024).optional(),
+          name: z.string().min(1).max(200).optional(),
+          text: z.string().min(2).max(500_000).optional(),
+        }).safeParse(b);
+        if (!p.success) return bad("Bad request");
+        const d = p.data;
+        const senior = who.role === "admin" || who.role === "reviewer";
+        try {
+          if (d.action === "upload") {
+            if (!senior) return bad("Only the reviewer or Admin load the finalised data", 403);
+            if (!d.sha256 || !d.size) return bad("Choose the file");
+            const key = d.what === "tb" ? K.openingTbFile(code, d.sha256, safeName(d.name ?? "sheet.xlsx")) : K.openingUpload(code, d.sha256);
+            const type = d.what === "tb" ? "application/octet-stream" : "application/gzip";
+            return NextResponse.json({ key, url: await uploadUrl(key, type, false), contentType: type });
+          }
+          if (d.action === "load") {
+            if (!senior) return bad("Only the reviewer or Admin load the finalised data", 403);
+            if (!d.sha256) return bad("Choose the file");
+            const info = await loadAudited(code, K.openingUpload(code, d.sha256), s, d.name ?? "export");
+            const r = await runOpening(code, who.name);
+            return NextResponse.json({ ok: true, ...info, counts: r.counts });
+          }
+          if (d.action === "check") {
+            const r = await runOpening(code, who.name);
+            return NextResponse.json({ ok: true, counts: r.counts });
+          }
+          if (d.action === "tb") {
+            if (!senior) return bad("Only the reviewer or Admin load the finalised data", 403);
+            if (!d.sha256 || !d.name) return bad("Choose the Excel file");
+            const tb = await checkTb(code, K.openingTbFile(code, d.sha256, safeName(d.name)), d.name, who.name);
+            return NextResponse.json({ ok: true, rows: tb.rows, matched: tb.matched, differ: tb.diffs.length });
+          }
+          if (!d.text) return bad("Paste Claude's answer");
+          await saveClaudeAnswer(code, d.text, who.name);
+          return NextResponse.json({ ok: true });
         } catch (e) {
           return bad((e as Error).message, 409);
         }

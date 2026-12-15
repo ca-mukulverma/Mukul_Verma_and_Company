@@ -65,10 +65,14 @@ export const K = {
   margChanges: (c: string) => P(c) + "gst/marg-changes.json",
   parties: (c: string) => P(c) + "parties.json", // the last debtors / creditors review
   mails: (c: string) => P(c) + "mails.json", // mails sent to the client's staff
+  audited: (c: string) => P(c) + "opening/audited.json.gz", // the finalised (audited) books of last year (opening-desk.ts)
+  openingUpload: (c: string, sha: string) => P(c) + `opening/upload/${sha}.json.gz`,
+  openingTbFile: (c: string, sha: string, name: string) => P(c) + `opening/tb/${sha.slice(0, 16)}-${name}`,
+  opening: (c: string) => P(c) + "opening/result.json", // the last opening check
 };
 
 /** Points kept by their own checks (gst-desk.ts), not closed by the main run. */
-export const SEPARATE = ["purchase:track:", "gst:filed:", "gst:marg:", "parties:"];
+export const SEPARATE = ["purchase:track:", "gst:filed:", "gst:marg:", "parties:", "ledgers:opening:"];
 
 export const CODE_RE = /^[A-Z0-9_-]{2,30}$/;
 export class Refused extends Error {}

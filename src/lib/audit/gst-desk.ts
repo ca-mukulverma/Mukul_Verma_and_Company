@@ -244,6 +244,8 @@ export async function dailyGst(code: string, today = istToday()) {
     const p = await runParties(code, s, { name: "Desk (monthly)" }, today).catch(() => null);
     if (p) out.push(`parties: ${p.counts.opened} new`);
   }
+  const op = await import("./opening-desk").then((m) => m.dailyOpening(code)).catch(() => "");
+  if (op) out.push(op);
   const rem = remindersFor(today);
   if (rem.length) {
     const { to, from } = await recipients(s);

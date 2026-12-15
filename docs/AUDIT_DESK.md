@@ -49,6 +49,8 @@ staff copy the problem list and give it to the accounts team themselves.
   - Marg's back-dated changes;
   - mail of 2B bills to the client's staff.
 - **Parties**: the debtors and creditors review, with **Check now** (section 3B).
+- **Opening**: last year's finalised books against the client's Tally, plus the finalised trial balance, and the
+  Claude file (section 3B-2).
 - **Workings**: the last run's:
   - BRS per bank, and suspense ageing and trend;
   - purchase register vs GSTR-2B;
@@ -226,6 +228,42 @@ Runs by itself on the 1st of every month; **Check now** runs it any time. For ev
 
 The points, except dead ledgers and duplicates, go on the visit list for Admin and the checker. The whole list
 downloads as CSV.
+
+## 3B-2. Opening check (Opening tab)
+
+Makes the client's closing of last year, which is this year's opening, agree with the books MVC finalised in the
+audit.
+
+**Step 1 – finalised data against the client's Tally, entry by entry**
+- At MVC's office, restore the finalised backup in Tally, open the company and run
+  `MVCAuditAgent.exe export "Company" -from 2025-04-01`.
+- The reviewer or Admin loads the `.json.gz` it saves on the Opening tab. Every entry of that year is compared
+  with the client's Tally as the agent pulls it:
+  - **same GUID**: the same entry, compared field by field;
+  - **same date, ledgers and amounts**: the same entry made again;
+  - **same date, type and number**: changed.
+- What's left is **to add** (in the audited books only) or **to delete** (in the client's Tally only). Each change
+  says what differs, e.g. "Alpha 5000 → 5900".
+- **Ledgers**:
+  - balance-sheet ledgers are compared by their closing on 31 March;
+  - income and expense ledgers by the year's total (Tally starts them at nil each year);
+  - ledgers to create or move to another group are listed.
+- **Re-check now**, and the daily job while anything differs, compare again with the client's Tally as pulled.
+  The counts come down as the client's staff make the entries.
+- Balance-sheet ledgers that differ stay on the visit list and close by themselves once they agree.
+- Everything downloads as CSV for the client's staff.
+
+**Step 2 – the finalised trial balance or balance sheet (Excel)**
+- Load it after the entries are made. Each row is a ledger or a group (its total from the ledgers under it) and
+  is compared with the client's Tally on the year's last day.
+- The sheet can have Debit and Credit columns, or one Closing / Balance column ("Dr" / "Cr").
+- Ledgers with a balance that the sheet doesn't show are listed too.
+
+**Claude (no API)**
+- **File + prompt for Claude** downloads every difference and copies the prompt.
+- Claude groups the differences into the entries to pass, says why each ledger still differs, and writes it in
+  Hinglish for the client's staff.
+- Its answer is pasted back and kept with the check.
 
 ## 3C. Materiality
 
