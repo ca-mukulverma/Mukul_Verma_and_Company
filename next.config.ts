@@ -24,6 +24,8 @@ const nextConfig: NextConfig = {
   // The Gudakesa Desk engine (Python, run in the desk window) is served from these files (docs/ACCOUNTS.md)
   outputFileTracingIncludes: {
     "/api/accounts/gudakesa/engine": ["./accounts-engine/gudakesa/**/*"],
+    // Mangalnath & Clump Desk engine (accounts-engine/mc, from the mvc-desk repo)
+    "/api/accounts/mc/engine": ["./accounts-engine/mc/**/*"],
   },
   // Add package optimizations
   experimental: {

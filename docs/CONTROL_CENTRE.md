@@ -244,3 +244,10 @@ app's own update code (`gk/update.py`) against the website:
 GITHUB_API_URL=http://127.0.0.1:3998 GITHUB_DESK_TOKEN=test-gh-token DESK_SUPPORT_LOCAL_DIR=<temp folder> npm run dev -- -p 3999
 BASE=http://localhost:3999 DATABASE_URL=<test db> NEXTAUTH_SECRET=<app's> GK_DESK_REPO=<gudakesa-desk folder> node --test tests/control-centre/updates.test.mjs
 ```
+
+## Mangalnath & Clump Desk (portal, 13-Dec-2026)
+
+App **Mangalnath & Clump Desk** (`MC_DESK`) runs only in the portal (Accounts → Mangalnath & Clump, docs/ACCOUNTS.md
+section 5). It covers two companies, and each one is its own client here: **MC_SMC** (Shri Mangalnath
+Constructions) and **MC_CNC** (Clump & Coppice Private Limited). That way each company has its own suspense phone
+link and list. The desk window signs in as the person (`X-Accounts-Desk: mc-smc` / `mc-cnc`); no key needs pasting.

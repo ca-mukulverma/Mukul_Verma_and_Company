@@ -4,7 +4,7 @@
  * An app's installers are built by GitHub Actions in its own repository as <installer>_Setup_<version>.exe on tag
  * v<version>; the website reads them with GITHUB_DESK_TOKEN (give that token read access to every repository below).
  */
-export type DeskApp = "GUDAKESA_DESK" | "SG_DESK" | "AUDIT_DESK";
+export type DeskApp = "GUDAKESA_DESK" | "SG_DESK" | "MC_DESK" | "AUDIT_DESK";
 
 export interface DeskAppInfo {
   id: DeskApp;
@@ -35,6 +35,15 @@ export const DESK_APPS: Record<DeskApp, DeskAppInfo> = {
     installer: "SGDesk",
     agent: "SGDesk",
     usedFor: "sales bills and cash memos into TallyPrime",
+  },
+  // Runs in the portal (Accounts → Mangalnath & Clump); one Control Centre client per company: MC_SMC, MC_CNC
+  MC_DESK: {
+    id: "MC_DESK",
+    name: "Mangalnath & Clump Desk",
+    repo: () => process.env.GITHUB_MC_DESK_REPO || "ca-mukulverma/mvc-desk",
+    installer: "MCDesk",
+    agent: "MCDesk",
+    usedFor: "bank statements and suspense into TallyPrime",
   },
   // The Windows Audit Agent for internal-audit clients (docs/AUDIT_DESK.md): reads Tally read-only and the drop
   // folder; installed on every PC of the client's office. One key per client company.
