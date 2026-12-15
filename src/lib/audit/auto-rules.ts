@@ -50,12 +50,11 @@ export function vcmp(a: string, b: string) {
 }
 
 /**
- * What the heartbeat tells a PC about updates: install `version` now, or nothing. A newer version is installed by
- * itself when the client is on "auto", when Admin published it as mandatory, or once MVC staff approved it.
+ * What the heartbeat tells a PC about updates: install `version` now, or nothing. Always automatic: a newer version
+ * published in Control Centre is installed by every PC by itself (never an older one).
  */
-export function updateFor(pcVersion: string, latest: Latest | null, s: Pick<AuditSettings, "updates">, approved: string | null) {
+export function updateFor(pcVersion: string, latest: Latest | null) {
   if (!latest || !pcVersion || vcmp(latest.version, pcVersion) <= 0) return null;
-  if (s.updates === "ask" && !latest.mandatory && approved !== latest.version) return null;
   return { version: latest.version, url: latest.url, sha256: latest.sha256 };
 }
 

@@ -111,8 +111,8 @@ reads that file straight from R2, through a link it got at its last hourly conta
 This costs nothing on Vercel, Redis or Neon. When the file shows a new press, the PC does the hourly round at once:
 the PC with the company open in Tally pulls, the documents are picked up, and the desk runs the checks straight
 away (no hourly wait). New points come as notifications as usual. The Overview shows "Asked hh:mm by X" and which
-PCs have answered. A press from before a PC started is not acted on again. **Update now** (clients set to "ask")
-uses the same file, so the PCs install the update within about 3 minutes.
+PCs have answered. A press from before a PC started is not acted on again. A **Check now** also makes the PCs pick
+up a newly published version within about 3 minutes.
 
 **Re-check the data already here** (on the Run the checks card) runs the checks on what the desk already has,
 without asking the PCs.
@@ -132,8 +132,8 @@ told once, so the staff can ask the client's staff to put it again. The client i
    builds it in about 3 minutes (`.github/workflows/audit-agent.yml`).
 2. **Publish** it (all clients, or chosen ones; "mandatory" if it must go everywhere).
 3. Every PC learns of it at its next hourly contact, downloads it with its key, checks the SHA-256,
-   replaces itself and restarts. A client set to **"Wait until MVC staff press Update now"** waits until a staff
-   member presses **Update now** on its Overview (mandatory versions do not wait); then within about 3 minutes.
+   replaces itself and restarts. **Always automatic**: there is no setting to hold an update, and nobody at the
+   client's office or at MVC presses anything.
 4. Control Centre → Updates shows **every PC's version** (green: latest, amber: not yet) and the reason of a
    failed try; the client's Overview shows the same. A failed try is repeated every hour; the old program is
    kept as `.old` and stays in place if anything goes wrong.
@@ -151,8 +151,15 @@ client → **Settings** → **Load a Tally export** (Admin). Then **Run checks**
 ## 3A. GST (monthly filers)
 
 **GSTR-2B follow-up**
-- MVC loads each month's 2B JSON (Files → GSTR-2B). On the 14th a reminder asks for it.
-- On day one, load every month of the year so far; the lists cover them all.
+- **No separate download for the audit.**
+  - The desk takes every GSTR-2B JSON already kept in **Compliance**, whether it came from the download queue, an
+    upload or the extension.
+  - It finds them by the client's link in Control Centre (Portal client) or by its GSTIN in the desk's Settings.
+  - A 2B on the Files tab is used too; for each month the newest file wins.
+  - The list of Compliance files is cached for two hours, so a 2B saved there is picked up within two hours, and by
+    the daily job at the latest.
+  - On the 14th the reminder only says to save the 2B in Compliance as usual.
+- All months of the year so far are covered at once, as long as Compliance has them.
 - Two lists come out:
   - **In 2B, not in books**: a bill to enter.
   - **In books, not in 2B**: the supplier has to file. A bill dated after the last 2B loaded is left out.
@@ -193,8 +200,10 @@ client → **Settings** → **Load a Tally export** (Admin). Then **Run checks**
   "Latest" means a file from today or yesterday.
 - When Marg is not latest, it comes from Tally, with a warning to get today's file. On the 8th a reminder asks for
   it.
-- After filing, load the GSTR-1 JSON from the portal (Files → GSTR-1 filed (JSON)). It is compared with Marg bill
-  by bill (B2B, credit notes) and in total (B2C). Every difference is a point.
+- After filing, the **GSTR-1 JSON kept in Compliance** for the month is used by itself (or one loaded on Files →
+  GSTR-1 filed (JSON)). It is compared with Marg bill by bill (B2B, credit notes) and in total (B2C). Every
+  difference is a point.
+- A 2B or filed GSTR-1 in Compliance also counts as "there" in the Overview's list of files still needed.
 
 **Marg's back-dated changes**
 - Every Marg sales book that comes in is compared with the one before. Bills of earlier dates **added, changed or

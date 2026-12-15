@@ -96,8 +96,6 @@ export interface AuditSettings {
   // The folder on the client's shared drive where their staff put the documents every day (bank statements, Marg
   // files ...), as the PCs see it, e.g. \\ACCOUNTS-PC\MVC Audit\Advantage. The agent reads it; nothing is set on the PCs.
   sharedFolder?: string;
-  // New agent versions: "auto" installs them by itself; "ask" waits until MVC staff press Update now on the desk
-  updates?: "auto" | "ask";
   // Admin's own materiality figures by area (src/lib/audit/materiality.ts); the rest follow the books
   materiality?: Partial<Record<string, number>>;
   // expense ledgers under RCM (transport / rent / advocate ...) with the rate (src/lib/audit/gst.ts)

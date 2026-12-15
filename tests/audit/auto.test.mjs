@@ -57,16 +57,11 @@ test("message: high points first, at most five listed, unreadable files, link to
   assert.doesNotMatch(m.content, /Manish|Rashmi/); // internal only: no client contact is messaged
 });
 
-test("updates: newer only; 'ask' waits for MVC staff unless mandatory", () => {
-  const latest = { version: "1.10.0", url: "/api/desk/download?v=1.10.0", sha256: "a".repeat(64), notes: "", mandatory: false };
-  assert.deepEqual(A.updateFor("1.9.2", latest, { updates: "auto" }, null), { version: "1.10.0", url: latest.url, sha256: latest.sha256 });
-  assert.equal(A.updateFor("1.10.0", latest, { updates: "auto" }, null), null);
-  assert.equal(A.updateFor("1.11.0", latest, { updates: "auto" }, null), null); // never back to an older one
-  assert.equal(A.updateFor("1.9.2", latest, { updates: "ask" }, null), null);
-  assert.equal(A.updateFor("1.9.2", latest, { updates: "ask" }, "1.9.5"), null); // approved an earlier version only
-  assert.ok(A.updateFor("1.9.2", latest, { updates: "ask" }, "1.10.0"));
-  assert.ok(A.updateFor("1.9.2", { ...latest, mandatory: true }, { updates: "ask" }, null));
-  assert.equal(A.updateFor("", latest, { updates: "auto" }, null), null);
-  assert.equal(A.updateFor("1.0.0", null, { updates: "auto" }, null), null);
-  assert.equal(S.defaultSettings("X", "X").updates, "auto");
+test("updates: always automatic, newer only, never back", () => {
+  const latest = { version: "1.10.0", url: "https://x/y.exe", sha256: "a".repeat(64), notes: "", mandatory: false };
+  assert.deepEqual(A.updateFor("1.9.2", latest), { version: "1.10.0", url: latest.url, sha256: latest.sha256 });
+  assert.equal(A.updateFor("1.10.0", latest), null);
+  assert.equal(A.updateFor("1.11.0", latest), null); // never back to an older one
+  assert.equal(A.updateFor("", latest), null);
+  assert.equal(A.updateFor("1.0.0", null), null);
 });

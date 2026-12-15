@@ -11,7 +11,6 @@ import type { AgentHealth } from "./report";
 const PC = (code: string) => `audit:pc:${code}`; // hash: pc -> JSON
 // "pull": reading Tally; "files": reading the shared folder (any PC that can see it; one at a time)
 const LOCK = (code: string, what = "pull") => (what === "files" ? `audit:fileslock:${code}` : `audit:lock:${code}`);
-const APPROVED = (code: string) => `audit:update:${code}`;
 const VERSIONS = (code: string) => `audit:ver:${code}`;
 const DAY = 86400;
 export const LOCK_SECONDS = 300;
@@ -100,15 +99,6 @@ export { updateFor, type Latest };
 export async function latestAgent(code: string): Promise<Latest | null> {
   const l = (await latestFor(code, "AUDIT_DESK")) as Partial<Latest>;
   return l.version ? (l as Latest) : null;
-}
-
-export async function approvedVersion(code: string) {
-  try { return await redis.get(APPROVED(code)); } catch { return null; }
-}
-
-/** MVC staff pressed "Update now" (client set to "ask"): every PC installs this version at its next heartbeat. */
-export async function approveUpdate(code: string, version: string) {
-  await redis.set(APPROVED(code), version, "EX", 14 * DAY);
 }
 
 /**

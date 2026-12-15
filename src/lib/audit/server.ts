@@ -34,6 +34,7 @@ import type { AgentHealth, FileEntry, Report15 } from "./report";
 import { runChecks, type RunResult } from "./run";
 import { withDefaults } from "./settings";
 import { readJsonFile, readSheets } from "./sheets";
+import { complianceDocs, newestByMonth, readCDoc } from "./compliance-src";
 import { emptyState, logPull, mergeMonth, planMerge, sweepMonth, type GuidIndex, type SyncState } from "./sync";
 import type { Area, AuditSettings, Books, CashCount, Issue, Masters, Visit, Voucher, VouchList } from "./types";
 
@@ -274,6 +275,16 @@ export async function loadInputs(code: string, from: string, to: string): Promis
       out.b2b.push(...parse2b(readJsonFile(await readFileBuf(f))));
     } catch {
       out.problems.push(`${f.name}: not a GSTR-2B JSON file`);
+    }
+  }
+  // months with no 2B on the Files tab: the one already kept in Compliance (no second download)
+  const have2b = new Set(newest("gstr2b").map((f) => f.month));
+  const s = await settingsOf(code);
+  if (s) {
+    const cdocs = await complianceDocs(code, s.gstin).catch(() => []);
+    for (const [m, d] of newestByMonth(cdocs, "2b")) {
+      if (!months.has(m) || have2b.has(m)) continue;
+      try { out.b2b.push(...parse2b(await readCDoc(d))); } catch { out.problems.push(`${d.name} (Compliance): not a GSTR-2B JSON file`); }
     }
   }
   for (const f of newest("bank")) {

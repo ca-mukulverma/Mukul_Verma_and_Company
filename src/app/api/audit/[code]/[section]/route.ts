@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { gunzipSync } from "zlib";
 import { downloadUrl, readJson, readObject, uploadUrl, viewUrl, writeJson } from "@/lib/r2";
-import { approvedVersion, approveUpdate, askPcs, health, lastAsk, latestAgent } from "@/lib/audit/agent";
+import { askPcs, health, lastAsk, latestAgent } from "@/lib/audit/agent";
 import { autoCheck, type AutoRun } from "@/lib/audit/auto";
+import { complianceDocs } from "@/lib/audit/compliance-src";
 import { closeRcm, gstMonth, mail2b, materialityOf, onMargFile, refresh2b, runParties, type PartyRun, type SentMail } from "@/lib/audit/gst-desk";
 import { validVoucher } from "@/lib/audit/sync";
 import { allBalances, balanceOn, monthsBetween, r2, Tree } from "@/lib/audit/books";
@@ -70,7 +71,8 @@ export async function GET(req: NextRequest, ctx: Ctx) {
           agent: await health(code, st.lastPull, st.lastPullPc),
           company: m?.company ?? null, banks, cashLedgers: m ? cashLedgers({ masters: m, vouchers: [] }) : [],
           counts: { open: open.length, high: open.filter((i) => i.severity === "high").length, notDone: open.filter((i) => i.status === "not_done").length, awaitingVerdict: awaitingVerdict(issues).length, pushed: open.filter((i) => i.pushed).length },
-          missing: missingFiles(files, s, month, banks), month,
+          // a 2B / filed GSTR-1 already kept in Compliance counts as there
+          missing: missingFiles([...files, ...(await complianceDocs(code, s.gstin).catch(() => [])).map((d) => ({ key: d.key, name: d.name, kind: (d.kind === "2b" ? "gstr2b" : "gstr1_json") as FileKind, month: d.month, size: 0, sha256: "", from: "Compliance", at: d.at }))], s, month, banks), month,
           checklist: checklist({
             vouched: vouch ? { total: vouch.lines.length, marked: vouch.lines.filter((l) => l.mark).length } : null,
             cashCounted: cash.some((c) => c.at.slice(0, 7) === month || c.at.slice(0, 7) > month),
@@ -80,7 +82,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
           }),
           lastRun: run ? { at: run.at, from: run.from, to: run.to, by: run.by, findings: run.findings.length, skipped: run.skipped, problems: run.problems } : null,
           lastVisit: visits[0] ?? null, lastCash: cash[0] ?? null,
-          updates: { mode: s.updates ?? "auto", latest: await latestAgent(code).catch(() => null), approved: await approvedVersion(code) },
+          updates: { latest: await latestAgent(code).catch(() => null) },
           auto: await read<AutoRun | null>(K.auto(code), null),
           ask: await lastAsk(code),
           areas: AREAS, checkAreas: CHECK_AREAS, problems: VOUCH_PROBLEMS, denominations: DENOMINATIONS, fileKinds: FILE_KINDS,
@@ -281,13 +283,6 @@ export async function POST(req: NextRequest, ctx: Ctx) {
           return bad((e as Error).message, 409);
         }
       }
-      case "update": {
-        const latest = await latestAgent(code).catch(() => null);
-        if (!latest) return bad("No agent version is published in Control Centre → Updates");
-        try { await approveUpdate(code, latest.version); } catch { return bad("Could not reach the agent queue (Redis)", 503); }
-        const soon = await askPcs(code, who.name, "update").then(() => true, () => false);
-        return NextResponse.json({ ok: true, version: latest.version, message: `Every PC installs version ${latest.version} ${soon ? "within about 3 minutes" : "at its next contact (within the hour)"} and restarts by itself.` });
-      }
       case "check": {
         // the same automatic run the agent triggers, now (new points are notified)
         return NextResponse.json({ ok: true, message: await autoCheck(code, { force: true }) });
@@ -368,7 +363,6 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
         next.sharedFolder = next.sharedFolder?.trim() || undefined;
         if (next.sharedFolder && (next.sharedFolder.length > 300 || !/^(\\\\[^\\/]+[\\/][^\\/]+|[A-Za-z]:[\\/])/.test(next.sharedFolder)))
           return bad("Write the shared folder like \\\\ACCOUNTS-PC\\MVC Audit\\Advantage (or D:\\MVC Audit\\Advantage)");
-        if (next.updates !== "auto" && next.updates !== "ask") next.updates = "auto";
         const mat = z.record(z.string(), z.number().min(0).max(1e10)).safeParse(next.materiality ?? {});
         if (!mat.success) return bad("Materiality: amounts only");
         next.materiality = mat.data;
