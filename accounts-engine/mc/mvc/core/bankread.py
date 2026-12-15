@@ -52,7 +52,7 @@ def money(v) -> float:
     if isinstance(v, (int, float)):
         return float(v)
     t = str(v).replace("−", "-").replace(",", "").replace("INR", "").replace("₹", "").strip()
-    neg = (t.startswith("(") and t.endswith(")")) or bool(re.search(r"\bDR\.?$", t, re.I))
+    neg = (t.startswith("(") and t.endswith(")")) or bool(re.search(r"(?:^|[^A-Z])DR\.?$", t, re.I))   # '...09Dr' too
     t = t.strip("()")
     m = re.search(r"-?\d+(?:\.\d+)?", t)
     if not m:
@@ -233,33 +233,52 @@ def read_pdf(path: str, password: str = "") -> dict:
                     elif t.startswith("deposit") or t.startswith("credit"):
                         col_x["cr"] = w["x1"]
                 continue
-            if "openingbalance" in low or "balanceb/f" in low:
-                nums = [w for w in ln if MONEY.match(w["text"])]
-                if nums:
-                    opening = money(nums[-1]["text"])
-            d = pdate(ln[0]["text"]) or (pdate(" ".join(w["text"] for w in ln[:3])) if len(ln) > 2 else None)
-            # amounts may carry a separate 'Dr'/'Cr' word after them
+            # amounts may carry a separate 'Dr'/'Cr' word after them ('10,58,091.09 Dr')
             joined = []
-            for w in ln[1:]:
+            for w in ln:
                 if joined and w["text"].lower().rstrip(".") in ("dr", "cr") and MONEY.match(joined[-1]["text"]):
                     joined[-1] = {**joined[-1], "text": joined[-1]["text"] + " " + w["text"]}
                 else:
                     joined.append(w)
             nums = [w for w in joined if MONEY.match(w["text"])]
+            if "openingbalance" in low or "balanceb/f" in low or "broughtforward" in low:
+                if nums:
+                    opening = money(nums[-1]["text"])
+                continue                                   # the opening balance is not a transaction
+            # the date may come after a bank reference ('M890548 30 Nov 2026 ...', IndusInd)
+            d, dwords = None, []
+            for k in range(min(4, len(joined))):
+                for span in (1, 3):
+                    ws = joined[k:k + span]
+                    if len(ws) == span and (dd := pdate(" ".join(w["text"] for w in ws))):
+                        d, dwords = dd, ws
+                        break
+                if d:
+                    break
             if d and nums:
-                amt_words = nums[-2:] if len(nums) >= 2 else nums
-                bal = money(amt_words[-1]["text"]) if len(amt_words) == 2 else None
-                aw = amt_words[0]
-                narr = " ".join(w["text"] for w in joined if w not in nums and not pdate(w["text"]))
-                cur = {"date": d, "narration": narr, "ref": "", "amount": abs(money(aw["text"])), "x": aw["x1"],
-                       "balance": bal, "debit": 0.0, "credit": 0.0}
-                txns.append(cur)
+                drop = set(map(id, nums)) | set(map(id, dwords))
+                narr = " ".join(w["text"] for w in joined if id(w) not in drop and not pdate(w["text"].strip("'")))
+                if len(nums) >= 3:                         # Debit / Credit / Balance columns all printed
+                    dr, cr = abs(money(nums[-3]["text"])), abs(money(nums[-2]["text"]))
+                    cur = {"date": d, "narration": narr, "ref": "", "amount": dr or cr, "x": 0.0,
+                           "balance": money(nums[-1]["text"]), "debit": 0.0, "credit": 0.0,
+                           "side": "cr" if cr and not dr else "dr"}
+                else:
+                    amt_words = nums[-2:] if len(nums) >= 2 else nums
+                    bal = money(amt_words[-1]["text"]) if len(amt_words) == 2 else None
+                    aw = amt_words[0]
+                    cur = {"date": d, "narration": narr, "ref": "", "amount": abs(money(aw["text"])), "x": aw["x1"],
+                           "balance": bal, "debit": 0.0, "credit": 0.0}
+                if cur["amount"]:
+                    txns.append(cur)
             elif cur is not None and not nums and len(text) < 120 and not low.startswith(("page", "statement")):
                 cur["narration"] += " " + text
     prev = opening
     for t in txns:
         a = t["amount"]
-        if prev is not None and t["balance"] is not None and abs(abs(prev - t["balance"]) - a) < 0.05:
+        if t.get("side"):
+            is_cr = t.pop("side") == "cr"
+        elif prev is not None and t["balance"] is not None and abs(abs(prev - t["balance"]) - a) < 0.05:
             is_cr = t["balance"] > prev
         elif col_x.get("dr") and col_x.get("cr"):
             is_cr = abs(t["x"] - col_x["cr"]) < abs(t["x"] - col_x["dr"])
