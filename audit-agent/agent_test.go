@@ -125,6 +125,7 @@ type fakeSite struct {
 	shared   string       // the documents folder set on the desk (hello / heartbeat)
 	offer    *UpdateOffer // an update offered in the heartbeat
 	askURL   string       // the link to the "Check now" file given in the heartbeat
+	company  string       // the Tally company name sent in the heartbeat (corrected on the desk)
 }
 
 func (s *fakeSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -153,7 +154,7 @@ func (s *fakeSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "hello":
 		json.NewEncoder(w).Encode(map[string]any{"code": "ADVANTAGE", "name": "Advantage Marketing", "tallyCompany": "Advantage Marketing", "folders": []string{"Bank Statements", "GSTR-2B", "Marg Sales"}, "bankFolders": []string{"SBI Current A_c"}, "pullTimes": []string{}, "heartbeatMinutes": 5, "dropFolder": s.shared})
 	case "heartbeat":
-		json.NewEncoder(w).Encode(map[string]any{"pull": true, "lastAlterId": s.lastAlt, "fullDone": s.fullDone, "dropFolder": s.shared, "update": s.offer, "askUrl": s.askURL})
+		json.NewEncoder(w).Encode(map[string]any{"pull": true, "lastAlterId": s.lastAlt, "fullDone": s.fullDone, "dropFolder": s.shared, "update": s.offer, "askUrl": s.askURL, "tallyCompany": s.company})
 	case "lock":
 		json.NewEncoder(w).Encode(map[string]any{"granted": s.lockFree || body["release"] == true, "holder": map[bool]string{true: "THIS", false: "OTHER-PC"}[s.lockFree]})
 	case "file":
@@ -822,5 +823,33 @@ func TestRenamedVoucherTypes(t *testing.T) {
 	}
 	if m.vtypes["RECEIVED HO"] != "Receipt" || m.vtypes["Receipt BR"] != "Receipt" || m.vtypes["Cash Payment"] != "Payment" {
 		t.Fatalf("bases %v", m.vtypes)
+	}
+}
+
+// The company name corrected on the desk reaches a running agent at its next contact; why nothing is pulled is logged once.
+func TestCompanyNameFromHeartbeatAndWhyLogged(t *testing.T) {
+	fs := &fakeSite{lockFree: true, fullDone: true}
+	a, _ := setupAgent(t, &fakeTally{}, fs)
+	var logs strings.Builder
+	a.Log = log.New(&logs, "", 0)
+	ctx := context.Background()
+	a.Tick(ctx, false)
+	cr := a.clients[0]
+	cr.hello.TallyCompany = "Wrong Name"
+	a.Tick(ctx, false)
+	if !strings.Contains(logs.String(), "\"Wrong Name\" is not open in Tally here") {
+		t.Fatalf("logs: %s", logs.String())
+	}
+	before := strings.Count(logs.String(), "is not open in Tally here")
+	a.Tick(ctx, false)
+	if strings.Count(logs.String(), "is not open in Tally here") != before {
+		t.Fatal("logged once, not every round")
+	}
+	fs.mu.Lock()
+	fs.company = "Advantage Marketing"
+	fs.mu.Unlock()
+	a.Tick(ctx, false)
+	if cr.hello.TallyCompany != "Advantage Marketing" || !strings.Contains(logs.String(), "pulling from this PC") {
+		t.Fatalf("name %q logs %s", cr.hello.TallyCompany, logs.String())
 	}
 }

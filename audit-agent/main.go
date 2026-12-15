@@ -87,7 +87,7 @@ func main() {
 		checkKeys(c, dir)
 		err := installService()
 		if err != nil && err.Error() == "already installed" {
-			fmt.Println("Already installed on this PC: it updates by itself.")
+			fmt.Println("Already installed on this PC: this version is in place now and running (it updates by itself from now on).")
 		} else {
 			must(err)
 			fmt.Println("Installed and started: MVC Audit Agent. It runs by itself from now on, also after a restart, and updates itself.")

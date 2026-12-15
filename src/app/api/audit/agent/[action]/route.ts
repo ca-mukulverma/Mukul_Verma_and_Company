@@ -102,7 +102,7 @@ async function handle(request: NextRequest, action: string) {
     const open = companies.some((c) => normName(c) === normName(s.tallyCompany));
     const changed = b.altVchId !== undefined && Number(b.altVchId) !== st.altVchId;
     const mChanged = b.altMstId !== undefined && Number(b.altMstId) !== st.altMstId;
-    return NextResponse.json({ companyOpen: open, pull: open && (pullNow || !st.fullDone || changed || mChanged), pullNow, mastersChanged: mChanged, lastAlterId: st.lastAlterId, fullDone: st.fullDone, dropFolder: s.sharedFolder || null, update,
+    return NextResponse.json({ companyOpen: open, pull: open && (pullNow || !st.fullDone || changed || mChanged), pullNow, mastersChanged: mChanged, lastAlterId: st.lastAlterId, fullDone: st.fullDone, dropFolder: s.sharedFolder || null, update, tallyCompany: s.tallyCompany,
       askUrl: await askLink(code).catch(() => null) });
   }
 
