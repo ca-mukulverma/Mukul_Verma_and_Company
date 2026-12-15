@@ -1,6 +1,6 @@
 // Sales and purchase registers from Tally (SOP section 5; plan E-1, E-2): tax = taxable x rate, CGST = SGST,
 // inter-state only IGST. Also the bill list the 2B match and the GST checks use.
-import { booksFor, GST_RATES, inr, month, near, partyOf, r2, rateInName, taxHead, Tree } from "./books";
+import { booksFor, GST_RATES, inr, lineRate, month, near, partyOf, r2, rateInName, taxHead, Tree } from "./books";
 import type { Books, Finding, Voucher } from "./types";
 
 export interface RegisterBill {
@@ -19,6 +19,7 @@ export interface RegisterBill {
   rcm: number;
   total: number;
   ratesNamed: number[]; // rates written in the tax ledgers' names
+  taxByLines: number | null; // the tax the bill should carry when every sales / purchase line's ledger names its rate
   lines: { ledger: string; amount: number }[];
 }
 
@@ -40,6 +41,7 @@ export function registerBills(b: Books, from: string, to: string, tree = new Tre
     const L = party ? tree.ledger(party) : undefined;
     // Sales / credit notes: income lines are credits; purchases / debit notes: expense lines are debits. Take absolute values.
     let taxable = 0, cgst = 0, sgst = 0, igst = 0, cess = 0, rcm = 0;
+    let byLines = 0, allNamed = true;
     const rates: number[] = [];
     for (const ln of v.lines) {
       const h = taxHead(tree, ln.ledger);
@@ -50,8 +52,12 @@ export function registerBills(b: Books, from: string, to: string, tree = new Tre
       else if (h === "cess") cess += a;
       else if (h === "rcm") rcm += a;
       else if (h === "tds" || h === "tcs") continue;
-      else if (tree.isSales(ln.ledger) || tree.isPurchase(ln.ledger) || ((kind === "purchase" || kind === "debit_note") && tree.nature(ln.ledger) !== "" && !tree.isParty(ln.ledger) && !tree.isBank(ln.ledger) && !tree.isCash(ln.ledger) && !/round/i.test(ln.ledger)))
+      else if (tree.isSales(ln.ledger) || tree.isPurchase(ln.ledger) || ((kind === "purchase" || kind === "debit_note") && tree.nature(ln.ledger) !== "" && !tree.isParty(ln.ledger) && !tree.isBank(ln.ledger) && !tree.isCash(ln.ledger) && !/round/i.test(ln.ledger))) {
         taxable += a;
+        const lr = lineRate(ln.ledger);
+        if (lr === null) allNamed = false;
+        else byLines += (a * lr) / 100;
+      }
       if (h && h !== "rcm") {
         const r = rateInName(ln.ledger);
         if (r !== null) rates.push(h === "igst" ? r : r * 2);
@@ -74,6 +80,7 @@ export function registerBills(b: Books, from: string, to: string, tree = new Tre
       rcm: r2(rcm),
       total: r2(total),
       ratesNamed: [...new Set(rates)],
+      taxByLines: taxable > 0 && allNamed ? r2(byLines) : null,
       lines: v.lines,
     });
   }
@@ -109,8 +116,13 @@ export function registerFindings(bills: RegisterBill[], companyGstin: string): F
       out.push({ ...base, key: `${area}:intra:${bl.guid}`, check: "intra_igst", severity: "high", title: "Same-state bill with IGST", detail: `${what}: party GSTIN ${bl.gstin} is of this state, so CGST + SGST should be charged, not IGST.`, amount: r2(bl.igst) });
     if (bl.taxable > 0) {
       const rate = effectiveRate(bl);
-      // With one rate in the tax ledgers' names: tax must be taxable x that rate
-      if (bl.ratesNamed.length === 1) {
+      // Each sales / purchase ledger names its rate ("5 GST ... SALE", "12 GST ... SALE"): the tax must be the sum of
+      // each line x its rate, also on a bill with items at more than one rate
+      if (bl.taxByLines !== null) {
+        if (!near(bl.taxByLines, tax, Math.max(1, bl.taxable * 0.0005)))
+          out.push({ ...base, key: `${area}:tax:${bl.guid}`, check: "tax_wrong", severity: "high", title: "Tax not equal to taxable value x rate", detail: `${what}: by the rates in the ${area === "sales" ? "sales" : "purchase"} ledgers the tax is ${inr(bl.taxByLines)}, but tax charged is ${inr(tax)}.`, amount: r2(tax - bl.taxByLines) });
+      } else if (bl.ratesNamed.length === 1) {
+        // With one rate in the tax ledgers' names: tax must be taxable x that rate
         const want = r2((bl.taxable * bl.ratesNamed[0]) / 100);
         if (!near(want, tax, Math.max(1, bl.taxable * 0.0005)))
           out.push({ ...base, key: `${area}:tax:${bl.guid}`, check: "tax_wrong", severity: "high", title: "Tax not equal to taxable value x rate", detail: `${what}: taxable ${inr(bl.taxable)} x ${bl.ratesNamed[0]}% = ${inr(want)}, but tax charged is ${inr(tax)}.`, amount: r2(tax - want) });

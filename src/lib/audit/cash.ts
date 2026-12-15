@@ -35,14 +35,20 @@ function flagsFor(c: CashLine, all: CashLine[], s: AuditSettings, tree: Tree): s
   if (c.amount < 0 && !contra && amt > s.cashLimit && (tree.isExpense(c.other) || tree.under(c.other, "Sundry Creditors") || tree.nature(c.other) === "asset"))
     f.push(`Cash payment over ${inr(s.cashLimit)} (40A(3))`);
   if (c.amount > 0 && !contra && amt >= s.cashReceiptLimit) f.push(`Cash receipt of ${inr(s.cashReceiptLimit)} or more (269ST)`);
+  const said = (x: CashLine) => (x.v.narration ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  const num = (x: CashLine) => (x.v.number ?? "").trim();
   const twin = all.find(
     (o) =>
       o !== c &&
       o.v.guid !== c.v.guid &&
-      ((o.v.number && o.v.number === c.v.number && o.v.type === c.v.type) ||
+      // two entries whose narrations differ ("goods to Indore" / "goods received") are two payments
+      !(said(o) && said(c) && !said(o).includes(said(c)) && !said(c).includes(said(o))) &&
+      // the same number on the same day for the same party or amount (many offices restart numbering every day or
+      // reuse a number for several parties: that alone is not a duplicate)
+      ((num(o) && num(o) === num(c) && o.v.type === c.v.type && o.v.date === c.v.date && (o.other === c.other || near(o.amount, c.amount, 0.01))) ||
         (o.v.date === c.v.date && near(o.amount, c.amount, 0.01) && o.other === c.other)),
   );
-  if (twin) f.push(`Duplicate? Same ${twin.v.number === c.v.number ? "voucher no." : "date, amount and ledger"} as ${twin.v.type} ${twin.v.number} of ${twin.v.date}`);
+  if (twin) f.push(`Duplicate? Same ${num(twin) && num(twin) === num(c) ? "voucher no." : "date, amount and ledger"} as ${twin.v.type} ${twin.v.number} of ${twin.v.date}`);
   if (!c.v.narration?.trim()) f.push("No narration");
   if (Number.isInteger(amt) && amt >= 10000 && amt % 1000 === 0 && c.amount < 0 && !contra) f.push("Round amount");
   return f;

@@ -65,7 +65,8 @@ const HINTS: Hint[] = [
   { re: /income ?tax\b|advance tax|self assessment/i, bad: (n) => n === "expense", why: "income tax is not an expense in the P&L of the company (provision / tax expense below profit)", kinds: ["company"] },
   { re: /machine|vehicle|car\b|scooter|computer|laptop|furniture|building|plant|air ?condition|\bac\b|printer|mobile phone/i, bad: (n) => n === "expense", why: "looks like a fixed asset booked as an expense" },
   { re: /rent received|interest received|commission received|discount received|income/i, bad: (n) => n === "expense", why: "an income booked under expenses" },
-  { re: /\b(c|s|i)gst\b|\btds\b|\btcs\b|professional tax/i, bad: (_n, g) => !/duties|tax|current liabilities|loans & advances|current assets/i.test(g), why: "a tax ledger outside Duties & Taxes" },
+  // not "5 IGST MEDICINE PURCHASES" (a purchase ledger by rate) nor "TDS INTEREST" (an expense)
+  { re: /^(?!.*\b(interest|late fee|penalty)\b).*(\b(c|s|i)gst\b|\btds\b|\btcs\b|professional tax)/i, bad: (_n, g) => !/duties|tax|current liabilities|loans & advances|current assets|purchase|sales/i.test(g), why: "a tax ledger outside Duties & Taxes" },
   { re: /\bbank\b|a\/c no|\bsb\b|current a\/c/i, bad: (n, g) => (n === "expense" || n === "income") && !/charge|interest|commission/i.test(g), why: "a bank account outside Bank Accounts" },
   { re: /capital/i, bad: (n) => n === "expense" || n === "income", why: "capital belongs in Capital Account" },
 ];

@@ -229,3 +229,46 @@ test("run: everything together, with the partner company", () => {
   const again = RUN.runChecks({ books: adv, settings, from: "2026-11-01", to: "2026-11-30", today: "2027-01-15", b2b: G.parse2b(F.B2B_JSON), statements: { "SBI Current A/c": lines }, partner: { books: rudra, settings: rs, isA: false } });
   assert.deepEqual(again.findings.map((f) => f.key).sort(), out.findings.map((f) => f.key).sort());
 });
+
+// Seen on a real client's books: sales and purchase ledgers by rate ("5 GST ... SALE", "12 IGST ... PURCHASES"),
+// bills with items at two rates, and receipt numbers that start again every day.
+test("books by rate ledgers: tax per line's rate, purchase ledgers named IGST, numbering that repeats", () => {
+  const masters = {
+    company: { name: "X" },
+    groups: F.GROUPS,
+    ledgers: [
+      F.L("5 GST MEDICINE SALE", "Sales Accounts"), F.L("12 GST MEDICINE SALE", "Sales Accounts"),
+      F.L("12 IGST MEDICINE PURCHASES", "Purchase Accounts"), F.L("S CGST", "Duties & Taxes"), F.L("S SGST", "Duties & Taxes"),
+      F.L("P IGST", "Duties & Taxes"), F.L("Round Off", "Indirect Expenses"),
+      F.L("Medical Store", "Sundry Debtors", 0, { gstin: F.SUP_GSTIN }), F.L("Delhi Supplier", "Sundry Creditors", 0, { gstin: F.DELHI_GSTIN }),
+      F.L("Cash", "Cash-in-Hand", 100000), F.L("Party A", "Sundry Debtors"), F.L("Party B", "Sundry Debtors"),
+    ],
+    at: "2026-12-01T00:00:00Z",
+  };
+  const books = {
+    masters,
+    vouchers: [
+      // 21,648 x 5% + 1,729.78 x 12% = 1,082.40 + 207.57 = 1,289.97 (CGST + SGST 644.99 each): right
+      F.V("2026-11-02", "Sales", "CR-6", [["Medical Store", 24668], ["5 GST MEDICINE SALE", -21648], ["12 GST MEDICINE SALE", -1729.78], ["S CGST", -644.99], ["S SGST", -644.99], ["Round Off", -0.24]]),
+      // the same bill with 200 too little tax
+      F.V("2026-11-02", "Sales", "CR-7", [["Medical Store", 24468], ["5 GST MEDICINE SALE", -21648], ["12 GST MEDICINE SALE", -1729.78], ["S CGST", -544.99], ["S SGST", -544.99], ["Round Off", -0.24]]),
+      F.V("2026-11-03", "Purchase", "P-1", [["Delhi Supplier", -46305], ["12 IGST MEDICINE PURCHASES", 41344.03], ["P IGST", 4961.28], ["Round Off", -0.31]], { type: "H.O. PURCHASES" }),
+      F.V("2026-11-04", "Receipt", "1", [["Cash", 3000], ["Party A", -3000]]),
+      F.V("2026-11-05", "Receipt", "1", [["Cash", 3000], ["Party A", -3000]]),
+      F.V("2026-11-05", "Receipt", "2", [["Cash", 500], ["Party A", -500]]),
+      F.V("2026-11-05", "Receipt", "2", [["Cash", 700], ["Party B", -700]]),
+    ],
+  };
+  const t = new B.Tree(masters);
+  assert.equal(B.lineRate("5 GST MEDICINE SALE"), 5);
+  assert.equal(B.lineRate("12 IGST MEDICINE PURCHASES"), 12);
+  assert.equal(B.lineRate("Sales GST 18%"), 18);
+  assert.equal(B.lineRate("Medicine Sale"), null);
+  assert.equal(B.taxHead(t, "12 IGST MEDICINE PURCHASES"), null, "a purchase ledger, not tax");
+  const f = R.registerFindings(R.registerBills(books, "2026-11-01", "2026-11-30", t), F.ADV_GSTIN);
+  assert.deepEqual(f.filter((x) => x.check === "tax_wrong").map((x) => x.voucher), ["CR-7"]);
+  assert.equal(f.filter((x) => ["rate_odd", "no_taxable"].includes(x.check)).length, 0);
+  const s = { ...settings, kind: "other" };
+  assert.equal(checks(C.cashFindings(books, s, "2026-11-01", "2026-11-30"), "cash_duplicate").length, 0, "the same number on another day, or for another party and amount, is not a duplicate");
+  assert.equal(checks(LG.wrongGroupFindings(masters, s), "wrong_group").length, 0);
+});

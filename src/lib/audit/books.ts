@@ -147,6 +147,8 @@ export type TaxHead = "cgst" | "sgst" | "igst" | "cess" | "tds" | "tcs" | "rcm" 
 export function taxHead(tree: Tree, ledger: string): TaxHead {
   const n = ledger.toUpperCase();
   if (!tree.isDuty(ledger) && !/GST|TDS|TCS/.test(n)) return null;
+  // "12 IGST AYURVEDIC MEDICINE PURCHASES" under Purchase Accounts is the purchase itself, not tax
+  if (!tree.isDuty(ledger) && (tree.isSales(ledger) || tree.isPurchase(ledger))) return null;
   if (/RCM|REVERSE/.test(n)) return "rcm";
   if (/\bTDS\b|T\.D\.S/.test(n)) return "tds";
   if (/\bTCS\b/.test(n)) return "tcs";
@@ -165,6 +167,16 @@ export function rateInName(ledger: string): number | null {
 }
 
 export const GST_RATES = [0, 0.1, 0.25, 1.5, 3, 5, 6, 12, 18, 28, 40];
+
+/**
+ * The GST rate a sales or purchase ledger is for, when its name says so: "5 GST AYURVEDIC MEDICINE SALE",
+ * "12 IGST ... PURCHASES", "Sales GST 18%", "Purchase @ 12%" -> 5 / 12 / 18 / 12. Null when the name has none.
+ */
+export function lineRate(ledger: string): number | null {
+  const m = /(?:^|[\s(])(\d+(?:\.\d+)?)\s*%?\s*(?:I?GST|CGST|SGST)\b/i.exec(ledger) ?? /\bGST\b[^\d]{0,6}(\d+(?:\.\d+)?)\s*%/i.exec(ledger);
+  const v = m ? Number(m[1]) : rateInName(ledger);
+  return v !== null && GST_RATES.includes(v) && v > 0 ? v : null;
+}
 
 export function booksFor(b: Books, from: string, to: string): Voucher[] {
   return b.vouchers.filter((v) => !v.cancelled && !v.optional && v.date >= from && v.date <= to);
