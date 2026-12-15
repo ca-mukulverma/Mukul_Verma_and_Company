@@ -213,8 +213,9 @@ test("run: everything together, with the partner company", () => {
   const rudra = F.rudra();
   const rs = { ...S.defaultSettings("RUDRA", "Rudra Herbals Private Limited"), kind: "company", gstin: F.RUDRA_GSTIN, partner: "ADVANTAGE" };
   const { lines } = K.readStatement(F.STATEMENT_ROWS);
+  const withRcm = { ...settings, rcmLedgers: [{ ledger: "Freight Inward", kind: "transport", rate: 5 }] };
   const out = RUN.runChecks({
-    books: adv, settings, from: "2026-11-01", to: "2026-11-30", today: "2027-01-15",
+    books: adv, settings: withRcm, from: "2026-11-01", to: "2026-11-30", today: "2027-01-15",
     b2b: G.parse2b(F.B2B_JSON), statements: { "SBI Current A/c": lines },
     partner: { books: rudra, settings: rs, isA: false },
   });
@@ -226,7 +227,7 @@ test("run: everything together, with the partner company", () => {
   assert.equal(ic.amount, 5000);
   assert.ok(out.skipped.some((s) => s.area === "gst"));
   // the same input gives the same keys (issues are matched on them)
-  const again = RUN.runChecks({ books: adv, settings, from: "2026-11-01", to: "2026-11-30", today: "2027-01-15", b2b: G.parse2b(F.B2B_JSON), statements: { "SBI Current A/c": lines }, partner: { books: rudra, settings: rs, isA: false } });
+  const again = RUN.runChecks({ books: adv, settings: withRcm, from: "2026-11-01", to: "2026-11-30", today: "2027-01-15", b2b: G.parse2b(F.B2B_JSON), statements: { "SBI Current A/c": lines }, partner: { books: rudra, settings: rs, isA: false } });
   assert.deepEqual(again.findings.map((f) => f.key).sort(), out.findings.map((f) => f.key).sort());
 });
 

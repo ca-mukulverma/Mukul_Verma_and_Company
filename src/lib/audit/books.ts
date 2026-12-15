@@ -102,7 +102,8 @@ export class Tree {
   chain(name: string, isGroup = false): string[] {
     const out: string[] = [];
     let g = isGroup ? norm(name) : this.ledgerParent.get(norm(name)) ?? "";
-    for (let i = 0; g && i < 30; i++) {
+    // Tally names the top of the tree "Primary": the last real group before it is the primary group
+    for (let i = 0; g && g !== "primary" && i < 30; i++) {
       out.push(g);
       g = this.parentOf.get(g) ?? "";
     }
@@ -182,16 +183,29 @@ export function booksFor(b: Books, from: string, to: string): Voucher[] {
   return b.vouchers.filter((v) => !v.cancelled && !v.optional && v.date >= from && v.date <= to);
 }
 
-/** The ledger's balance at the end of a day: the year's opening plus every line up to that day. */
+/** The ledger's balance at the end of a day, from Tally's opening (see openingDay): forward, or backwards for an earlier year. */
+/**
+ * The day the ledgers' opening balances are at. Tally gives each ledger's opening at the start of its current
+ * financial year (the year of the pull), also when the books began earlier. Balances of that year run forward from
+ * it; balances of an earlier year run backwards from it.
+ */
+export function openingDay(b: Books): string {
+  const at = (b.masters.at || "").slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(at) ? fyOf(at).from : "0000-01-01";
+}
+
 export function balanceOn(b: Books, ledger: string, day: string, tree?: Tree): number {
   const t = tree ?? new Tree(b.masters);
   const L = t.ledger(ledger);
-  const fy = fyOf(day).from;
+  const od = openingDay(b);
   let bal = L?.opening ?? 0;
   const key = norm(ledger);
   for (const v of b.vouchers) {
-    if (v.cancelled || v.optional || v.date < fy || v.date > day) continue;
-    for (const ln of v.lines) if (norm(ln.ledger) === key) bal += ln.amount;
+    if (v.cancelled || v.optional) continue;
+    const fwd = day >= od && v.date >= od && v.date <= day;
+    const back = day < od && v.date > day && v.date < od;
+    if (!fwd && !back) continue;
+    for (const ln of v.lines) if (norm(ln.ledger) === key) bal += fwd ? ln.amount : -ln.amount;
   }
   return r2(bal);
 }
@@ -207,12 +221,27 @@ export function partyOf(tree: Tree, v: Voucher) {
 
 /** Every ledger's balance at the end of a day (normalised name -> balance), in one pass. */
 export function allBalances(b: Books, day: string): Map<string, number> {
-  const fy = fyOf(day).from;
+  const od = openingDay(b);
   const bal = new Map<string, number>();
   for (const l of b.masters.ledgers) bal.set(norm(l.name), l.opening ?? 0);
   for (const v of b.vouchers) {
-    if (v.cancelled || v.optional || v.date < fy || v.date > day) continue;
-    for (const ln of v.lines) bal.set(norm(ln.ledger), r2((bal.get(norm(ln.ledger)) ?? 0) + ln.amount));
+    if (v.cancelled || v.optional) continue;
+    const fwd = day >= od && v.date >= od && v.date <= day;
+    const back = day < od && v.date > day && v.date < od;
+    if (!fwd && !back) continue;
+    for (const ln of v.lines) bal.set(norm(ln.ledger), r2((bal.get(norm(ln.ledger)) ?? 0) + (fwd ? ln.amount : -ln.amount)));
   }
   return bal;
+}
+
+/** Ledgers whose balance worked out from the vouchers received differs from Tally's own closing (the books here are incomplete). */
+export function closingCheck(b: Books, day: string): { ledger: string; tally: number; here: number }[] {
+  const bal = allBalances(b, day);
+  const out: { ledger: string; tally: number; here: number }[] = [];
+  for (const l of b.masters.ledgers) {
+    if (l.closing === undefined || /profit\s*&\s*loss/i.test(l.name)) continue;
+    const here = bal.get(norm(l.name)) ?? 0;
+    if (Math.abs(here - l.closing) >= 1) out.push({ ledger: l.name, tally: l.closing, here });
+  }
+  return out;
 }

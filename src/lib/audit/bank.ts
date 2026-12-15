@@ -210,7 +210,8 @@ export function suspense(b: Books, from: string, to: string, today: string, tree
     }));
     // FIFO: each entry is cleared by later entries of the opposite sign
     const queue: { date: string; number: string; type: string; amount: number; narration: string }[] = [];
-    if (L.opening) queue.push({ date: from, number: "Opening", type: "", amount: L.opening, narration: "Opening balance" });
+    const opening = balanceOn(b, L.name, new Date(Date.parse(from + "T00:00:00Z") - 864e5).toISOString().slice(0, 10), tree);
+    if (opening) queue.push({ date: from, number: "Opening", type: "", amount: opening, narration: "Opening balance" });
     for (const { v, amount } of vs) {
       let a = amount;
       while (a && queue.length && Math.sign(queue[0].amount) !== Math.sign(a)) {

@@ -32,7 +32,9 @@ function flagsFor(c: CashLine, all: CashLine[], s: AuditSettings, tree: Tree): s
   const f: string[] = [];
   const amt = Math.abs(c.amount);
   const contra = c.v.base === "Contra" || tree.isBank(c.other) || tree.isCash(c.other);
-  if (c.amount < 0 && !contra && amt > s.cashLimit && (tree.isExpense(c.other) || tree.under(c.other, "Sundry Creditors") || tree.nature(c.other) === "asset"))
+  // not deposits, investments or loans (269T covers loans; money into an RD / FD is not an expense)
+  const notSpend = tree.under(c.other, "Deposits (Asset)", "Investments", "Loans (Liability)", "Unsecured Loans", "Secured Loans", "Loans & Advances (Asset)", "Capital Account") || /\b(rd|fd|loan)\b|deposit|bank/i.test(c.other);
+  if (c.amount < 0 && !contra && !notSpend && amt > s.cashLimit && (tree.isExpense(c.other) || tree.under(c.other, "Sundry Creditors") || tree.nature(c.other) === "asset"))
     f.push(`Cash payment over ${inr(s.cashLimit)} (40A(3))`);
   if (c.amount > 0 && !contra && amt >= s.cashReceiptLimit) f.push(`Cash receipt of ${inr(s.cashReceiptLimit)} or more (269ST)`);
   const said = (x: CashLine) => (x.v.narration ?? "").replace(/\s+/g, " ").trim().toLowerCase();

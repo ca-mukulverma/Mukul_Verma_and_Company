@@ -43,20 +43,28 @@ export function registerBills(b: Books, from: string, to: string, tree = new Tre
     let taxable = 0, cgst = 0, sgst = 0, igst = 0, cess = 0, rcm = 0;
     let byLines = 0, allNamed = true;
     const rates: number[] = [];
+    // the bill's own direction: a purchase credits the party, so its goods / expense lines are debits and a discount
+    // line (a credit) reduces the taxable value; a sale the other way round
+    const pAmt = v.lines.find((l) => l.ledger === party)?.amount ?? 0;
+    const dir = pAmt < 0 ? 1 : pAmt > 0 ? -1 : 0;
     for (const ln of v.lines) {
       const h = taxHead(tree, ln.ledger);
-      const a = Math.abs(ln.amount);
-      if (h === "cgst") cgst += a;
-      else if (h === "sgst") sgst += a;
-      else if (h === "igst") igst += a;
-      else if (h === "cess") cess += a;
-      else if (h === "rcm") rcm += a;
+      const abs = Math.abs(ln.amount);
+      if (h === "cgst") cgst += abs;
+      else if (h === "sgst") sgst += abs;
+      else if (h === "igst") igst += abs;
+      else if (h === "cess") cess += abs;
+      else if (h === "rcm") rcm += abs;
       else if (h === "tds" || h === "tcs") continue;
       else if (tree.isSales(ln.ledger) || tree.isPurchase(ln.ledger) || ((kind === "purchase" || kind === "debit_note") && tree.nature(ln.ledger) !== "" && !tree.isParty(ln.ledger) && !tree.isBank(ln.ledger) && !tree.isCash(ln.ledger) && !/round/i.test(ln.ledger))) {
-        taxable += a;
+        const a = dir ? dir * ln.amount : abs;
         const lr = lineRate(ln.ledger);
-        if (lr === null) allNamed = false;
-        else byLines += (a * lr) / 100;
+        // a scheme / discount line against the bill (a credit on a purchase) is given after tax: it is neither
+        // taxable value nor taxed (as suppliers' bills show: tax on the goods' full value)
+        if (a < 0 && lr === null) continue;
+        taxable += a;
+        if (lr !== null) byLines += (a * lr) / 100;
+        else allNamed = false;
       }
       if (h && h !== "rcm") {
         const r = rateInName(ln.ledger);

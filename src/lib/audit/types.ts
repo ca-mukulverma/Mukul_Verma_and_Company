@@ -74,7 +74,7 @@ export interface AuditSettings {
   gstin: string;
   tallyCompany: string; // the company name exactly as in Tally
   software: "tally" | "tally+marg";
-  contacts: { name: string; phone?: string; for?: string }[];
+  contacts: { name: string; phone?: string; email?: string; for?: string }[]; // the client's staff (mail goes to those with an email)
   partner?: string; // the other audit client in the same group (inter-company checks)
   checks: Record<string, boolean>; // area -> on/off ("cash", "bank", "sales", "purchase", "gst", "rcm", "tds", "ledgers", "intercompany")
   cashLimit: number; // 40A(3)
@@ -98,11 +98,17 @@ export interface AuditSettings {
   sharedFolder?: string;
   // New agent versions: "auto" installs them by itself; "ask" waits until MVC staff press Update now on the desk
   updates?: "auto" | "ask";
+  // Admin's own materiality figures by area (src/lib/audit/materiality.ts); the rest follow the books
+  materiality?: Partial<Record<string, number>>;
+  // expense ledgers under RCM (transport / rent / advocate ...) with the rate (src/lib/audit/gst.ts)
+  rcmLedgers?: { ledger: string; kind: "transport" | "rent" | "advocate" | "security" | "other"; rate: number }[];
+  // this company's ledger = the partner company's ledger (src/lib/audit/more.ts); empty = found by name and opening
+  pairs?: { mine: string; theirs: string }[];
 }
 
 // ------------------------------------------------------------------ findings and issues
 
-export type Area = "cash" | "bank" | "sales" | "purchase" | "gst" | "rcm" | "tds" | "ledgers" | "intercompany" | "files" | "other";
+export type Area = "cash" | "bank" | "sales" | "purchase" | "gst" | "rcm" | "tds" | "ledgers" | "intercompany" | "parties" | "files" | "other";
 
 export const AREAS: { id: Area; name: string }[] = [
   { id: "cash", name: "Cash book" },
@@ -114,6 +120,7 @@ export const AREAS: { id: Area; name: string }[] = [
   { id: "tds", name: "TDS" },
   { id: "ledgers", name: "BS / P&L ledgers" },
   { id: "intercompany", name: "Between the two companies" },
+  { id: "parties", name: "Debtors & creditors" },
   { id: "files", name: "Files" },
   { id: "other", name: "Other" },
 ];

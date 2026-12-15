@@ -8,7 +8,9 @@ import { match2b, match2bFindings, type B2bDoc, type MatchRow } from "./gstr2b";
 import { interCompany, interCoFindings, type InterCo } from "./intercompany";
 import { diffFindings, diffSnapshots, snapshot, wrongGroupFindings, type SnapDiff, type Snapshot } from "./ledgers";
 import { registerBills, registerFindings } from "./registers";
-import { rcmFindings, rcmWorking, tdsDeposits, tdsFindings, tdsWorking, type RcmRow, type TdsMonth, type TdsRow } from "./tds";
+import { rcmLines } from "./gst";
+import { rcmFindings, tdsDeposits, tdsFindings, tdsWorking, type RcmRow, type TdsMonth, type TdsRow } from "./tds";
+import { cashLoanFindings, cashSplitFindings, pairFindings, pairReview, purchaseRatio, ratioFindings, suggestPairs, type PairRow } from "./more";
 import type { AuditSettings, Books, Finding } from "./types";
 
 export interface RunInput {
@@ -45,6 +47,8 @@ export interface RunResult {
     snapshot: Snapshot;
     diff: SnapDiff;
     interco: InterCo | null;
+    pairs: PairRow[];
+    ratio: ReturnType<typeof purchaseRatio> | null;
   };
 }
 
@@ -57,7 +61,10 @@ export function runChecks(i: RunInput): RunResult {
   const skipped: RunResult["skipped"] = [];
   const bills = registerBills(i.books, i.from, i.to, tree);
 
-  if (on("cash")) { findings.push(...cashFindings(i.books, s, i.from, i.to)); ran.push("cash"); }
+  if (on("cash")) {
+    findings.push(...cashFindings(i.books, s, i.from, i.to), ...cashLoanFindings(i.books, i.from, i.to), ...cashSplitFindings(i.books, s, i.from, i.to));
+    ran.push("cash");
+  }
 
   const bankWork: RunResult["work"]["bank"] = [];
   let trends: SuspenseTrend[] = [];
@@ -83,6 +90,12 @@ export function runChecks(i: RunInput): RunResult {
     const f = registerFindings(bills, s.gstin);
     findings.push(...f.filter((x) => on(x.area)));
     ran.push("registers");
+  }
+
+  let ratio: ReturnType<typeof purchaseRatio> | null = null;
+  if (on("purchase")) {
+    ratio = purchaseRatio(i.books, i.from, i.to);
+    findings.push(...ratioFindings(ratio, i.today));
   }
 
   let b2bRows: MatchRow[] = [];
@@ -113,10 +126,13 @@ export function runChecks(i: RunInput): RunResult {
 
   let rcm: RcmRow[] = [];
   if (on("rcm")) {
-    rcm = rcmWorking(i.books, s, i.from, i.to, i.b2b ?? []);
-    findings.push(...rcmFindings(i.books, rcm));
-    if (!i.b2b?.length) skipped.push({ area: "rcm", why: "No GSTR-2B: every transport bill is treated as RCM" });
-    ran.push("rcm");
+    if (s.rcmLedgers?.length) {
+      // the ledgers Admin confirmed in Settings (transport, rent, advocate ...), each with its own rule
+      const lines = rcmLines(i.books, s.rcmLedgers, i.from, i.to, i.b2b ?? []);
+      rcm = lines.map((l) => ({ month: l.month, date: l.date, voucher: l.voucher, guid: l.guid, party: l.party, gstin: l.gstin, billNo: l.voucher, amount: l.amount, in2b: l.rcm === 0, rcm: l.rcm }));
+      findings.push(...rcmFindings(i.books, rcm));
+      ran.push("rcm");
+    } else skipped.push({ area: "rcm", why: "Choose the RCM ledgers (transport, rent, advocate …) in Settings" });
   }
 
   let tds: TdsRow[] = [], tdsMonths: TdsMonth[] = [];
@@ -138,17 +154,22 @@ export function runChecks(i: RunInput): RunResult {
   }
 
   let interco: InterCo | null = null;
+  let pairs: PairRow[] = [];
   if (on("intercompany") && i.partner) {
     const p = i.partner;
     interco = p.isA
       ? interCompany(p.books, p.settings, i.books, s, i.from, i.to)
       : interCompany(i.books, s, p.books, p.settings, i.from, i.to);
     findings.push(...interCoFindings(interco, s, p.settings, i.to, !p.isA));
+    // ledger pair by ledger pair (each brand's ledger in one = its ledger in the other)
+    const set = s.pairs?.length ? s.pairs : suggestPairs(i.books, s, p.books, p.settings);
+    pairs = pairReview(i.books, p.books, set, i.from, i.to);
+    findings.push(...pairFindings(pairs, p.settings.name, i.to));
     ran.push("intercompany");
   } else if (on("intercompany") && s.partner) skipped.push({ area: "intercompany", why: "The other company's books are not in yet" });
 
   // one finding per key (two checks can find the same thing)
   const seen = new Set<string>();
   const unique = findings.filter((f) => (seen.has(f.key) ? false : (seen.add(f.key), true)));
-  return { at: new Date().toISOString(), from: i.from, to: i.to, findings: unique, ran, skipped, work: { bank: bankWork, suspense: trends, b2b: b2bRows, tds, tdsMonths, rcm, snapshot: snap, diff, interco } };
+  return { at: new Date().toISOString(), from: i.from, to: i.to, findings: unique, ran, skipped, work: { bank: bankWork, suspense: trends, b2b: b2bRows, tds, tdsMonths, rcm, snapshot: snap, diff, interco, pairs, ratio } };
 }

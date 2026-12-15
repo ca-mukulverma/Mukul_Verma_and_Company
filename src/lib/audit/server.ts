@@ -213,7 +213,10 @@ export async function storeSweep(code: string, ym: string, guids: string[], pc: 
 export async function loadBooks(code: string, from: string, to: string): Promise<Books | null> {
   const masters = await readJson<Masters>(K.masters(code));
   if (!masters) return null;
-  const months = monthsBetween(fyOf(from).from, to);
+  // an earlier year's balances run backwards from Tally's opening (books.ts openingDay): load up to that day
+  const od = fyOf((masters.data.at || to).slice(0, 10)).from;
+  const end = to < od ? new Date(Date.parse(od + "T00:00:00Z") - 864e5).toISOString().slice(0, 10) : to;
+  const months = monthsBetween(fyOf(from).from, end);
   const parts = await Promise.all(months.map((m) => readMonth(code, m)));
   return { masters: masters.data, vouchers: parts.flat().filter((v) => !v.cancelled && !v.optional) };
 }

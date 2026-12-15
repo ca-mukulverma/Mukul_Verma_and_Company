@@ -60,14 +60,14 @@ interface Hint { re: RegExp; bad: (nature: string, group: string) => boolean; wh
 
 const HINTS: Hint[] = [
   { re: /deposit|security|earnest|emd\b/i, bad: (n) => n === "expense" || n === "income", why: "a deposit is an asset or liability, not an expense / income" },
-  { re: /\bloan\b|advance to|advance from|\bodcc?\b|term loan/i, bad: (n) => n === "expense" || n === "income", why: "a loan or advance belongs in the Balance Sheet" },
+  { re: /^(?!.*\b(interest|processing|insurance|charges?)\b).*(\bloan\b|advance to|advance from|\bodcc?\b|term loan)/i, bad: (n) => n === "expense" || n === "income", why: "a loan or advance belongs in the Balance Sheet" },
   { re: /drawing|personal|household|house hold|son|daughter|wife|school fee|lic\b|life insurance|income ?tax\b|advance tax/i, bad: (n) => n === "expense", why: "a personal payment of the proprietor is Drawings, not a business expense", kinds: ["proprietorship"] },
   { re: /income ?tax\b|advance tax|self assessment/i, bad: (n) => n === "expense", why: "income tax is not an expense in the P&L of the company (provision / tax expense below profit)", kinds: ["company"] },
   { re: /machine|vehicle|car\b|scooter|computer|laptop|furniture|building|plant|air ?condition|\bac\b|printer|mobile phone/i, bad: (n) => n === "expense", why: "looks like a fixed asset booked as an expense" },
   { re: /rent received|interest received|commission received|discount received|income/i, bad: (n) => n === "expense", why: "an income booked under expenses" },
   // not "5 IGST MEDICINE PURCHASES" (a purchase ledger by rate) nor "TDS INTEREST" (an expense)
   { re: /^(?!.*\b(interest|late fee|penalty)\b).*(\b(c|s|i)gst\b|\btds\b|\btcs\b|professional tax)/i, bad: (_n, g) => !/duties|tax|current liabilities|loans & advances|current assets|purchase|sales/i.test(g), why: "a tax ledger outside Duties & Taxes" },
-  { re: /\bbank\b|a\/c no|\bsb\b|current a\/c/i, bad: (n, g) => (n === "expense" || n === "income") && !/charge|interest|commission/i.test(g), why: "a bank account outside Bank Accounts" },
+  { re: /^(?!.*\b(interest|charges?|commission)\b).*(\bbank\b|a\/c no|\bsb\b|current a\/c)/i, bad: (n) => n === "expense" || n === "income", why: "a bank account outside Bank Accounts" },
   { re: /capital/i, bad: (n) => n === "expense" || n === "income", why: "capital belongs in Capital Account" },
 ];
 
