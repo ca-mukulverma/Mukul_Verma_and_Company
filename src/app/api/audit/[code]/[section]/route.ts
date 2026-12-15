@@ -69,7 +69,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         return NextResponse.json({
           who, settings: s, state: { lastPull: st.lastPull, lastPullPc: st.lastPullPc, fullDone: st.fullDone, months: st.months, log: st.log.slice(0, 20) },
           agent: await health(code, st.lastPull, st.lastPullPc),
-          company: m?.company ?? null, banks, cashLedgers: m ? cashLedgers({ masters: m, vouchers: [] }) : [],
+          company: m?.company ?? null, banks, ledgerCount: m?.ledgers.length ?? 0, mastersAt: m?.at ?? null, cashLedgers: m ? cashLedgers({ masters: m, vouchers: [] }) : [],
           counts: { open: open.length, high: open.filter((i) => i.severity === "high").length, notDone: open.filter((i) => i.status === "not_done").length, awaitingVerdict: awaitingVerdict(issues).length, pushed: open.filter((i) => i.pushed).length },
           // a 2B / filed GSTR-1 already kept in Compliance counts as there
           missing: missingFiles([...files, ...(await complianceDocs(code, s.gstin).catch(() => [])).map((d) => ({ key: d.key, name: d.name, kind: (d.kind === "2b" ? "gstr2b" : "gstr1_json") as FileKind, month: d.month, size: 0, sha256: "", from: "Compliance", at: d.at }))], s, month, banks), month,

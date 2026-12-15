@@ -16,7 +16,9 @@ export interface Overview {
   settings: AuditSettings;
   state: { lastPull: string | null; lastPullPc?: string; fullDone: boolean; months: Record<string, unknown>; log: { at: string; pc: string; kind: string; count: number; note?: string }[] };
   agent: AgentHealth & { folderWarning?: string | null };
-  company: string | null;
+  company: { name: string } | string | null;
+  ledgerCount?: number;
+  mastersAt?: string | null;
   banks: string[];
   cashLedgers: string[];
   counts: { open: number; high: number; notDone: number; awaitingVerdict: number; pushed: number };
@@ -98,7 +100,7 @@ export function OverviewTab({ code, o, reload, go }: { code: string; o: Overview
           {stale && <p className="text-destructive"><AlertTriangle className="mr-1 inline h-4 w-4" />The agent has not been heard from for over a day. Ask the staff to check a PC at the client&apos;s office.</p>}
           {o.agent.folderWarning && <p className="text-destructive"><AlertTriangle className="mr-1 inline h-4 w-4" />{o.agent.folderWarning}</p>}
           <p>Last pull: {when(o.state.lastPull)}{o.state.lastPullPc ? ` from ${o.state.lastPullPc}` : ""}{!o.state.fullDone && " · first full pull not finished yet"}</p>
-          {o.company && <p className="text-muted-foreground">Tally company: {o.company}</p>}
+          {o.company && <p className="text-muted-foreground">Tally company: {typeof o.company === "string" ? o.company : o.company.name}</p>}
           <ul className="space-y-1">
             {o.agent.pcs.map((p) => (
               <li key={p.pc} className="rounded border p-2">
@@ -128,6 +130,8 @@ They install it by themselves within the hour.
           </div>
         </CardContent>
       </Card>
+
+      <DataReceived o={o} />
 
       <Card>
         <CardHeader><CardTitle className="text-base">Run the checks</CardTitle></CardHeader>
@@ -167,5 +171,63 @@ They install it by themselves within the hour.
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+const norm = (x: string) => x.toLowerCase().replace(/\s+/g, " ").trim();
+const kindName: Record<string, string> = { full: "first pull", changes: "changes", "full done": "first pull finished", sweep: "deleted-voucher check", masters: "ledgers" };
+
+// What has reached the desk from Tally: vouchers by month (the first pull fills in month by month), the last
+// pulls, and which companies each PC sees in Tally against the name in Settings.
+function DataReceived({ o }: { o: Overview }) {
+  const months = Object.entries(o.state.months ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  const total = months.reduce((t, [, n]) => t + (n as number), 0);
+  const want = norm(o.settings.tallyCompany ?? "");
+  const pcsWithCompany = o.agent.pcs.filter((p) => p.companies?.some((c) => norm(c) === want));
+  const anyTally = o.agent.pcs.some((p) => p.tally);
+  const max = Math.max(1, ...months.map(([, n]) => n as number));
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-base">Data received from Tally</CardTitle></CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        <p>
+          <b>{total.toLocaleString("en-IN")}</b> vouchers in {months.length} month(s) · {o.ledgerCount ?? 0} ledgers{o.mastersAt ? ` (ledgers last read ${when(o.mastersAt)})` : ""} ·{" "}
+          {o.state.fullDone ? <span className="text-green-700">first full pull done</span> : total ? <span className="text-amber-600">first full pull going on</span> : <span className="text-muted-foreground">nothing yet</span>}
+        </p>
+        {anyTally && !pcsWithCompany.length && (
+          <p className="text-destructive"><AlertTriangle className="mr-1 inline h-4 w-4" />Tally is open, but no PC has &quot;{o.settings.tallyCompany}&quot; loaded. Open that company in Tally, or correct the name in Settings to match one below exactly.</p>
+        )}
+        <ul className="space-y-1">
+          {o.agent.pcs.map((p) => (
+            <li key={p.pc} className="text-xs">
+              <span className="font-medium">{p.pc}</span>:{" "}
+              {!p.tally ? <span className="text-muted-foreground">Tally not open</span> : !p.companies?.length ? "Tally open, no company loaded" : p.companies.map((c) => (
+                <span key={c} className={norm(c) === want ? "font-medium text-green-700" : "text-muted-foreground"}>{c}{norm(c) === want ? " ✓ pulled from here" : ""}; </span>
+              ))}
+            </li>
+          ))}
+        </ul>
+        {months.length > 0 && (
+          <div className="space-y-0.5">
+            {months.map(([m, n]) => (
+              <div key={m} className="flex items-center gap-2 text-xs">
+                <span className="w-16 shrink-0 text-muted-foreground">{m}</span>
+                <div className="h-2 rounded bg-primary/70" style={{ width: `${Math.max(2, ((n as number) / max) * 100)}%`, maxWidth: "70%" }} />
+                <span>{(n as number).toLocaleString("en-IN")}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {o.state.log.length > 0 && (
+          <div>
+            <p className="text-xs font-medium">Last pulls</p>
+            <ul className="text-xs text-muted-foreground">
+              {o.state.log.slice(0, 8).map((l, i) => <li key={i}>{when(l.at)} · {l.pc} · {kindName[l.kind] ?? l.kind}{l.count ? ` · ${l.count.toLocaleString("en-IN")} voucher(s)` : ""}{l.note ? ` · ${l.note}` : ""}</li>)}
+            </ul>
+          </div>
+        )}
+        <p className="text-xs text-muted-foreground">Refresh the page to see it move. The first pull goes week by week from last April, so months fill in from the oldest.</p>
+      </CardContent>
+    </Card>
   );
 }
