@@ -47,6 +47,7 @@ MVCAuditAgent.exe status     is Tally open here, which companies, which data fol
 MVCAuditAgent.exe once       one round now, shows what happened
 MVCAuditAgent.exe setup      write the settings by hand instead of MVCAuditAgent.json
 MVCAuditAgent.exe export     save the company open in Tally to a file (testing on a copy; no internet, no key)
+                             (a week of vouchers at a time; when Tally is slow, smaller parts down to a day; -days 3)
 MVCAuditAgent.exe uninstall  remove the service
 ```
 

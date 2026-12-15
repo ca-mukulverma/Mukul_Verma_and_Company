@@ -476,12 +476,15 @@ func (a *Agent) Pull(ctx context.Context, cr *clientRun, c CompanyInfo, lastAlte
 	}
 	sent := 0
 	if !fullDone || lastAlter == 0 {
-		ranges := monthRanges(first, now)
+		// a week at a time (a busy company's month can be too much for Tally in one go); smaller when Tally is slow
+		ranges := dayRanges(first, now, ExportDays)
 		for i, r := range ranges {
 			if err := a.renewLock(ctx, cr); err != nil {
 				return err
 			}
-			vs, took, err := a.Tally.Vouchers(ctx, c.Name, m.vtypes, r[0], r[1], 0)
+			t0 := time.Now()
+			vs, err := a.Tally.vouchersInParts(ctx, c.Name, m.vtypes, r[0], r[1], func(s string) { a.logf("%s: %s", cr.hello.Name, s) })
+			took := time.Since(t0)
 			if err != nil {
 				return err
 			}

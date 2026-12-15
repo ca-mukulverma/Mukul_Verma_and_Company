@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -73,10 +74,21 @@ func (f *fakeTally) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.Contains(body, "<ID>MVCAuditVch</ID>"):
 		if strings.Contains(body, "$AlterID &gt; 100") {
 			out = `<ENVELOPE><COLLECTION>` + vch("g-3", "20261205", 121, "3") + `</COLLECTION></ENVELOPE>`
-		} else if strings.Contains(body, "<SVFROMDATE TYPE='Date'>20261101</SVFROMDATE>") {
-			out = `<ENVELOPE><COLLECTION>` + vch("g-1", "20261102", 99, "1") + vch("g-2", "20261103", 100, "2") + vch("g-1", "20261102", 99, "1") + `</COLLECTION></ENVELOPE>`
 		} else {
-			out = `<ENVELOPE><COLLECTION></COLLECTION></ENVELOPE>`
+			// the vouchers dated in the range asked (g-1 twice: Tally can list a voucher twice)
+			m := fakeRange.FindStringSubmatch(body)
+			in := func(d string) bool { return m != nil && d >= m[1] && d <= m[2] }
+			out = `<ENVELOPE><COLLECTION>`
+			if in("20261102") {
+				out += vch("g-1", "20261102", 99, "1")
+			}
+			if in("20261103") {
+				out += vch("g-2", "20261103", 100, "2")
+			}
+			if in("20261102") {
+				out += vch("g-1", "20261102", 99, "1")
+			}
+			out += `</COLLECTION></ENVELOPE>`
 		}
 	case strings.Contains(body, "<ID>MVCAuditIds</ID>"):
 		out = `<ENVELOPE><COLLECTION><VOUCHER><GUID>g-1</GUID><DATE>20261102</DATE></VOUCHER></COLLECTION></ENVELOPE>`
@@ -574,7 +586,7 @@ func TestExportFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	n, err := Export(ctx, tl, cs[0], time.Date(2026, 10, 1, 0, 0, 0, 0, time.Local), time.Date(2026, 12, 13, 0, 0, 0, 0, time.Local), &buf, func(string) {})
+	n, err := Export(ctx, tl, cs[0], time.Date(2026, 11, 1, 0, 0, 0, 0, time.Local), time.Date(2026, 12, 13, 0, 0, 0, 0, time.Local), &buf, func(string) {})
 	if err != nil || n != 2 {
 		t.Fatalf("export: %d %v", n, err)
 	}
@@ -725,5 +737,71 @@ func TestCheckNowOnlyThatClient(t *testing.T) {
 		if c.Action == "hello" {
 			t.Fatal("the other client is not contacted")
 		}
+	}
+}
+
+// A slow Tally: a piece of more than 2 days gets no answer in time; the export reads it again in smaller parts and
+// still gets every voucher.
+var fakeRange = regexp.MustCompile(`<SVFROMDATE TYPE='Date'>(\d{8})</SVFROMDATE><SVTODATE TYPE='Date'>(\d{8})</SVTODATE>`)
+
+func TestExportSlowTallySplits(t *testing.T) {
+	re := fakeRange
+	ft := &fakeTally{}
+	var mu sync.Mutex
+	asked := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			b, _ := io.ReadAll(r.Body)
+			if m := re.FindStringSubmatch(string(b)); m != nil {
+				f, _ := time.Parse("20060102", m[1])
+				e, _ := time.Parse("20060102", m[2])
+				mu.Lock()
+				asked[m[1]+"-"+m[2]]++
+				mu.Unlock()
+				if e.Sub(f) > 24*time.Hour {
+					select {
+					case <-r.Context().Done():
+					case <-time.After(2 * time.Second):
+					}
+					return
+				}
+			}
+			r.Body = io.NopCloser(bytes.NewReader(b))
+		}
+		ft.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	oldWait, oldDays := ExportWait, ExportDays
+	ExportWait, ExportDays = 300*time.Millisecond, 7
+	defer func() { ExportWait, ExportDays = oldWait, oldDays }()
+	tl := NewTally(srv.URL)
+	ctx := context.Background()
+	cs, err := tl.Companies(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	var lines []string
+	_, err = Export(ctx, tl, cs[0], time.Date(2026, 12, 1, 0, 0, 0, 0, time.Local), time.Date(2026, 12, 7, 0, 0, 0, 0, time.Local), &buf, func(s string) { lines = append(lines, s) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	// 1-7 (slow) -> 1-3 (slow) -> 1, 2-3; 4-7 (slow) -> 4-5, 6-7: every day read once in a piece Tally answered
+	for _, k := range []string{"20261201-20261207", "20261201-20261203", "20261201-20261201", "20261202-20261203", "20261204-20261207", "20261204-20261205", "20261206-20261207"} {
+		if asked[k] != 1 {
+			t.Fatalf("pieces asked %v", asked)
+		}
+	}
+	if !strings.Contains(strings.Join(lines, "\n"), "smaller parts") {
+		t.Fatalf("tells the user: %v", lines)
+	}
+}
+
+func TestDayRanges(t *testing.T) {
+	r := dayRanges(time.Date(2025, 4, 1, 0, 0, 0, 0, time.Local), time.Date(2025, 4, 16, 0, 0, 0, 0, time.Local), 7)
+	if len(r) != 3 || r[0][1].Day() != 7 || r[1][0].Day() != 8 || r[2][0].Day() != 15 || r[2][1].Day() != 16 {
+		t.Fatalf("%v", r)
 	}
 }
