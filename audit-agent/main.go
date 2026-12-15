@@ -100,11 +100,14 @@ func main() {
 		must(removeService())
 		fmt.Println("Removed.")
 	case "status":
-		c := loadOrExit(confPath)
-		t := NewTally(c.TallyURL)
+		url := "http://localhost:9000" // before setup (e.g. only for an export): Tally on this PC
+		if c, err := LoadConfig(confPath); err == nil {
+			url = c.TallyURL
+		}
+		t := NewTally(url)
 		ctx := context.Background()
 		if !t.Up(ctx) {
-			fmt.Printf("Tally is not open on this PC at %s (or its port is off: F1 > Settings > Connectivity > Both, port 9000).\n", c.TallyURL)
+			fmt.Printf("Tally is not open on this PC at %s (or its port is off: F1 > Settings > Connectivity > Both, port 9000).\n", url)
 			return
 		}
 		cs, err := t.Companies(ctx)
