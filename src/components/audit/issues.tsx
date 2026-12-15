@@ -1,0 +1,214 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import { Check, ClipboardCopy, Plus, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import type { Issue, Visit } from "@/lib/audit/types";
+import { call, day, inr, when } from "./api";
+import type { Overview } from "./overview";
+
+type View = "visit" | "open" | "verdict" | "all";
+const STATUS: Record<Issue["status"], string> = { open: "Open", not_done: "Not done", done: "Done – checks confirm", closed: "Closed" };
+
+// The weekly visit list: staff mark each point Done or Not done (with the reason). The reviewer judges reasons and
+// pushes points back to the staff. Points from the checks close by themselves once the checks no longer find them.
+export function IssuesTab({ code, o, reload }: { code: string; o: Overview; reload: () => void }) {
+  const role = o.who.role;
+  const reviewer = role === "admin" || role === "reviewer";
+  const [view, setView] = useState<View>(o.counts.awaitingVerdict && reviewer ? "verdict" : "visit");
+  const [area, setArea] = useState("");
+  const [list, setList] = useState<Issue[] | null>(null);
+  const [visit, setVisit] = useState<Visit | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [queryText, setQueryText] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    call<{ issues: Issue[] }>(code, "issues", "GET", undefined, { view }).then((d) => setList(d?.issues ?? []));
+  }, [code, view]);
+  useEffect(load, [load]);
+  useEffect(() => {
+    call<{ visits: Visit[] }>(code, "visit").then((d) => {
+      const v = d?.visits.find((x) => !x.finished && x.byId === o.who.id && x.date === new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10));
+      setVisit(v ?? null);
+    });
+  }, [code, o.who.id]);
+
+  async function act(ids: string[], action: Record<string, unknown>) {
+    const r = await call<{ issues: Issue[] }>(code, "issues", "POST", { ids, action, visitId: visit?.id });
+    if (!r) return false;
+    setList((cur) => cur?.map((i) => r.issues.find((x) => x.id === i.id) ?? i) ?? null);
+    reload();
+    return true;
+  }
+  async function startVisit() {
+    const r = await call<{ visit: Visit }>(code, "visit", "POST", {});
+    if (r) { setVisit(r.visit); toast.success("Visit started – mark each point Done or Not done"); }
+  }
+  async function finishVisit() {
+    if (!visit) return;
+    const note = prompt("Anything to note about this visit? (optional)") ?? undefined;
+    const r = await call<{ visit: Visit }>(code, "visit", "POST", { id: visit.id, finish: true, note });
+    if (r) { setVisit(null); toast.success(`Visit finished: ${r.visit.checked.length} point(s) marked, ${r.visit.found.length} added`); }
+  }
+  async function problemList() {
+    const r = await call<{ text: string }>(code, "query", "POST", picked.length ? { ids: picked } : area ? { areas: [area] } : {});
+    if (r) { setQueryText(r.text); setPicked([]); load(); }
+  }
+
+  const shown = (list ?? []).filter((i) => !area || i.area === area);
+  const canWrite = role !== "viewer";
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardContent className="flex flex-wrap items-center gap-2 pt-6">
+          {canWrite && (visit ? (
+            <>
+              <Badge>Visit on since {when(visit.started)}</Badge>
+              <Button size="sm" variant="outline" onClick={finishVisit}>Finish visit</Button>
+            </>
+          ) : <Button size="sm" onClick={startVisit}>Start today&apos;s visit</Button>)}
+          <select className="rounded border bg-background px-2 py-1.5 text-sm" value={view} onChange={(e) => setView(e.target.value as View)}>
+            <option value="visit">Visit order</option>
+            <option value="open">All open</option>
+            {reviewer && <option value="verdict">Reasons to judge</option>}
+            <option value="all">All, also closed</option>
+          </select>
+          <select className="rounded border bg-background px-2 py-1.5 text-sm" value={area} onChange={(e) => setArea(e.target.value)}>
+            <option value="">Every area</option>
+            {o.areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+          {canWrite && <Button size="sm" variant="outline" onClick={() => setAdding((x) => !x)}><Plus className="mr-1 h-4 w-4" />Add a point</Button>}
+          {canWrite && <Button size="sm" variant="outline" onClick={problemList}>{picked.length ? `Problem list (${picked.length})` : "Problem list for accounts team"}</Button>}
+        </CardContent>
+      </Card>
+
+      {queryText && (
+        <Card>
+          <CardContent className="space-y-2 pt-6">
+            <p className="text-sm text-muted-foreground">Give this to {o.settings.contacts[0]?.name ?? "the accounts team"} yourself (WhatsApp or print). The app never sends anything to the client. The points are marked as asked.</p>
+            <Textarea value={queryText} readOnly rows={10} className="font-mono text-xs" />
+            <div className="flex gap-2">
+              <Button size="sm" onClick={() => { navigator.clipboard.writeText(queryText); toast.success("Copied"); }}><ClipboardCopy className="mr-1 h-4 w-4" />Copy</Button>
+              <Button size="sm" variant="ghost" onClick={() => setQueryText(null)}>Close</Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {adding && <AddIssue code={code} o={o} visitId={visit?.id} done={() => { setAdding(false); load(); reload(); }} />}
+
+      {!list ? <Skeleton className="h-48" /> : !shown.length ? <p className="text-sm text-muted-foreground">Nothing here.</p> : (
+        <div className="space-y-3">
+          {shown.map((i) => (
+            <IssueCard key={i.id} i={i} o={o} reviewer={reviewer} canWrite={canWrite} marked={!!visit?.checked.includes(i.id)}
+              picked={picked.includes(i.id)} pick={(on) => setPicked((p) => (on ? [...p, i.id] : p.filter((x) => x !== i.id)))}
+              act={(a) => act([i.id], a).then((ok) => { if (ok && visit && (a.kind === "done" || a.kind === "not_done")) setVisit({ ...visit, checked: [...new Set([...visit.checked, i.id])] }); return ok; })} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function IssueCard({ i, o, reviewer, canWrite, marked, picked, pick, act }: { i: Issue; o: Overview; reviewer: boolean; canWrite: boolean; marked: boolean; picked: boolean; pick: (on: boolean) => void; act: (a: Record<string, unknown>) => Promise<boolean> }) {
+  const [mode, setMode] = useState<"" | "not_done" | "push" | "note" | "answer">("");
+  const [text, setText] = useState("");
+  const [due, setDue] = useState("");
+  const areaName = o.areas.find((a) => a.id === i.area)?.name ?? i.area;
+  async function submit() {
+    if (mode === "not_done" && text.trim().length < 3) return toast.error("Write the reason");
+    const ok = await act(mode === "not_done" ? { kind: "not_done", reason: text } : mode === "push" ? { kind: "push", note: text || undefined, due: due || undefined } : mode === "answer" ? { kind: "answer", text } : { kind: "note", text });
+    if (ok) { setMode(""); setText(""); setDue(""); }
+  }
+  return (
+    <Card className={i.status === "closed" ? "opacity-60" : marked ? "border-green-600/50" : ""}>
+      <CardContent className="space-y-2 pt-4">
+        <div className="flex items-start gap-2">
+          {canWrite && i.status !== "closed" && <input type="checkbox" className="mt-1 h-4 w-4" checked={picked} onChange={(e) => pick(e.target.checked)} aria-label="Pick for the problem list" />}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <Badge variant={i.severity === "high" ? "destructive" : "outline"}>{i.severity}</Badge>
+              <span className="text-muted-foreground">{areaName}</span>
+              <span className="text-muted-foreground">· {STATUS[i.status]}</span>
+              {i.pushed && <Badge>Pushed{i.pushed.due ? ` – by ${day(i.pushed.due)}` : ""}</Badge>}
+              {marked && <Badge variant="secondary">Marked this visit</Badge>}
+            </div>
+            <p className="mt-1 font-medium">{i.title}</p>
+            {i.detail && <p className="text-sm text-muted-foreground">{i.detail}</p>}
+            <p className="text-xs text-muted-foreground">
+              {[i.date && day(i.date), i.voucher && `Vch ${i.voucher}`, i.party, i.amount !== undefined && inr(i.amount), `found ${day(i.firstFound)}`].filter(Boolean).join(" · ")}
+            </p>
+            {i.reason && i.status === "not_done" && (
+              <p className="mt-1 rounded bg-muted p-2 text-sm">Reason: {i.reason}{i.reasonVerdict ? ` – reviewer: ${i.reasonVerdict === "ok" ? "OK" : "not OK"}` : ""}</p>
+            )}
+            {i.pushed?.note && <p className="text-sm">Reviewer: {i.pushed.note}</p>}
+            {i.asked?.length ? <p className="text-xs text-muted-foreground">Asked {i.asked.map((a) => `${a.whom} on ${day(a.at)}`).join(", ")}</p> : null}
+            {i.answer && <p className="text-sm">Answer: {i.answer.text} <span className="text-xs text-muted-foreground">({i.answer.by})</span></p>}
+          </div>
+        </div>
+        {canWrite && i.status !== "closed" && (
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => act({ kind: "done" })}><Check className="mr-1 h-4 w-4" />Done</Button>
+            <Button size="sm" variant="outline" onClick={() => setMode(mode === "not_done" ? "" : "not_done")}><X className="mr-1 h-4 w-4" />Not done</Button>
+            <Button size="sm" variant="ghost" onClick={() => setMode(mode === "answer" ? "" : "answer")}>Client&apos;s answer</Button>
+            <Button size="sm" variant="ghost" onClick={() => setMode(mode === "note" ? "" : "note")}>Note</Button>
+            {reviewer && i.status === "not_done" && !i.reasonVerdict && (
+              <>
+                <Button size="sm" variant="secondary" onClick={() => act({ kind: "verdict", ok: true })}>Reason OK</Button>
+                <Button size="sm" variant="destructive" onClick={() => act({ kind: "verdict", ok: false })}>Reason not OK</Button>
+              </>
+            )}
+            {reviewer && (i.pushed ? <Button size="sm" variant="ghost" onClick={() => act({ kind: "unpush" })}>Un-push</Button> : <Button size="sm" variant="ghost" onClick={() => setMode(mode === "push" ? "" : "push")}>Push to staff</Button>)}
+            {reviewer && <Button size="sm" variant="ghost" onClick={() => { const n = prompt("Why close it?"); if (n) act({ kind: "close", note: n }); }}>Close</Button>}
+          </div>
+        )}
+        {reviewer && i.status === "closed" && <Button size="sm" variant="ghost" onClick={() => act({ kind: "reopen" })}>Reopen</Button>}
+        {mode && (
+          <div className="space-y-2">
+            <Textarea autoFocus rows={2} value={text} onChange={(e) => setText(e.target.value)}
+              placeholder={mode === "not_done" ? "Why is it not done? (what the accounts team said)" : mode === "push" ? "What the staff should do (optional)" : mode === "answer" ? "What the client's accounts team answered" : "Note"} />
+            {mode === "push" && <label className="flex items-center gap-2 text-sm">By <Input type="date" className="w-auto" value={due} onChange={(e) => setDue(e.target.value)} /></label>}
+            <div className="flex gap-2"><Button size="sm" onClick={submit}>Save</Button><Button size="sm" variant="ghost" onClick={() => setMode("")}>Cancel</Button></div>
+          </div>
+        )}
+        {i.events.length > 0 && (
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer">History ({i.events.length})</summary>
+            <ul className="mt-1 space-y-0.5">{[...i.events].reverse().map((e, n) => <li key={n}>{when(e.at)} · {e.by}: {e.what}{e.note ? ` – ${e.note}` : ""}</li>)}</ul>
+          </details>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function AddIssue({ code, o, visitId, done }: { code: string; o: Overview; visitId?: string; done: () => void }) {
+  const [f, setF] = useState({ area: "cash", severity: "medium", title: "", detail: "", date: "", voucher: "", party: "", amount: "" });
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  async function save() {
+    const r = await call(code, "issues", "PUT", { area: f.area, severity: f.severity, title: f.title, detail: f.detail || undefined, date: f.date || undefined, voucher: f.voucher || undefined, party: f.party || undefined, amount: f.amount ? Number(f.amount) : undefined, visitId });
+    if (r) { toast.success("Added"); done(); }
+  }
+  return (
+    <Card>
+      <CardContent className="grid gap-2 pt-6 sm:grid-cols-2">
+        <select className="rounded border bg-background px-2 py-2 text-sm" value={f.area} onChange={set("area")}>{o.areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+        <select className="rounded border bg-background px-2 py-2 text-sm" value={f.severity} onChange={set("severity")}><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
+        <Input className="sm:col-span-2" placeholder="What is the problem?" value={f.title} onChange={set("title")} />
+        <Textarea className="sm:col-span-2" rows={2} placeholder="Details (optional)" value={f.detail} onChange={set("detail")} />
+        <Input type="date" value={f.date} onChange={set("date")} />
+        <Input placeholder="Voucher no." value={f.voucher} onChange={set("voucher")} />
+        <Input placeholder="Party" value={f.party} onChange={set("party")} />
+        <Input type="number" inputMode="decimal" placeholder="Amount" value={f.amount} onChange={set("amount")} />
+        <Button className="sm:col-span-2" onClick={save}>Add</Button>
+      </CardContent>
+    </Card>
+  );
+}

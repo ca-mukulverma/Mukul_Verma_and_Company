@@ -13,6 +13,8 @@ import { alertMissingDeskReports } from "@/lib/desk";
 import { cleanupLedgerShares, sendMonthlyRecoveryReport } from "@/lib/tally-debtors";
 import { purgeFiledWorkbenchFiles } from "@/lib/gstr1-workbench";
 import { purgeFiledToolFiles } from "@/lib/gst-tools";
+import { runAuditReports } from "@/lib/audit/notify";
+import { runAutoChecks, runDailyGst } from "@/lib/audit/auto";
 
 export const maxDuration = 60;
 
@@ -55,6 +57,12 @@ export async function GET(request: Request) {
     await runStep("gst-tool-files", () => purgeFiledToolFiles()),
     // Debtors: on the 1st (or the next days, if missed) last month's recovery to Admin, once
     await runStep("recovery-report", sendMonthlyRecoveryReport),
+    // Audit Desk: checks on anything new the agent brought that its own trigger missed; new points notified
+    await runStep("audit-auto-checks", () => runAutoChecks()),
+    // Audit Desk: the GSTR-2B lists re-matched (bills entered since clear), monthly parties review, GST / Claude reminders
+    await runStep("audit-gst-daily", () => runDailyGst()),
+    // Audit Desk: the 15-day report of each audit client to Admin and its reviewer, once per half-month (R2 + notifications)
+    await runStep("audit-15-day-reports", () => runAuditReports()),
     await runStep("billing-email-delivery", runBillingEmailDelivery),
   ];
 

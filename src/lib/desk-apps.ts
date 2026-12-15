@@ -4,7 +4,7 @@
  * An app's installers are built by GitHub Actions in its own repository as <installer>_Setup_<version>.exe on tag
  * v<version>; the website reads them with GITHUB_DESK_TOKEN (give that token read access to every repository below).
  */
-export type DeskApp = "GUDAKESA_DESK" | "SG_DESK" | "MC_DESK";
+export type DeskApp = "GUDAKESA_DESK" | "SG_DESK" | "MC_DESK" | "AUDIT_DESK";
 
 export interface DeskAppInfo {
   id: DeskApp;
@@ -13,6 +13,10 @@ export interface DeskAppInfo {
   installer: string; // file name start: <installer>_Setup_<version>.exe
   agent: string; // User-Agent the app sends: <agent>/<version>
   usedFor: string; // one line for the download page
+  // Release tags are <tagPrefix><version> (default "v"); an app built inside another repository uses its own prefix
+  tagPrefix?: string;
+  // GitHub Actions workflow file that builds a version; Control Centre → Updates can start it ("Build")
+  buildWorkflow?: string;
 }
 
 export const DESK_APPS: Record<DeskApp, DeskAppInfo> = {
@@ -40,6 +44,19 @@ export const DESK_APPS: Record<DeskApp, DeskAppInfo> = {
     installer: "MCDesk",
     agent: "MCDesk",
     usedFor: "bank statements and suspense into TallyPrime",
+  },
+  // The Windows Audit Agent for internal-audit clients (docs/AUDIT_DESK.md): reads Tally read-only and the drop
+  // folder; installed on every PC of the client's office. One key per client company.
+  AUDIT_DESK: {
+    id: "AUDIT_DESK",
+    name: "Audit Agent",
+    // built from audit-agent/ in this repository by .github/workflows/audit-agent.yml (tags audit-agent-v1.2.0)
+    repo: () => process.env.GITHUB_AUDIT_AGENT_REPO || "ca-mukulverma/Mukul_Verma_and_Company",
+    installer: "MVCAuditAgent",
+    agent: "MVCAuditAgent",
+    usedFor: "internal audit: reads Tally (read-only) and the shared documents folder for MVC",
+    tagPrefix: "audit-agent-v",
+    buildWorkflow: "audit-agent.yml",
   },
 };
 
