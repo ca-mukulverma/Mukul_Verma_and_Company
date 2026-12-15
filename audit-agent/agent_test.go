@@ -590,3 +590,31 @@ func TestExportFile(t *testing.T) {
 		t.Fatalf("file %v", f["format"])
 	}
 }
+
+func TestChangedAskedAgainWhenTooSoon(t *testing.T) {
+	fs := &fakeSite{lockFree: true}
+	a, _ := setupAgent(t, &fakeTally{}, fs)
+	ctx := context.Background()
+	a.Tick(ctx, false) // hello
+	cr := a.clients[0]
+	pending := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/changed") {
+			json.NewEncoder(w).Encode(map[string]any{"ok": true, "checks": "x", "pending": pending})
+			return
+		}
+		fs.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	cr.site.Base = srv.URL
+	cr.changed = true
+	a.Tick(ctx, false)
+	if !cr.changed {
+		t.Fatal("too soon: the agent asks again later")
+	}
+	pending = false
+	a.Tick(ctx, false)
+	if cr.changed {
+		t.Fatal("checked: nothing more to ask")
+	}
+}

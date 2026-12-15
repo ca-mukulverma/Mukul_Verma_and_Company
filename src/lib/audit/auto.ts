@@ -46,12 +46,16 @@ export async function autoCheck(code: string, opts: { force?: boolean; now?: Dat
   return `${points.length} new, ${r.sync.closed} closed`;
 }
 
-/** After the agent sent changes or files: run now unless a run started in the last 5 minutes (then the next one does). */
-export async function autoCheckSoon(code: string) {
+/**
+ * After the agent sent changes or files: run now, at most once an hour per client, so a day of entries in Tally does
+ * not run the checks (and notify) every few minutes. When it is too soon, `pending` tells the agent to ask again
+ * later; asking costs one Redis call.
+ */
+export async function autoCheckSoon(code: string): Promise<{ checks: string; pending: boolean }> {
   try {
-    if (!(await redis.set(`audit:autocheck:${code}`, "1", "EX", 300, "NX"))) return "ran recently";
+    if (!(await redis.set(`audit:autocheck:${code}`, "1", "EX", 3600, "NX"))) return { checks: "checked less than an hour ago", pending: true };
   } catch { /* no Redis: run anyway */ }
-  return autoCheck(code);
+  return { checks: await autoCheck(code), pending: false };
 }
 
 /** Daily job step: catches anything the agent's triggers missed. */

@@ -84,8 +84,8 @@ they can. The agent is on every PC, so the PC holding the share always reads it.
 ### Automatic checks and who is told
 
 When a pull brings new Tally entries or files come in from the folder, the agent tells the desk (`changed`) and
-the desk runs every check for the financial year (April and May: also the last year). A daily job catches
-anything missed. New points, and points back again, go to the **visit staff, the reviewer and Admin** as a
+the desk runs every check for the financial year (April and May: also the last year), at most once an hour
+per client (the agent asks again later when it is too soon). A daily job catches anything missed. New points, and points back again, go to the **visit staff, the reviewer and Admin** as a
 notification with the first five (high first) and a link to the visit list. A file that could not be read is
 told once, so the staff can ask the client's staff to put it again. The client is never messaged.
 
@@ -135,7 +135,23 @@ Built and tested on **made-up data only**. Before going live (plan L-1 to L-5):
 - Voucher scans and transporter declarations are stored, not read.
 - The problem list is a template in Hinglish, not written by Claude.
 
-## 6. Tests
+## 6. Running cost (estimate, 15-Dec-2026)
+
+Two clients, 4 PCs each running the agent for both companies. Per month:
+
+| Item | Extra | Why |
+|---|---|---|
+| Neon | about ₹0 | Audit data is in R2, not Neon. Agents never touch Neon: the key check is cached in Redis for 30 days (cleared at once when a client is switched off). Neon is used only for notifications (new points, 15-day report), a PC's version changing after an update, and staff opening pages — almost all inside office hours when Neon is awake anyway. |
+| Cloudflare R2 | ₹0 | under 1 GB a year for both companies (books gzipped, documents); about 1–2 lakh reads and 30,000 writes a month, far under the free 10 million / 1 million. |
+| Redis | ₹0 to about ₹150 | about 9 commands per heartbeat: 3–6 lakh commands a month (PCs on 12 or 24 hours). Free if the Redis plan has no command limit or a high one; on a pay-per-command plan this is the main new cost. |
+| Vercel | about ₹0 | 35,000–70,000 short heartbeat calls a month and at most ~20 automatic check runs a day; inside the usual included usage. Check the Vercel usage page after the first month. |
+| GitHub Actions | ₹0 | a build takes 2–3 minutes, only when Admin builds a version. |
+| Claude | ₹0 | file exchange on claude.ai; no API. |
+
+What would raise it: more clients (each adds about the same), PCs left on all night (doubles heartbeats), or
+heartbeats more often than 5 minutes.
+
+## 7. Tests
 
 ```bash
 node --test tests/audit/engine.test.mjs tests/audit/issues.test.mjs tests/audit/auto.test.mjs

@@ -91,7 +91,9 @@ export async function deskFromRequest(request: Request): Promise<DeskIdentity | 
     });
     if (!row) return null;
     who = row;
-    await cacheSet(KEY_CACHE + hash, who);
+    // 30 days: agents call every 5 minutes round the clock, and a daily expiry would wake Neon once a day per key
+    // (also at night). Switching a client off or giving a new key clears it at once (forgetDeskKey).
+    await cacheSet(KEY_CACHE + hash, who, 30 * DAY);
   }
   if (!who.active) return null;
   try {

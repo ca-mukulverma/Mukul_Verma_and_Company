@@ -117,9 +117,9 @@ async function handle(request: NextRequest, action: string) {
 
   if (action === "changed") {
     try {
-      return NextResponse.json({ ok: true, checks: await autoCheckSoon(code) });
+      return NextResponse.json({ ok: true, ...(await autoCheckSoon(code)) });
     } catch (e) {
-      return NextResponse.json({ ok: false, checks: (e as Error).message }); // the daily job tries again
+      return NextResponse.json({ ok: false, checks: (e as Error).message, pending: false }); // the daily job tries again
     }
   }
 

@@ -249,9 +249,10 @@ func (a *Agent) Tick(ctx context.Context, files bool) {
 		}
 		if cr.changed {
 			var r struct {
-				Checks string `json:"checks"`
+				Checks  string `json:"checks"`
+				Pending bool   `json:"pending"` // checked less than an hour ago: ask again at a later round
 			}
-			if err := cr.site.Post(ctx, "changed", map[string]any{"pc": pcName()}, &r); err == nil {
+			if err := cr.site.Post(ctx, "changed", map[string]any{"pc": pcName()}, &r); err == nil && !r.Pending {
 				cr.changed = false
 				a.logf("%s: checks on the desk: %s", cr.hello.Name, r.Checks)
 			}
