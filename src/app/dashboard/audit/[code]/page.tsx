@@ -18,6 +18,7 @@ import { HandoverTab } from "@/components/audit/handover";
 import { SettingsTab } from "@/components/audit/settings";
 import { GstTab } from "@/components/audit/gst";
 import { PartiesTab } from "@/components/audit/parties";
+import { OpeningTab } from "@/components/audit/opening";
 
 // One audit client (docs/AUDIT_DESK.md). Tabs are kept in the URL hash so a phone's back button stays on the tab.
 export default function AuditClientPage({ params }: { params: Promise<{ code: string }> }) {
@@ -58,6 +59,7 @@ export default function AuditClientPage({ params }: { params: Promise<{ code: st
             <TabsTrigger value="cash">Cash count</TabsTrigger>
             <TabsTrigger value="gst">GST</TabsTrigger>
             <TabsTrigger value="parties">Parties</TabsTrigger>
+            <TabsTrigger value="opening">Opening</TabsTrigger>
             <TabsTrigger value="workings">Workings</TabsTrigger>
             <TabsTrigger value="files">Files</TabsTrigger>
             <TabsTrigger value="reports">Reports</TabsTrigger>
@@ -71,6 +73,7 @@ export default function AuditClientPage({ params }: { params: Promise<{ code: st
         <TabsContent value="cash">{tab === "cash" && <CashTab code={code} o={o} />}</TabsContent>
         <TabsContent value="gst">{tab === "gst" && <GstTab code={code} o={o} />}</TabsContent>
         <TabsContent value="parties">{tab === "parties" && <PartiesTab code={code} o={o} />}</TabsContent>
+        <TabsContent value="opening">{tab === "opening" && <OpeningTab code={code} o={o} />}</TabsContent>
         <TabsContent value="workings">{tab === "workings" && <WorkingsTab code={code} />}</TabsContent>
         <TabsContent value="files">{tab === "files" && <FilesTab code={code} o={o} />}</TabsContent>
         <TabsContent value="reports">{tab === "reports" && <ReportsTab code={code} o={o} />}</TabsContent>
