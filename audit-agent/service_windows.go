@@ -90,19 +90,40 @@ func installService() error {
 		return fmt.Errorf("run this as administrator (%w)", err)
 	}
 	exe := filepath.Join(dir, "MVCAuditAgent.exe")
-	if !strings.EqualFold(filepath.Clean(src), filepath.Clean(exe)) {
-		if err := copyFile(src, exe); err != nil {
-			return fmt.Errorf("could not copy the program to %s: %w", dir, err)
-		}
-	}
 	m, err := mgr.Connect()
 	if err != nil {
 		return fmt.Errorf("run this as administrator (%w)", err)
 	}
 	defer m.Disconnect()
+	same := strings.EqualFold(filepath.Clean(src), filepath.Clean(exe))
 	if s, err := m.OpenService(serviceName); err == nil {
-		s.Close()
+		// already installed: put this program in its place (the running one is locked: stop, copy, start)
+		defer s.Close()
+		if same {
+			return fmt.Errorf("already installed")
+		}
+		if st, err := s.Query(); err == nil && st.State != svc.Stopped {
+			_, _ = s.Control(svc.Stop)
+			for i := 0; i < 60; i++ {
+				if st, err := s.Query(); err == nil && st.State == svc.Stopped {
+					break
+				}
+				time.Sleep(500 * time.Millisecond)
+			}
+		}
+		if err := copyFile(src, exe); err != nil {
+			_ = s.Start()
+			return fmt.Errorf("could not replace the program in %s: %w", dir, err)
+		}
+		if err := s.Start(); err != nil {
+			return err
+		}
 		return fmt.Errorf("already installed")
+	}
+	if !same {
+		if err := copyFile(src, exe); err != nil {
+			return fmt.Errorf("could not copy the program to %s: %w", dir, err)
+		}
 	}
 	s, err := m.CreateService(serviceName, exe, mgr.Config{
 		DisplayName:      "MVC Audit Agent",

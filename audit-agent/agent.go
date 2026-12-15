@@ -123,6 +123,8 @@ type clientRun struct {
 	folder map[string]any
 	// the link to the desk's "Check now" file, from the last heartbeat (valid a few hours)
 	askURL string
+	// why this PC does not pull (logged once when it changes)
+	why string
 }
 
 func NewAgent(c *Config, dir string, logger *log.Logger) *Agent {
@@ -298,12 +300,15 @@ func (a *Agent) round(ctx context.Context, files bool, only map[*clientRun]bool)
 			a.makeFolders(cr)
 		}
 		cr.queue.Flush(ctx, cr.site, a.logf)
-		var mine *CompanyInfo
-		for i := range comps {
-			if strings.EqualFold(strings.TrimSpace(comps[i].Name), strings.TrimSpace(cr.hello.TallyCompany)) {
-				mine = &comps[i]
+		find := func() *CompanyInfo {
+			for i := range comps {
+				if strings.EqualFold(strings.TrimSpace(comps[i].Name), strings.TrimSpace(cr.hello.TallyCompany)) {
+					return &comps[i]
+				}
 			}
+			return nil
 		}
+		mine := find()
 		hb := map[string]any{"pc": pcName(), "version": version, "tally": up, "companies": names, "queue": cr.queue.Len(), "folder": cr.folder}
 		if u := a.loadUpdateStatus(); u != nil {
 			hb["lastUpdate"] = u
@@ -322,6 +327,7 @@ func (a *Agent) round(ctx context.Context, files bool, only map[*clientRun]bool)
 			LastAlterID   int64        `json:"lastAlterId"`
 			FullDone      bool         `json:"fullDone"`
 			DropFolder    string       `json:"dropFolder"`
+			TallyCompany  string       `json:"tallyCompany"`
 			Update        *UpdateOffer `json:"update"`
 		}
 		if err := cr.site.Post(ctx, "heartbeat", hb, &ans); err != nil {
@@ -334,9 +340,30 @@ func (a *Agent) round(ctx context.Context, files bool, only map[*clientRun]bool)
 			if ans.AskURL != "" {
 				cr.askURL = ans.AskURL
 			}
+			if ans.TallyCompany != "" && ans.TallyCompany != cr.hello.TallyCompany { // corrected in the desk's Settings
+				a.logf("%s: company name in Tally is now \"%s\" (was \"%s\")", cr.hello.Name, ans.TallyCompany, cr.hello.TallyCompany)
+				cr.hello.TallyCompany = ans.TallyCompany
+				mine = find()
+			}
 			if ans.Update != nil && offer == nil {
 				offer, offerSite = ans.Update, cr.site
 			}
+		}
+		// say once (when it changes) why nothing is pulled on this PC
+		why := ""
+		switch {
+		case !up:
+			why = fmt.Sprintf("Tally is not answering at %s (not open here, or F1 > Settings > Connectivity is not \"Both\", port 9000)", a.Conf.TallyURL)
+		case mine == nil:
+			why = fmt.Sprintf("\"%s\" is not open in Tally here (open: %s); nothing to pull on this PC", cr.hello.TallyCompany, strings.Join(names, "; "))
+		}
+		if why != cr.why {
+			if why != "" {
+				a.logf("%s: %s", cr.hello.Name, why)
+			} else if cr.why != "" {
+				a.logf("%s: \"%s\" is open in Tally here: pulling from this PC", cr.hello.Name, cr.hello.TallyCompany)
+			}
+			cr.why = why
 		}
 		timed := a.timedPullDue(cr)
 		if mine != nil && (ans.Pull || timed) {
