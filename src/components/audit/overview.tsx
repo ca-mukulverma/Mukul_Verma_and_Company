@@ -32,6 +32,7 @@ export interface Overview {
   fileKinds: { id: string; name: string }[];
   updates: { mode: "auto" | "ask"; latest: { version: string; notes: string; mandatory: boolean } | null; approved: string | null };
   auto: { at: string; from: string; to: string; opened: number; reopened: number; closed: number; problems: string[] } | null;
+  ask: { at: string; by: string; why: "check" | "update" } | null;
 }
 
 const fyStart = (d: string) => (Number(d.slice(5, 7)) >= 4 ? d.slice(0, 4) : String(Number(d.slice(0, 4)) - 1)) + "-04-01";
@@ -61,9 +62,11 @@ export function OverviewTab({ code, o, reload, go }: { code: string; o: Overview
     setBusy(false);
     if (r) { toast.success(`Checked: ${r.message}`); reload(); }
   }
-  async function pull() {
+  async function askPcs() {
+    setBusy(true);
     const r = await call<{ message: string }>(code, "pull", "POST", {});
-    if (r) toast.success(r.message);
+    setBusy(false);
+    if (r) { toast.success(r.message); reload(); }
   }
 
   const seen = o.agent.pcs.length ? o.agent.pcs.map((p) => p.seen).sort().pop()! : null;
@@ -73,6 +76,9 @@ export function OverviewTab({ code, o, reload, go }: { code: string; o: Overview
   const folderSet = !!o.settings.sharedFolder;
   const folderOk = recent.some((p) => p.folder?.ok);
   const stale = !seen || Date.now() - new Date(seen).getTime() > 26 * 3600e3;
+  // the last "Check now": which PCs have come since (they read it within about 3 minutes)
+  const ask = o.ask && Date.now() - new Date(o.ask.at).getTime() < 3 * 3600e3 ? o.ask : null;
+  const answered = ask ? o.agent.pcs.filter((p) => p.seen >= ask.at) : [];
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card>
@@ -109,16 +115,20 @@ export function OverviewTab({ code, o, reload, go }: { code: string; o: Overview
             ))}
             {!o.agent.pcs.length && <li className="text-muted-foreground">No PC has the agent yet (Control Centre → client key → MVCAuditAgent.exe setup).</li>}
           </ul>
+          <p className="text-muted-foreground">
+            The PCs report once an hour by themselves: Tally entries, the documents folder and updates. &quot;Check now&quot; makes them do it within about 3 minutes.
+            {ask && ` Asked ${when(ask.at)} by ${ask.by}: ${answered.length ? `${answered.map((p) => p.pc).join(", ")} answered` : "waiting for the PCs"}.`}
+          </p>
           {!folderSet && <p className="text-amber-600">The shared documents folder is not set yet (Settings).</p>}
           {folderSet && recent.length > 0 && !folderOk && <p className="text-destructive"><AlertTriangle className="mr-1 inline h-4 w-4" />No PC can open the documents folder {o.settings.sharedFolder}: files the client puts there are not coming in.</p>}
           {latest && behind.length > 0 && (
             <p className="text-amber-600">
               Version {latest} is published; {behind.length} PC(s) not on it yet.{" "}
-              {o.updates.mode === "ask" && !o.updates.latest?.mandatory && o.updates.approved !== latest ? "This client waits for your OK." : "They install it by themselves within minutes."}
+              {o.updates.mode === "ask" && !o.updates.latest?.mandatory && o.updates.approved !== latest ? "This client waits for your OK." : "They install it by themselves within the hour."}
             </p>
           )}
           <div className="flex flex-wrap gap-2">
-            {canWrite && <Button variant="outline" size="sm" onClick={pull}><RefreshCw className="mr-2 h-4 w-4" />Pull now</Button>}
+            {canWrite && <Button variant="outline" size="sm" disabled={busy} onClick={askPcs}><RefreshCw className="mr-2 h-4 w-4" />Check now</Button>}
             {canWrite && latest && behind.length > 0 && o.updates.mode === "ask" && o.updates.approved !== latest && <Button size="sm" onClick={approve}>Update now to {latest}</Button>}
           </div>
         </CardContent>
@@ -133,9 +143,9 @@ export function OverviewTab({ code, o, reload, go }: { code: string; o: Overview
             <Button onClick={run} disabled={busy || !canWrite}>{busy ? "Checking…" : "Run checks"}</Button>
           </div>
           <p className="text-muted-foreground">
-            The desk also checks by itself whenever new documents or Tally entries come in, and tells the visit staff, the reviewer and Admin what is new.
+            The desk also checks by itself when new documents or Tally entries come in (at most hourly; at once after &quot;Check now&quot;), and tells the visit staff, the reviewer and Admin what is new.
             {o.auto ? ` Last automatic check ${when(o.auto.at)}: ${o.auto.opened} new, ${o.auto.reopened} back, ${o.auto.closed} closed.` : " No automatic check yet."}
-            {canWrite && <Button variant="link" size="sm" className="h-auto p-0 pl-1" disabled={busy} onClick={checkNow}>Check now</Button>}
+            {canWrite && <Button variant="link" size="sm" className="h-auto p-0 pl-1" disabled={busy} onClick={checkNow}>Re-check the data already here</Button>}
           </p>
           {o.lastRun ? (
             <div className="space-y-1">

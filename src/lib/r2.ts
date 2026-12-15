@@ -99,6 +99,11 @@ export async function deletePrefix(prefix: string): Promise<number> {
   return deleted;
 }
 
+// A plain GET link (no response headers changed), e.g. for the Audit Agent to read its "check now" file
+export async function getUrl(key: string, expiresIn: number) {
+  return getSignedUrl(r2(), new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn });
+}
+
 // Stores bytes the server received itself (small files only, e.g. a client
 // PC's support zip, which comes through the API with the client's key)
 export async function putObject(key: string, body: Buffer, contentType: string) {

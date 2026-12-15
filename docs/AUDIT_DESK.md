@@ -30,7 +30,7 @@ staff copy the problem list and give it to the accounts team themselves.
 `/dashboard/audit/<CODE>`, tabs:
 
 - **Overview**: open points, agent health per PC (last seen, Tally open, version, data folder warning), last pull,
-  **Pull now**, **Run checks** for a period, the SOP checklist for the month and the files still needed.
+  **Check now** (the PCs act within about 3 minutes instead of at the hourly round), **Run checks** for a period, the SOP checklist for the month and the files still needed.
 - **Visit list**: **Start today's visit**, then each point **Done** or **Not done** (with the reason), the client's
   answer, notes. The reviewer: **Reason OK / not OK**, **Push to staff** (note, date), close, reopen. Tick points
   and press **Problem list** for the Hinglish text to give the accounts team (the points are logged as asked).
@@ -73,19 +73,37 @@ snapshots; Admin changes settings and hands over. Earlier staff after a handover
 ### The shared documents folder
 
 The client's staff put the day's documents in the sub-folders (bank statements, Marg sales book, final sales,
-HSN summary, GSTR-1 sheet …). Every 10 minutes one PC (a lock makes it one at a time) uploads new or changed
-files; a file already sent is not sent again (SHA-256). Each PC reports whether it can open the folder; the
+HSN summary, GSTR-1 sheet …). Every hour (or on **Check now**) one PC (a lock makes it one at a time) uploads new
+or changed files; a file already sent is not sent again (SHA-256). Each PC reports whether it can open the folder; the
 Overview warns when none can.
 
 A Windows service cannot always open a network path. So on the PC that holds the shared folder, the agent finds
 the share's own local path (Windows' share list) and reads it there. Other PCs read it over the network when
 they can. The agent is on every PC, so the PC holding the share always reads it.
 
+### Once an hour, and "Check now"
+
+Each PC contacts the website **once an hour** by itself: whether Tally is open, new Tally entries (pulled by the PC
+that has the company open), the documents folder, and updates. Nothing is checked in between unless MVC staff ask.
+
+**Check now** (Overview) is the only way to make the PCs act sooner. The website cannot reach a PC at the client's
+office, so the button writes a small file in R2 (`audit/<CODE>/ask.json`: when and who). Every 3 minutes each PC
+reads that file straight from R2, through a link it got at its last hourly contact (valid 3 hours, no key needed).
+This costs nothing on Vercel, Redis or Neon. When the file shows a new press, the PC does the hourly round at once:
+the PC with the company open in Tally pulls, the documents are picked up, and the desk runs the checks straight
+away (no hourly wait). New points come as notifications as usual. The Overview shows "Asked hh:mm by X" and which
+PCs have answered. A press from before a PC started is not acted on again. **Update now** (clients set to "ask")
+uses the same file, so the PCs install the update within about 3 minutes.
+
+**Re-check the data already here** (on the Run the checks card) runs the checks on what the desk already has,
+without asking the PCs.
+
 ### Automatic checks and who is told
 
 When a pull brings new Tally entries or files come in from the folder, the agent tells the desk (`changed`) and
 the desk runs every check for the financial year (April and May: also the last year), at most once an hour
-per client (the agent asks again later when it is too soon). A daily job catches anything missed. New points, and points back again, go to the **visit staff, the reviewer and Admin** as a
+per client (the agent asks again at the next round when it is too soon); after **Check now** at once (at most 10
+times an hour). A daily job catches anything missed. New points, and points back again, go to the **visit staff, the reviewer and Admin** as a
 notification with the first five (high first) and a link to the visit list. A file that could not be read is
 told once, so the staff can ask the client's staff to put it again. The client is never messaged.
 
@@ -94,9 +112,9 @@ told once, so the staff can ask the client's staff to put it again. The client i
 1. Admin: Control Centre → Updates → **Audit Agent** → **Build a new version** (e.g. 0.2.0). GitHub tests and
    builds it in about 3 minutes (`.github/workflows/audit-agent.yml`).
 2. **Publish** it (all clients, or chosen ones; "mandatory" if it must go everywhere).
-3. Every PC learns of it at its next heartbeat (5 minutes), downloads it with its key, checks the SHA-256,
+3. Every PC learns of it at its next hourly contact, downloads it with its key, checks the SHA-256,
    replaces itself and restarts. A client set to **"Wait until MVC staff press Update now"** waits until a staff
-   member presses **Update now** on its Overview (mandatory versions do not wait).
+   member presses **Update now** on its Overview (mandatory versions do not wait); then within about 3 minutes.
 4. Control Centre → Updates shows **every PC's version** (green: latest, amber: not yet) and the reason of a
    failed try; the client's Overview shows the same. A failed try is repeated every hour; the old program is
    kept as `.old` and stays in place if anything goes wrong.
@@ -142,14 +160,14 @@ Two clients, 4 PCs each running the agent for both companies. Per month:
 | Item | Extra | Why |
 |---|---|---|
 | Neon | about ₹0 | Audit data is in R2, not Neon. Agents never touch Neon: the key check is cached in Redis for 30 days (cleared at once when a client is switched off). Neon is used only for notifications (new points, 15-day report), a PC's version changing after an update, and staff opening pages — almost all inside office hours when Neon is awake anyway. |
-| Cloudflare R2 | ₹0 | under 1 GB a year for both companies (books gzipped, documents); about 1–2 lakh reads and 30,000 writes a month, far under the free 10 million / 1 million. |
-| Redis | ₹0 to about ₹150 | about 9 commands per heartbeat: 3–6 lakh commands a month (PCs on 12 or 24 hours). Free if the Redis plan has no command limit or a high one; on a pay-per-command plan this is the main new cost. |
-| Vercel | about ₹0 | 35,000–70,000 short heartbeat calls a month and at most ~20 automatic check runs a day; inside the usual included usage. Check the Vercel usage page after the first month. |
+| Cloudflare R2 | ₹0 | under 1 GB a year for both companies (books gzipped, documents); about 2–3 lakh reads (most of them the PCs reading the small "Check now" file every 3 minutes) and 30,000 writes a month, far under the free 10 million / 1 million. |
+| Redis | ₹0 | about 9 commands per hourly contact: 25,000–55,000 commands a month (PCs on 12 or 24 hours), within free plans. |
+| Vercel | ₹0 | 3,000–6,000 short hourly calls a month, plus the calls when staff press Check now, and at most ~20 automatic check runs a day; inside the included usage. |
 | GitHub Actions | ₹0 | a build takes 2–3 minutes, only when Admin builds a version. |
 | Claude | ₹0 | file exchange on claude.ai; no API. |
 
-What would raise it: more clients (each adds about the same), PCs left on all night (doubles heartbeats), or
-heartbeats more often than 5 minutes.
+What would raise it: more clients (each adds about the same) or PCs left on all night (doubles the hourly
+contacts). Pressing Check now often costs a few website calls each time, nothing more.
 
 ## 7. Tests
 

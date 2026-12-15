@@ -57,6 +57,7 @@ export const K = {
   handover: (c: string, id: string) => P(c) + `handover/${id}.json`,
   auto: (c: string) => P(c) + "runs/auto.json", // the last automatic run (new files / Tally changes)
   imports: (c: string, sha: string) => P(c) + `import/${sha}.json.gz`, // a Tally export for testing (agent `export`)
+  ask: (c: string) => P(c) + "ask.json", // "check now" from the desk; each PC reads it every 3 minutes (agent.ts askPcs)
 };
 
 export const CODE_RE = /^[A-Z0-9_-]{2,30}$/;

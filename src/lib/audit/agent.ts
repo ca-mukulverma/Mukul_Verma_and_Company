@@ -1,6 +1,8 @@
 // The Windows Audit Agent's side of the website (plan B-2, B-2a, B-9, B-12). The agent runs on every PC at the
-// client's office. Every few minutes each copy says whether Tally is open there and which companies are loaded
+// client's office. Once an hour (sooner on "Check now", askPcs below) each copy says whether Tally is open there and which companies are loaded
 // (heartbeat). Only one PC pulls a company at a time: it asks for a short lock first. Kept in Redis, not Neon.
+import { getUrl, putObject, readJson } from "@/lib/r2";
+import { K } from "./server";
 import { redis } from "@/lib/redis";
 import { prisma } from "@/lib/prisma";
 import { compareVersions, latestFor } from "@/lib/desk-updates";
@@ -125,3 +127,25 @@ export async function syncClientVersion(code: string) {
     /* only for the Control Centre list */
   }
 }
+
+// ─── "Check now" from the desk ──────────────────────────────────────────────────────────────────────────────────
+// The PCs talk to the website once an hour. To make one act sooner, the desk writes a small file in R2 (K.ask) that
+// every PC reads every 3 minutes through a link it got at its last contact: straight from R2, so the website, Redis
+// and Neon are not touched in between. A newer `at` starts a round on each PC: contact, pull if Tally has the company
+// open, documents, then the checks (`changed` with asked: true), and an approved update.
+
+export type Ask = { at: string; by: string; why: "check" | "update" };
+const ASK_LINK_SECONDS = 3 * 3600; // longer than the hour between contacts, so a PC is never left without a link
+
+export async function askPcs(code: string, by: string, why: Ask["why"]): Promise<Ask> {
+  const ask: Ask = { at: new Date().toISOString(), by, why };
+  await putObject(K.ask(code), Buffer.from(JSON.stringify(ask)), "application/json");
+  try { await redis.set(`audit:pullnow:${code}`, ask.at, "EX", 7200); } catch { /* the PCs still come; only the pull waits */ }
+  return ask;
+}
+
+export async function lastAsk(code: string): Promise<Ask | null> {
+  return readJson<Ask>(K.ask(code)).then((r) => r?.data ?? null, () => null);
+}
+
+export const askLink = (code: string) => getUrl(K.ask(code), ASK_LINK_SECONDS);

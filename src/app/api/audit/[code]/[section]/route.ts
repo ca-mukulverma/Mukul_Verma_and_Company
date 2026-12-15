@@ -2,8 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { gunzipSync } from "zlib";
 import { downloadUrl, readJson, readObject, uploadUrl, viewUrl, writeJson } from "@/lib/r2";
-import { redis } from "@/lib/redis";
-import { approvedVersion, approveUpdate, health, latestAgent } from "@/lib/audit/agent";
+import { approvedVersion, approveUpdate, askPcs, health, lastAsk, latestAgent } from "@/lib/audit/agent";
 import { autoCheck, type AutoRun } from "@/lib/audit/auto";
 import { validVoucher } from "@/lib/audit/sync";
 import { allBalances, balanceOn, monthsBetween, r2, Tree } from "@/lib/audit/books";
@@ -36,7 +35,7 @@ export const maxDuration = 60;
 //   view      GET ?key=      a link to open a file
 //   reports   GET / POST     15-day reports / make (and send) one now
 //   handover  GET / POST / PATCH   handover sheets / hand over to a new staff member (Admin) / note, mark read
-//   pull      POST           ask the agent to pull now
+//   pull      POST           "Check now": the PCs act within ~3 minutes (pull, documents, checks)
 //   snapshot  POST           keep the ledger snapshot for an audit date
 //   claude    GET / POST     the ledger-review file and prompt / Claude's answer
 //   query     POST           the problem list text for the client's accounts team (staff send it)
@@ -78,6 +77,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
           lastVisit: visits[0] ?? null, lastCash: cash[0] ?? null,
           updates: { mode: s.updates ?? "auto", latest: await latestAgent(code).catch(() => null), approved: await approvedVersion(code) },
           auto: await read<AutoRun | null>(K.auto(code), null),
+          ask: await lastAsk(code),
           areas: AREAS, checkAreas: CHECK_AREAS, problems: VOUCH_PROBLEMS, denominations: DENOMINATIONS, fileKinds: FILE_KINDS,
         });
       }
@@ -244,7 +244,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         const latest = await latestAgent(code).catch(() => null);
         if (!latest) return bad("No agent version is published in Control Centre → Updates");
         try { await approveUpdate(code, latest.version); } catch { return bad("Could not reach the agent queue (Redis)", 503); }
-        return NextResponse.json({ ok: true, version: latest.version, message: `Every PC installs version ${latest.version} at its next contact (within 5 minutes) and restarts by itself.` });
+        const soon = await askPcs(code, who.name, "update").then(() => true, () => false);
+        return NextResponse.json({ ok: true, version: latest.version, message: `Every PC installs version ${latest.version} ${soon ? "within about 3 minutes" : "at its next contact (within the hour)"} and restarts by itself.` });
       }
       case "check": {
         // the same automatic run the agent triggers, now (new points are notified)
@@ -268,8 +269,11 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         return NextResponse.json({ ok: true, vouchers: ok.length, unreadable: x.vouchers.length - ok.length, ledgers: x.masters.ledgers.length });
       }
       case "pull": {
-        try { await redis.set(`audit:pullnow:${code}`, "1", "EX", 3600); } catch { return bad("Could not reach the agent queue (Redis)", 503); }
-        return NextResponse.json({ ok: true, message: "The agent pulls at its next contact (within 5 minutes) on the PC where Tally has this company open." });
+        // "Check now": the PCs otherwise come once an hour; they read this within 3 minutes, then pull (where Tally
+        // has the company open), pick up the documents folder and the desk runs the checks
+        const ask = await askPcs(code, who.name, "check").catch(() => null);
+        if (!ask) return bad("Could not reach the storage to ask the PCs; try again", 503);
+        return NextResponse.json({ ok: true, ask, message: "Asked. The PCs pick it up within about 3 minutes: the one with this company open in Tally pulls, the documents folder is read, and new points come to you as notifications." });
       }
       case "snapshot": {
         if (who.role === "staff") return bad("Only the reviewer or Admin", 403);

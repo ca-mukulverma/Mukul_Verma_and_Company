@@ -111,6 +111,7 @@ type fakeSite struct {
 	store    *httptest.Server
 	shared   string       // the documents folder set on the desk (hello / heartbeat)
 	offer    *UpdateOffer // an update offered in the heartbeat
+	askURL   string       // the link to the "Check now" file given in the heartbeat
 }
 
 func (s *fakeSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -139,7 +140,7 @@ func (s *fakeSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "hello":
 		json.NewEncoder(w).Encode(map[string]any{"code": "ADVANTAGE", "name": "Advantage Marketing", "tallyCompany": "Advantage Marketing", "folders": []string{"Bank Statements", "GSTR-2B", "Marg Sales"}, "bankFolders": []string{"SBI Current A_c"}, "pullTimes": []string{}, "heartbeatMinutes": 5, "dropFolder": s.shared})
 	case "heartbeat":
-		json.NewEncoder(w).Encode(map[string]any{"pull": true, "lastAlterId": s.lastAlt, "fullDone": s.fullDone, "dropFolder": s.shared, "update": s.offer})
+		json.NewEncoder(w).Encode(map[string]any{"pull": true, "lastAlterId": s.lastAlt, "fullDone": s.fullDone, "dropFolder": s.shared, "update": s.offer, "askUrl": s.askURL})
 	case "lock":
 		json.NewEncoder(w).Encode(map[string]any{"granted": s.lockFree || body["release"] == true, "holder": map[bool]string{true: "THIS", false: "OTHER-PC"}[s.lockFree]})
 	case "file":
@@ -616,5 +617,113 @@ func TestChangedAskedAgainWhenTooSoon(t *testing.T) {
 	a.Tick(ctx, false)
 	if cr.changed {
 		t.Fatal("checked: nothing more to ask")
+	}
+}
+
+// "Check now" on the desk: the PC reads the ask file (no key, straight from storage) and does a round at once, once
+// per press; a press from before the program started is not acted on, and a dead link changes nothing.
+func TestCheckNowFromTheDesk(t *testing.T) {
+	var mu sync.Mutex
+	ask, status, reads := "", 404, 0
+	store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		reads++
+		if r.Header.Get("Authorization") != "" {
+			t.Error("the ask file is read without the key")
+		}
+		w.WriteHeader(status)
+		if status == 200 {
+			w.Write([]byte(ask))
+		}
+	}))
+	defer store.Close()
+	fs := &fakeSite{lockFree: true, fullDone: true, askURL: store.URL + "/audit/ADV/ask.json?sig=x"}
+	a, _ := setupAgent(t, &fakeTally{}, fs)
+	ctx := context.Background()
+	a.Tick(ctx, true)
+	cr := a.clients[0]
+	if cr.askURL != fs.askURL {
+		t.Fatalf("the heartbeat's link is kept: %q", cr.askURL)
+	}
+	set := func(st int, body string) { mu.Lock(); status, ask = st, body; mu.Unlock() }
+	heartbeats := func() int {
+		fs.mu.Lock()
+		defer fs.mu.Unlock()
+		n := 0
+		for _, c := range fs.calls {
+			if c.Action == "heartbeat" {
+				n++
+			}
+		}
+		return n
+	}
+
+	if len(a.AskedClients(ctx)) != 0 { // never pressed
+		t.Fatal("nothing pressed yet")
+	}
+	set(200, `{"at":"2026-12-13T09:00:00.000Z","by":"Asha"}`)
+	if len(a.AskedClients(ctx)) != 1 {
+		t.Fatal("a press after the first look is acted on")
+	}
+	if len(a.AskedClients(ctx)) != 0 {
+		t.Fatal("the same press only once")
+	}
+	set(403, "")
+	if len(a.AskedClients(ctx)) != 0 || cr.state.LastAsk != "2026-12-13T09:00:00.000Z" {
+		t.Fatal("a dead link changes nothing")
+	}
+
+	// a new press makes the round: heartbeat now, and the checks are asked for as "asked"
+	set(200, `{"at":"2026-12-13T09:30:00.000Z","by":"Asha"}`)
+	before := heartbeats()
+	cr.changed = true
+	a.AskAfter(ctx)
+	if heartbeats() != before+1 {
+		t.Fatal("asked: a heartbeat at once")
+	}
+	fs.mu.Lock()
+	var asked any
+	for _, c := range fs.calls {
+		if c.Action == "changed" {
+			asked = c.Body["asked"]
+		}
+	}
+	fs.mu.Unlock()
+	if asked != true {
+		t.Fatalf("the checks are run as asked: %v", asked)
+	}
+
+	// a restarted program notes the press already there and does not act on it again
+	b := NewAgent(a.Conf, a.Dir, a.Log)
+	b.clients[0].askURL = fs.askURL
+	if len(b.AskedClients(ctx)) != 0 {
+		t.Fatal("already acted on before the restart")
+	}
+	b.clients[0].state.LastAsk = ""
+	if len(b.AskedClients(ctx)) != 0 {
+		t.Fatal("first look (no state): only noted")
+	}
+}
+
+// Only the client whose staff pressed gets the round; the others wait for the hour.
+func TestCheckNowOnlyThatClient(t *testing.T) {
+	fs := &fakeSite{lockFree: true, fullDone: true}
+	a, _ := setupAgent(t, &fakeTally{}, fs)
+	ctx := context.Background()
+	a.Tick(ctx, false)
+	other := &clientRun{conf: ClientConf{Key: "x"}, site: a.clients[0].site, queue: a.clients[0].queue, path: filepath.Join(a.Dir, "state-x.json")}
+	other.state.Files = map[string]seenFile{}
+	a.clients = append(a.clients, other)
+	fs.mu.Lock()
+	fs.calls = nil
+	fs.mu.Unlock()
+	a.round(ctx, false, map[*clientRun]bool{a.clients[0]: true})
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	for _, c := range fs.calls {
+		if c.Action == "hello" {
+			t.Fatal("the other client is not contacted")
+		}
 	}
 }

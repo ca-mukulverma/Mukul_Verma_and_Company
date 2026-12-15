@@ -164,7 +164,7 @@ export function UpdatesTab() {
           </CardTitle>
           <CardDescription>
             {isAgent ? (
-              <>Pick a version GitHub has built. Every PC of the clients installs it by itself within 5 minutes and restarts
+              <>Pick a version GitHub has built. Every PC of the clients installs it by itself within the hour and restarts
                 (clients set to &quot;ask&quot; wait until MVC staff press Update now on the Audit Desk). Nothing is copied to any PC.</>
             ) : (
               <>Pick a version GitHub has built. Its check-sum is filled in automatically. Clients&apos; PCs show
@@ -270,7 +270,7 @@ export function UpdatesTab() {
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Version on each client&apos;s PC</CardTitle>
-            <CardDescription>{isAgent ? "Every PC, from its heartbeat (every 5 minutes)." : "From the latest daily report."}</CardDescription>
+            <CardDescription>{isAgent ? "Every PC, from its heartbeat (every hour)." : "From the latest daily report."}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-1 text-sm">
             {data.desks.map((d) => (

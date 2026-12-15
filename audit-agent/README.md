@@ -13,8 +13,12 @@ MV Company website's Audit Desk. Full description and set-up: `../docs/AUDIT_DES
   website's list. New or changed files are uploaded once (SHA-256); Excel's `~$` lock files are skipped. On the
   PC that holds the share, the share's local path is used.
 - After sending changes or files it tells the desk, which runs the checks and notifies MVC staff.
+- **Once an hour** it contacts the website. In between, every 3 minutes, it reads the desk's small "Check now" file
+  straight from storage (a link from the last contact; no key, no website call). When MVC staff pressed
+  **Check now**, it does the hourly round at once for that client.
 - **Updates itself**: Admin builds and publishes a version in Control Centre → Updates; every PC installs it
-  within 5 minutes (or after MVC staff press Update now, for clients set to "ask") and reports its version.
+  within the hour (or within about 3 minutes after MVC staff press Update now, for clients set to "ask") and
+  reports its version.
 
 ## Installing (nothing to type)
 

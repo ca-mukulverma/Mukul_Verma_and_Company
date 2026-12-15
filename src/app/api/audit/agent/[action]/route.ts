@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { deskFromRequest } from "@/lib/desk";
 import { r2Configured, uploadUrl } from "@/lib/r2";
 import { redis } from "@/lib/redis";
-import { approvedVersion, heartbeat, latestAgent, LOCK_SECONDS, PC_RE, releaseLock, syncClientVersion, takeLock, updateFor } from "@/lib/audit/agent";
+import { approvedVersion, askLink, heartbeat, latestAgent, LOCK_SECONDS, PC_RE, releaseLock, syncClientVersion, takeLock, updateFor } from "@/lib/audit/agent";
 import { autoCheckSoon } from "@/lib/audit/auto";
 import { FILE_KINDS, kindOfFolder } from "@/lib/audit/report";
 import { addFile, fileIndex, K, markFullDone, read, settingsOf, storeMasters, storeSweep, storeVouchers, syncState } from "@/lib/audit/server";
@@ -19,7 +19,8 @@ export const maxDuration = 60;
 // ("Authorization: Bearer mvcd_..." from Control Centre; app Audit Agent). One key = one client company.
 //
 //   GET  hello      what to read: the Tally company name, drop-folder sub-folders, bank ledgers, pull times
-//   POST heartbeat  this PC: Tally open?, companies loaded, data folder; answer: pull needed? pull now asked?
+//   POST heartbeat  this PC: Tally open?, companies loaded, data folder; answer: pull needed? pull now asked? and a link
+//                   to the "Check now" file the PC reads every 3 minutes until its next contact an hour later
 //   POST lock       the pull lock (one PC at a time); {release: true} gives it back
 //   POST masters    groups and ledgers (gzipped JSON)
 //   POST vouchers   changed vouchers (gzipped JSON); {done: true} after the last month of the first full pull
@@ -27,6 +28,7 @@ export const maxDuration = 60;
 //   POST file       a file in the drop folder: an upload link (or skip when the same file is already in)
 //   POST file-done  the file is uploaded: put it in the client's file list
 //   POST changed    the agent sent Tally changes or files: the desk runs the checks and tells MVC staff what is new
+//                   (at most hourly; {asked: true} after "Check now" runs them at once)
 //
 // The heartbeat also carries updates: a newer agent published in Control Centre is installed by each PC by itself
 // (or once MVC staff approved it, for clients set to "ask"), and each PC reports its version and the last try.
@@ -70,7 +72,7 @@ async function handle(request: NextRequest, action: string) {
       dropFolder: s.sharedFolder || null, // the shared-drive folder the client's staff fill every day
       folders: FILE_KINDS.map((k) => k.folder),
       bankFolders: banks.map(safeName),
-      pullTimes: ["13:30", "18:30"], heartbeatMinutes: 5, lockSeconds: LOCK_SECONDS,
+      pullTimes: ["13:30", "18:30"], heartbeatMinutes: 60, askSeconds: 180, lockSeconds: LOCK_SECONDS,
       lastAlterId: st.lastAlterId, fullDone: st.fullDone, booksFrom: m?.company.booksFrom ?? null,
       serverTime: new Date().toISOString(),
     });
@@ -95,12 +97,13 @@ async function handle(request: NextRequest, action: string) {
     const st = await syncState(code);
     let pullNow = false;
     try {
-      pullNow = (await redis.get(`audit:pullnow:${code}`)) === "1";
+      pullNow = !!(await redis.get(`audit:pullnow:${code}`)); // the time "Check now" was pressed
     } catch { /* optional */ }
     const open = companies.some((c) => normName(c) === normName(s.tallyCompany));
     const changed = b.altVchId !== undefined && Number(b.altVchId) !== st.altVchId;
     const mChanged = b.altMstId !== undefined && Number(b.altMstId) !== st.altMstId;
-    return NextResponse.json({ companyOpen: open, pull: open && (pullNow || !st.fullDone || changed || mChanged), pullNow, mastersChanged: mChanged, lastAlterId: st.lastAlterId, fullDone: st.fullDone, dropFolder: s.sharedFolder || null, update });
+    return NextResponse.json({ companyOpen: open, pull: open && (pullNow || !st.fullDone || changed || mChanged), pullNow, mastersChanged: mChanged, lastAlterId: st.lastAlterId, fullDone: st.fullDone, dropFolder: s.sharedFolder || null, update,
+      askUrl: await askLink(code).catch(() => null) });
   }
 
   if (action === "lock") {
@@ -117,7 +120,7 @@ async function handle(request: NextRequest, action: string) {
 
   if (action === "changed") {
     try {
-      return NextResponse.json({ ok: true, ...(await autoCheckSoon(code)) });
+      return NextResponse.json({ ok: true, ...(await autoCheckSoon(code, { asked: b.asked === true })) });
     } catch (e) {
       return NextResponse.json({ ok: false, checks: (e as Error).message, pending: false }); // the daily job tries again
     }

@@ -1,11 +1,13 @@
 package main
 
 // The agent's work loop (docs/AUDIT_DESK.md "The Windows agent"):
-//   every few minutes  - is Tally open on this PC, with which companies? tell the website (heartbeat)
+//   once an hour       - is Tally open on this PC, with which companies? tell the website (heartbeat)
 //                      - send anything waiting in the queue
-//   when the website says so (something changed in Tally, "Pull now", first pull) or at the set pull times
+//   when the website says so (something changed in Tally, "Check now", first pull) or at the set pull times
 //                      - take the pull lock (only one PC pulls a company at a time), read Tally, send, give the lock back
-//   every 10 minutes   - upload new files from the drop folder
+//                      - upload new files from the documents folder; tell the website, which runs the checks
+//   every 3 minutes    - read the desk's "Check now" file (straight from storage, through a link the heartbeat
+//                        gave); when MVC staff pressed it, do the hourly round now for that client
 // Reading Tally is done in small pieces (a month at a time) with pauses, and stops when Tally is slow, so the person
 // working in Tally does not notice.
 
@@ -86,6 +88,7 @@ type seenFile struct {
 type LocalState struct {
 	LastSweep string              `json:"lastSweep"` // yyyy-mm-dd
 	LastTimed string              `json:"lastTimed"` // the last set-time pull: yyyy-mm-dd hh:mm
+	LastAsk   string              `json:"lastAsk"`   // the last "Check now" acted on (its time from the desk)
 	Files     map[string]seenFile `json:"files"`     // drop-folder path -> what was uploaded
 }
 
@@ -101,8 +104,10 @@ type Agent struct {
 	MinSize int64                    // a download smaller than this is not a program
 	Restart func()                   // after an update: stop so Windows starts the new program
 	Shares  func() map[string]string // this PC's shared folders: share name -> local path (Windows)
-	mu      sync.Mutex
-	clients []*clientRun
+	// how often the "Check now" file is read between the hourly rounds
+	AskEvery time.Duration
+	mu       sync.Mutex
+	clients  []*clientRun
 }
 
 type clientRun struct {
@@ -116,11 +121,13 @@ type clientRun struct {
 	changed bool
 	// the documents folder as last seen from this PC (for the heartbeat)
 	folder map[string]any
+	// the link to the desk's "Check now" file, from the last heartbeat (valid a few hours)
+	askURL string
 }
 
 func NewAgent(c *Config, dir string, logger *log.Logger) *Agent {
 	a := &Agent{Conf: c, Dir: dir, Tally: NewTally(c.TallyURL), HTTP: &http.Client{Timeout: 2 * time.Minute}, Log: logger, Pause: 400 * time.Millisecond, Now: time.Now,
-		MinSize: 1 << 20, Restart: func() { os.Exit(3) }, Shares: localShares}
+		MinSize: 1 << 20, Restart: func() { os.Exit(3) }, Shares: localShares, AskEvery: 3 * time.Minute}
 	for i, cc := range c.Clients {
 		id := fmt.Sprintf("client%d", i+1)
 		cr := &clientRun{conf: cc, site: &Site{Base: c.Server, Key: cc.Key, Client: a.HTTP, Version: version},
@@ -144,32 +151,121 @@ func (cr *clientRun) save() {
 	_ = os.Rename(cr.path+".tmp", cr.path)
 }
 
-// Run loops until ctx ends.
+// Run loops until ctx ends: a round every hour, and in between a round for a client whose staff pressed "Check now".
 func (a *Agent) Run(ctx context.Context) {
 	a.logf("MVC Audit Agent %s started on %s (Tally %s, %d client(s))", version, pcName(), a.Conf.TallyURL, len(a.clients))
-	lastFiles := time.Time{}
 	for {
-		a.Tick(ctx, a.Now().Sub(lastFiles) >= 10*time.Minute)
-		if a.Now().Sub(lastFiles) >= 10*time.Minute {
-			lastFiles = a.Now()
-		}
-		every := 5 * time.Minute
+		a.Tick(ctx, true)
+		every := 60 * time.Minute
 		for _, cr := range a.clients {
 			if cr.hello != nil && cr.hello.HeartbeatMinutes > 0 {
 				every = time.Duration(cr.hello.HeartbeatMinutes) * time.Minute
 			}
 		}
-		select {
-		case <-ctx.Done():
+		if !a.waitAsking(ctx, every) {
 			a.logf("stopping")
 			return
-		case <-time.After(every):
 		}
 	}
 }
 
-// Tick is one round: heartbeat, queue, pull if needed, files.
+// waitAsking waits `every`, reading the "Check now" file every AskEvery meanwhile; false when ctx ended.
+func (a *Agent) waitAsking(ctx context.Context, every time.Duration) bool {
+	end := time.Now().Add(every)
+	for {
+		left := time.Until(end)
+		if left <= 0 {
+			return true
+		}
+		step := a.AskEvery
+		if step <= 0 || step > left {
+			step = left
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(step):
+		}
+		a.AskAfter(ctx)
+	}
+}
+
+// AskAfter: a round now for the clients whose staff pressed "Check now" since the last look.
+func (a *Agent) AskAfter(ctx context.Context) {
+	if asked := a.AskedClients(ctx); len(asked) > 0 {
+		a.round(ctx, true, asked)
+	}
+}
+
+// AskedClients reads each client's "Check now" file and returns the clients pressed since the last look.
+func (a *Agent) AskedClients(ctx context.Context) map[*clientRun]bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := map[*clientRun]bool{}
+	for _, cr := range a.clients {
+		if a.checkAsk(ctx, cr) {
+			out[cr] = true
+		}
+	}
+	return out
+}
+
+// checkAsk: is there a "Check now" newer than the last one acted on? Read straight from storage with the link from
+// the heartbeat: no key is sent and the website is not called. The first look only notes what is there, so a press
+// from before this program started is not acted on again.
+func (a *Agent) checkAsk(ctx context.Context, cr *clientRun) bool {
+	if cr.askURL == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", cr.askURL, nil)
+	if err != nil {
+		return false
+	}
+	res, err := a.HTTP.Do(req)
+	if err != nil {
+		return false
+	}
+	defer res.Body.Close()
+	var ask struct {
+		At string `json:"at"`
+		By string `json:"by"`
+	}
+	switch {
+	case res.StatusCode == 404: // never pressed
+		ask.At = "0"
+	case res.StatusCode != 200: // e.g. the link ran out: the next heartbeat brings a new one
+		return false
+	default:
+		if json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&ask) != nil || ask.At == "" {
+			return false
+		}
+	}
+	first := cr.state.LastAsk == ""
+	if ask.At <= cr.state.LastAsk {
+		return false
+	}
+	cr.state.LastAsk = ask.At
+	cr.save()
+	if first || ask.At == "0" {
+		return false
+	}
+	name := "client"
+	if cr.hello != nil {
+		name = cr.hello.Name
+	}
+	a.logf("%s: \"Check now\" from %s", name, ask.By)
+	return true
+}
+
+// Tick is one round for every client: heartbeat, queue, pull if needed, files, checks, update.
 func (a *Agent) Tick(ctx context.Context, files bool) {
+	a.round(ctx, files, nil)
+}
+
+// round does Tick for the clients in `only` (all when nil); `only` set means MVC staff asked ("Check now").
+func (a *Agent) round(ctx context.Context, files bool, only map[*clientRun]bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	up := a.Tally.Up(ctx)
@@ -189,6 +285,9 @@ func (a *Agent) Tick(ctx context.Context, files bool) {
 	var offer *UpdateOffer
 	var offerSite *Site
 	for _, cr := range a.clients {
+		if only != nil && !only[cr] {
+			continue
+		}
 		if cr.hello == nil {
 			h, err := cr.site.Hello(ctx)
 			if err != nil {
@@ -219,6 +318,7 @@ func (a *Agent) Tick(ctx context.Context, files bool) {
 			Pull          bool         `json:"pull"`
 			PullNow       bool         `json:"pullNow"`
 			MastersChange bool         `json:"mastersChanged"`
+			AskURL        string       `json:"askUrl"`
 			LastAlterID   int64        `json:"lastAlterId"`
 			FullDone      bool         `json:"fullDone"`
 			DropFolder    string       `json:"dropFolder"`
@@ -230,6 +330,9 @@ func (a *Agent) Tick(ctx context.Context, files bool) {
 			if ans.DropFolder != cr.hello.DropFolder { // changed on the desk: use it from now on
 				cr.hello.DropFolder = ans.DropFolder
 				a.makeFolders(cr)
+			}
+			if ans.AskURL != "" {
+				cr.askURL = ans.AskURL
 			}
 			if ans.Update != nil && offer == nil {
 				offer, offerSite = ans.Update, cr.site
@@ -252,7 +355,7 @@ func (a *Agent) Tick(ctx context.Context, files bool) {
 				Checks  string `json:"checks"`
 				Pending bool   `json:"pending"` // checked less than an hour ago: ask again at a later round
 			}
-			if err := cr.site.Post(ctx, "changed", map[string]any{"pc": pcName()}, &r); err == nil && !r.Pending {
+			if err := cr.site.Post(ctx, "changed", map[string]any{"pc": pcName(), "asked": only != nil}, &r); err == nil && !r.Pending {
 				cr.changed = false
 				a.logf("%s: checks on the desk: %s", cr.hello.Name, r.Checks)
 			}

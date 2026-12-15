@@ -69,7 +69,7 @@ export function CashTab({ code, o }: { code: string; o: Overview }) {
               <p>Counted: <b>{inr(total)}</b></p>
               <p>Books (last pull {when(data?.lastPull)}): {booksNow === null ? "–" : inr(booksNow)}</p>
               {booksNow !== null && <p className={Math.abs(total - booksNow) > 1 ? "text-destructive" : "text-green-700"}>Difference: {inr(Math.round((total - booksNow) * 100) / 100)}</p>}
-              <p className="text-xs text-muted-foreground">Entries made after the last pull are not in the books figure: press Pull now on the Overview first if needed.</p>
+              <p className="text-xs text-muted-foreground">Entries made after the last pull are not in the books figure: press Check now on the Overview first (about 3 minutes) if needed.</p>
             </div>
             <Input placeholder="Present from the client's office (name)" value={present} onChange={(e) => setPresent(e.target.value)} />
             <Input placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
