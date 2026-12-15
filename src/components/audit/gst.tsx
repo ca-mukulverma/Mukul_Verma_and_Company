@@ -22,9 +22,10 @@ interface Gst {
   rcm: { ledgers: RcmLedger[]; suggested: RcmLedger[]; lines: RcmLine[]; taken: string[] | null };
   w3b: Working3b;
   gstr1: Gstr1Working;
-  filed: { at: string; findings: Finding[]; count: number } | null;
+  filed: { at: string; findings: Finding[]; count: number; from: "Compliance" | "Files" } | null;
   marg: { lastAt: string | null; name: string | null; fresh: boolean; changes: { at: string; changes: MargChange[] }[] };
   has2b: boolean;
+  twoB: { month: string; from: "Compliance" | "Files"; at: string }[];
   mails: { at: string; by: string; to: string[]; subject: string; ids: string[] }[];
   contacts: { name: string; email?: string }[];
 }
@@ -92,7 +93,7 @@ function Track({ g, code, canWrite, busy, refresh, reload }: { g: Gst; code: str
     <Card>
       <CardHeader>
         <CardTitle className="text-base">GSTR-2B follow-up</CardTitle>
-        <CardDescription>Every 2B loaded (Files tab) against the books, re-checked every day and after every pull: a bill entered in Tally clears by itself, with the date and voucher. Cleared bills stay two months.</CardDescription>
+        <CardDescription>Every 2B (from Compliance, where the return work already keeps it, or the Files tab) against the books, re-checked every day and after every pull: a bill entered in Tally clears by itself, with the date and voucher. Cleared bills stay two months.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         <div className="flex flex-wrap gap-2">
@@ -102,7 +103,8 @@ function Track({ g, code, canWrite, busy, refresh, reload }: { g: Gst; code: str
           {canWrite && <Button size="sm" variant="outline" disabled={busy} onClick={refresh}><RefreshCw className="mr-2 h-4 w-4" />{busy ? "Checking…" : "Re-check now"}</Button>}
           <Button size="sm" variant="ghost" onClick={() => csv(`2b-${side}.csv`, ["Supplier", "GSTIN", "Bill", "Date", "Taxable", "Tax", "Period", "Since", "Cleared", "How"], list.map((i) => [i.party, i.gstin, i.invNo, i.date, i.taxable, i.tax, i.period, i.since, i.clearedOn ?? "", i.how ?? ""]))}><Download className="mr-2 h-4 w-4" />Excel (CSV)</Button>
         </div>
-        {!g.has2b && <p className="text-amber-600">The GSTR-2B of {g.month} is not loaded yet (Files tab → GSTR-2B).</p>}
+        {!g.has2b && <p className="text-amber-600">No GSTR-2B of {g.month} yet: save it in Compliance as usual (the desk takes it from there), or load it on the Files tab.</p>}
+        {g.twoB.length > 0 && <p className="text-xs text-muted-foreground">2B in: {g.twoB.map((x) => `${x.month} (${x.from})`).join(", ")}</p>}
         <div className="max-h-96 overflow-auto">
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-background"><tr className="text-left text-muted-foreground">{side !== "cleared" && <th />}<th className="py-1 pr-3">Supplier</th><th className="pr-3">Bill</th><th className="pr-3">Date</th><th className="pr-3">Taxable</th><th className="pr-3">Tax</th><th className="pr-3">{side === "cleared" ? "Cleared" : "Since"}</th><th>{side === "cleared" ? "How" : "Mailed"}</th></tr></thead>
@@ -209,9 +211,9 @@ function Gstr1({ g }: { g: Gst }) {
         <T head={["Series", "From", "To", "Count"]} rows={w.docs.map((d) => [d.series, d.from, d.to, d.count])} />
         <div className="rounded border p-2">
           <p className="font-medium">Filed GSTR-1 against Marg</p>
-          {!g.filed ? <p className="text-muted-foreground">After filing, download the GSTR-1 JSON from the portal and load it on the Files tab (GSTR-1 filed (JSON)) with month {g.month}.</p>
+          {!g.filed ? <p className="text-muted-foreground">After filing, the GSTR-1 JSON saved in Compliance is used by itself (or load it on the Files tab: GSTR-1 filed (JSON), month {g.month}).</p>
             : g.filed.count < 0 ? <p className="text-destructive">The loaded file is not a GSTR-1 JSON.</p>
-            : !g.filed.findings.length ? <p className="text-green-700">Filed ({g.filed.count} lines) agrees with Marg.</p>
+            : !g.filed.findings.length ? <p className="text-green-700">Filed ({g.filed.count} lines, from {g.filed.from}) agrees with Marg.</p>
             : <T head={["", "Bill", "What"]} rows={g.filed.findings.map((f) => [f.title, f.voucher, f.detail])} />}
         </div>
       </CardContent>

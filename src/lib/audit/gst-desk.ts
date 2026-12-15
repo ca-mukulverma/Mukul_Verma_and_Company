@@ -16,6 +16,7 @@ import type { FileEntry } from "./report";
 import { fileIndex, K, loadBooks, read, settingsOf, update } from "./server";
 import { readJsonFile, readSheets } from "./sheets";
 import { recipients } from "./auto";
+import { complianceDocs, newestByMonth, readCDoc, type CDoc } from "./compliance-src";
 import type { AuditSettings, Finding, Issue } from "./types";
 
 export const istToday = (now = new Date()) => new Date(now.getTime() + 330 * 60000).toISOString().slice(0, 10);
@@ -34,25 +35,36 @@ async function syncSeparate(code: string, s: AuditSettings, findings: Finding[],
 
 // ------------------------------------------------------------------ 2B
 
-/** Every GSTR-2B loaded (newest file per month), this and the last financial year. */
-export async function all2b(code: string, today = istToday()): Promise<B2bDoc[]> {
+/**
+ * Every GSTR-2B for this and the last financial year: from the Files tab (uploaded or from the shared folder) and
+ * from Compliance (already downloaded for the return work). The newest file of each month wins.
+ */
+export async function all2b(code: string, gstin: string, today = istToday()): Promise<{ docs: B2bDoc[]; months: { month: string; from: "Compliance" | "Files"; at: string }[] }> {
   const from = fyOf(`${Number(fyOf(today).from.slice(0, 4)) - 1}-06-01`).from.slice(0, 7);
-  const files = (await fileIndex(code)).filter((f) => f.kind === "gstr2b" && f.month >= from).sort((a, b) => b.at.localeCompare(a.at));
-  const seen = new Set<string>();
-  const out: B2bDoc[] = [];
-  for (const f of files) {
-    if (seen.has(f.month)) continue;
-    seen.add(f.month);
-    try { out.push(...parse2b(readJsonFile(await readObject(f.key)))); } catch { /* listed as a problem by the main run */ }
+  const pick = new Map<string, { at: string; from: "Compliance" | "Files"; load: () => Promise<unknown> }>();
+  for (const f of (await fileIndex(code)).filter((x) => x.kind === "gstr2b" && x.month >= from)) {
+    const cur = pick.get(f.month);
+    if (!cur || f.at > cur.at) pick.set(f.month, { at: f.at, from: "Files", load: async () => readJsonFile(await readObject(f.key)) });
   }
-  return out;
+  const cdocs = await complianceDocs(code, gstin).catch(() => [] as CDoc[]);
+  for (const [m, d] of newestByMonth(cdocs, "2b")) {
+    if (m < from) continue;
+    const cur = pick.get(m);
+    if (!cur || d.at > cur.at) pick.set(m, { at: d.at, from: "Compliance", load: () => readCDoc(d) });
+  }
+  const docs: B2bDoc[] = [];
+  const months: { month: string; from: "Compliance" | "Files"; at: string }[] = [];
+  for (const [m, x] of [...pick.entries()].sort()) {
+    try { docs.push(...parse2b(await x.load())); months.push({ month: m, from: x.from, at: x.at }); } catch { /* not a 2B: listed by the main run */ }
+  }
+  return { docs, months };
 }
 
 /** Re-match the 2B lists against today's books: entered bills clear by themselves. Daily and after every pull. */
 export async function refresh2b(code: string, today = istToday()) {
   const s = await settingsOf(code);
   if (!s) return { items: [] as TrackItem[], counts: null };
-  const docs = await all2b(code, today);
+  const { docs } = await all2b(code, s.gstin, today);
   if (!docs.length) return { items: await read<TrackItem[]>(K.track2b(code), []), counts: null };
   const first = docs.map((d) => d.period).filter(Boolean).sort()[0] ?? today.slice(0, 7);
   const books = await loadBooks(code, `${first}-01`, today);
@@ -71,7 +83,8 @@ export async function gstMonth(code: string, s: AuditSettings, ym: string) {
   const from = `${ym}-01`, to = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0)).toISOString().slice(0, 10);
   const books = await loadBooks(code, fyOf(from).from, to < today ? to : today);
   if (!books) return { empty: true as const };
-  const [docs, track, taken, files] = await Promise.all([all2b(code, today), read<TrackItem[]>(K.track2b(code), []), read<Record<string, string[]>>(K.rcmTaken(code), {}), fileIndex(code)]);
+  const [two, track, taken, files, cdocs] = await Promise.all([all2b(code, s.gstin, today), read<TrackItem[]>(K.track2b(code), []), read<Record<string, string[]>>(K.rcmTaken(code), {}), fileIndex(code), complianceDocs(code, s.gstin).catch(() => [] as CDoc[])]);
+  const docs = two.docs;
   const bills = registerBills(books, fyOf(from).from, to);
   const ledgers = s.rcmLedgers ?? [];
   const takenSet = new Set(Object.entries(taken).filter(([m]) => m < ym).flatMap(([, g]) => g));
@@ -81,15 +94,18 @@ export async function gstMonth(code: string, s: AuditSettings, ym: string) {
   const marg = await newestMarg(files, ym);
   const fresh = margFresh(marg?.file.at ?? null, today);
   const g1 = gstr1Working(ym, s.gstin.slice(0, 2), fresh && marg ? marg.docs : null, bills);
-  // the filed GSTR-1 (if loaded) against Marg (or Tally)
+  // the filed GSTR-1 against Marg (or Tally): the Files tab's, else the one already in Compliance
   const filedFile = files.filter((f) => f.kind === "gstr1_json" && f.month === ym).sort((a, b) => b.at.localeCompare(a.at))[0];
-  let filed: { at: string; findings: Finding[]; count: number } | null = null;
-  if (filedFile) {
+  const filedC = newestByMonth(cdocs, "gstr1").get(ym);
+  const useFiles = filedFile && (!filedC || filedFile.at >= filedC.at);
+  let filed: { at: string; findings: Finding[]; count: number; from: "Compliance" | "Files" } | null = null;
+  if (filedFile || filedC) {
+    const at = useFiles ? filedFile!.at : filedC!.at, from = useFiles ? ("Files" as const) : ("Compliance" as const);
     try {
-      const p = parseGstr1(readJsonFile(await readObject(filedFile.key)));
+      const p = parseGstr1(useFiles ? readJsonFile(await readObject(filedFile!.key)) : await readCDoc(filedC!));
       const against: SaleDoc[] = marg?.docs ?? g1.b2b.map((x) => ({ ...x, kind: "INV" as const }));
-      filed = { at: filedFile.at, findings: compareFiled(p.docs, against, ym), count: p.docs.length };
-    } catch { filed = { at: filedFile.at, findings: [], count: -1 }; }
+      filed = { at, from, findings: compareFiled(p.docs, against, ym), count: p.docs.length };
+    } catch { filed = { at, from, findings: [], count: -1 }; }
   }
   const changes = await read<{ at: string; changes: MargChange[] }[]>(K.margChanges(code), []);
   return {
@@ -100,6 +116,7 @@ export async function gstMonth(code: string, s: AuditSettings, ym: string) {
     w3b, gstr1: g1, filed,
     marg: { lastAt: marg?.file.at ?? null, name: marg?.file.name ?? null, fresh, changes: changes.slice(0, 30) },
     has2b: docs.some((d) => d.period === ym),
+    twoB: two.months, // which 2B months are in, and from where (Compliance / Files)
   };
 }
 
@@ -210,7 +227,7 @@ export function remindersFor(today: string): { title: string; content: string }[
   const d = Number(today.slice(8, 10)), ym = today.slice(0, 7), last = prevMonth(ym);
   const out: { title: string; content: string }[] = [];
   if (d === 8) out.push({ title: `GSTR-1 of ${last}: prepare the working`, content: "Ask the client's staff for today's Marg sales book, then open the GST tab → GSTR-1 working. Due on the 11th." });
-  if (d === 14) out.push({ title: `GSTR-2B of ${last} is out: download and load it`, content: "Download the 2B JSON from the portal and load it on the Files tab (GSTR-2B). The follow-up lists update by themselves." });
+  if (d === 14) out.push({ title: `GSTR-2B of ${last} is out`, content: "Save the 2B in Compliance as usual (download queue / upload): the Audit Desk takes it from there by itself and the follow-up lists update. No separate download for the audit." });
   if (d === 17) out.push({ title: `GSTR-3B of ${last}: the working`, content: "Open the GST tab → 3B working (2B, RCM and set-off). Due on the 20th." });
   if (d === 1 || d === 11 || d === 21) out.push({ title: "Give the data to Claude (every 10 days)", content: "Open the client → Workings → Claude: download the file, give it to Claude with the prompt, load the answer back." });
   if (d === 1) out.push({ title: "Debtors and creditors: monthly review is in", content: "Open the Parties tab: opening-only balances, no billing, old dues, wrong-side balances." });

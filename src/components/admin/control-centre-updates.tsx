@@ -164,8 +164,7 @@ export function UpdatesTab() {
           </CardTitle>
           <CardDescription>
             {isAgent ? (
-              <>Pick a version GitHub has built. Every PC of the clients installs it by itself within the hour and restarts
-                (clients set to &quot;ask&quot; wait until MVC staff press Update now on the Audit Desk). Nothing is copied to any PC.</>
+              <>Pick a version GitHub has built. Every PC of the clients installs it by itself within the hour and restarts. Nothing is copied to any PC.</>
             ) : (
               <>Pick a version GitHub has built. Its check-sum is filled in automatically. Clients&apos; PCs show
                 &quot;Update – Install&quot; at their next contact; nothing installs until someone there clicks it.</>

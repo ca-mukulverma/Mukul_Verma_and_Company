@@ -28,7 +28,6 @@ export function defaultSettings(code: string, name: string): AuditSettings {
     tds: DEFAULT_TDS.map((t) => ({ ...t, ledgers: [] })),
     staff: null,
     reviewer: null,
-    updates: "auto",
   };
 }
 

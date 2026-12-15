@@ -78,12 +78,6 @@ export function SettingsTab({ code, o, reload }: { code: string; o: Overview; re
             <span className="text-xs text-muted-foreground">Shared documents folder, as the client&apos;s PCs see it (their staff put bank statements, Marg files … here every day)</span>
             <Input disabled={!admin} placeholder={"\\\\ACCOUNTS-PC\\MVC Audit\\" + s.name} value={s.sharedFolder ?? ""} onChange={(e) => set("sharedFolder", e.target.value)} />
           </label>
-          <label className="block space-y-1"><span className="text-xs text-muted-foreground">New agent versions</span>
-            <select disabled={!admin} className="w-full rounded border bg-background px-2 py-2" value={s.updates ?? "auto"} onChange={(e) => set("updates", e.target.value as AuditSettings["updates"])}>
-              <option value="auto">Install by themselves (recommended)</option>
-              <option value="ask">Wait until MVC staff press Update now</option>
-            </select>
-          </label>
           <label className="block space-y-1"><span className="text-xs text-muted-foreground">Client&apos;s accounts team (name | phone | email | for), one per line. Mail from &quot;Audit - Mukul Verma&quot; goes only to those with an email, only when MVC staff press Send.</span><Textarea disabled={!admin} rows={3} value={contacts} onChange={(e) => setContacts(e.target.value)} /></label>
         </CardContent>
       </Card>

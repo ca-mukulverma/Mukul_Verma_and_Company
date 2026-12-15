@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { deskFromRequest } from "@/lib/desk";
 import { r2Configured, uploadUrl } from "@/lib/r2";
 import { redis } from "@/lib/redis";
-import { approvedVersion, askLink, heartbeat, latestAgent, LOCK_SECONDS, PC_RE, releaseLock, syncClientVersion, takeLock, updateFor } from "@/lib/audit/agent";
+import { askLink, heartbeat, latestAgent, LOCK_SECONDS, PC_RE, releaseLock, syncClientVersion, takeLock, updateFor } from "@/lib/audit/agent";
 import { autoCheckSoon } from "@/lib/audit/auto";
 import { onMargFile } from "@/lib/audit/gst-desk";
 import { FILE_KINDS, kindOfFolder } from "@/lib/audit/report";
@@ -93,8 +93,7 @@ async function handle(request: NextRequest, action: string) {
       lastUpdate: b.lastUpdate && typeof b.lastUpdate === "object" ? (() => { const u = b.lastUpdate as Record<string, unknown>; return { to: String(u.to ?? "").slice(0, 20), at: String(u.at ?? "").slice(0, 40), error: u.error ? String(u.error).slice(0, 300) : undefined }; })() : null,
     });
     await syncClientVersion(code);
-    const [latest, approved] = await Promise.all([latestAgent(code).catch(() => null), approvedVersion(code)]);
-    const update = updateFor(String(b.version ?? ""), latest, s, approved);
+    const update = updateFor(String(b.version ?? ""), await latestAgent(code).catch(() => null));
     const st = await syncState(code);
     let pullNow = false;
     try {

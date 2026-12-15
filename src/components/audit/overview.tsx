@@ -30,7 +30,7 @@ export interface Overview {
   problems: string[];
   denominations: number[];
   fileKinds: { id: string; name: string }[];
-  updates: { mode: "auto" | "ask"; latest: { version: string; notes: string; mandatory: boolean } | null; approved: string | null };
+  updates: { latest: { version: string; notes: string; mandatory: boolean } | null };
   auto: { at: string; from: string; to: string; opened: number; reopened: number; closed: number; problems: string[] } | null;
   ask: { at: string; by: string; why: "check" | "update" } | null;
 }
@@ -51,10 +51,6 @@ export function OverviewTab({ code, o, reload, go }: { code: string; o: Overview
     if (!r) return;
     toast.success(`Checks done: ${r.findings} point(s); ${r.opened} new, ${r.reopened} back again, ${r.closed} closed`);
     reload();
-  }
-  async function approve() {
-    const r = await call<{ message: string }>(code, "update", "POST", {});
-    if (r) { toast.success(r.message); reload(); }
   }
   async function checkNow() {
     setBusy(true);
@@ -124,12 +120,11 @@ export function OverviewTab({ code, o, reload, go }: { code: string; o: Overview
           {latest && behind.length > 0 && (
             <p className="text-amber-600">
               Version {latest} is published; {behind.length} PC(s) not on it yet.{" "}
-              {o.updates.mode === "ask" && !o.updates.latest?.mandatory && o.updates.approved !== latest ? "This client waits for your OK." : "They install it by themselves within the hour."}
+They install it by themselves within the hour.
             </p>
           )}
           <div className="flex flex-wrap gap-2">
             {canWrite && <Button variant="outline" size="sm" disabled={busy} onClick={askPcs}><RefreshCw className="mr-2 h-4 w-4" />Check now</Button>}
-            {canWrite && latest && behind.length > 0 && o.updates.mode === "ask" && o.updates.approved !== latest && <Button size="sm" onClick={approve}>Update now to {latest}</Button>}
           </div>
         </CardContent>
       </Card>

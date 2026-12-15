@@ -16,9 +16,9 @@ MV Company website's Audit Desk. Full description and set-up: `../docs/AUDIT_DES
 - **Once an hour** it contacts the website. In between, every 3 minutes, it reads the desk's small "Check now" file
   straight from storage (a link from the last contact; no key, no website call). When MVC staff pressed
   **Check now**, it does the hourly round at once for that client.
-- **Updates itself**: Admin builds and publishes a version in Control Centre → Updates; every PC installs it
-  within the hour (or within about 3 minutes after MVC staff press Update now, for clients set to "ask") and
-  reports its version.
+- **Updates itself, always**: Admin builds and publishes a version in Control Centre → Updates; every PC installs it
+  within the hour (within about 3 minutes after a Check now) and reports its version. There is no setting to hold
+  it.
 
 ## Installing (nothing to type)
 
