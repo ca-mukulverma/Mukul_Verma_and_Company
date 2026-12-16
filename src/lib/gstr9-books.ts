@@ -276,9 +276,32 @@ const SALES_BASES = new Set(["Sales", "Credit Note"]);
 const PURCHASE_BASES = new Set(["Purchase", "Debit Note"]);
 export type VoucherSide = "sales" | "purchase" | null;
 
+// Parties by their group: under Sundry Debtors a customer (sales side),
+// under Sundry Creditors a supplier (purchase side), however deep the group
+export function partySides(file: Pick<TallyBooksFile, "groups" | "ledgers">): Map<string, "sales" | "purchase"> {
+  const parent = new Map(file.groups.map((g) => [g.name.toLowerCase(), g.parent]));
+  const sideOfGroup = (group: string): VoucherSide => {
+    let g = group;
+    for (let i = 0; g && i < 15; i++) {
+      if (/^sundry debtors$/i.test(g)) return "sales";
+      if (/^sundry creditors$/i.test(g)) return "purchase";
+      g = parent.get(g.toLowerCase()) ?? "";
+    }
+    return null;
+  };
+  const out = new Map<string, "sales" | "purchase">();
+  for (const l of file.ledgers) {
+    const side = l.group ? sideOfGroup(l.group) : null;
+    if (side) out.set(l.name.toLowerCase(), side);
+  }
+  return out;
+}
+
 // Which side a voucher is on: from its lines' mapping (a sales ledger, a
-// purchase / expense ledger), else from its voucher type
-export function voucherSide(lines: [string, number][], base: string, map?: Map<string, LedgerMap>): VoucherSide {
+// purchase / expense ledger); else from its party (a customer under Sundry
+// Debtors, a supplier under Sundry Creditors: a supplier's credit note for a
+// discount has neither ledger); else from its voucher type
+export function voucherSide(lines: [string, number][], base: string, map?: Map<string, LedgerMap>, parties?: Map<string, "sales" | "purchase">, party?: string): VoucherSide {
   if (map) {
     let purchase = false;
     for (const [name] of lines) {
@@ -287,6 +310,14 @@ export function voucherSide(lines: [string, number][], base: string, map?: Map<s
       if (r && PURCHASE_ROLES.has(r)) purchase = true;
     }
     if (purchase) return "purchase";
+  }
+  if (parties?.size) {
+    const own = party ? parties.get(party.toLowerCase()) : undefined;
+    if (own) return own;
+    // No party on the voucher (a journal): the debtor or creditor in its
+    // lines, when there is only one kind
+    const found = new Set(lines.map(([name]) => parties.get(name.toLowerCase())).filter(Boolean));
+    if (found.size === 1) return [...found][0]!;
   }
   if (SALES_BASES.has(base)) return "sales";
   if (PURCHASE_BASES.has(base)) return "purchase";
@@ -320,9 +351,10 @@ export interface LedgerSides {
 export function ledgerSides(file: TallyBooksFile, mapping?: Pick<Mapping, "ledgers"> | null): Map<string, LedgerSides> {
   const map = mapping ? new Map(Object.entries(mapping.ledgers).map(([k, v]) => [k.toLowerCase(), v])) : undefined;
   const baseOf = new Map(file.voucherTypes.map((t) => [t.name.toLowerCase(), t.base]));
+  const parties = partySides(file);
   const out = new Map<string, LedgerSides>();
   for (const v of file.vouchers) {
-    const side = voucherSide(v.l, baseOf.get(v.vt.toLowerCase()) ?? "", map);
+    const side = voucherSide(v.l, baseOf.get(v.vt.toLowerCase()) ?? "", map, parties, v.party);
     if (!side) continue;
     const seen = new Set<string>();
     for (const [name, amt] of v.l) {
@@ -406,7 +438,8 @@ For EVERY ledger in the file decide its "role" from the list in the file's "role
 - Party ledgers (debtors, creditors), bank, cash, capital, loans, salary, TDS, round off and the like are "ignore".
 - Give "rate" (the full GST rate, e.g. 18) only for a sales, output-tax or gst_* ledger that is clearly for one rate (its name, Tally's GST rate, or the examples show it). For a CGST or SGST ledger of 9% the rate is 18.
 - A tax ledger under Duties & Taxes that is credited on sales is output tax; one debited on purchases or expenses is input tax (ITC).
-- Many clients keep ONE ledger per head (e.g. "CGST A/c") for both: credited on sales AND debited on purchases. Look at each tax ledger's "bySide" (its debits and credits on sales-side and purchase-side vouchers). When a ledger has real amounts on both sides, its role is gst_igst / gst_cgst / gst_sgst / gst_cess, NEVER out_* or in_*: mapped as output tax, its purchase debits would wrongly reduce the output tax (even make it negative) and the ITC would be lost. The app then takes its credits on sales as output tax and its debits on purchases as ITC, voucher by voucher. A tax ledger credited in journals together with an input ledger debited for the same amount, for services from unregistered persons, imports of services, legal fees, GTA and the like, is RCM payable (rcm_*).
+- Many clients keep ONE ledger per head (e.g. "CGST A/c") for both: credited on sales AND debited on purchases. Look at each tax ledger's "bySide" (its debits and credits on sales-side and purchase-side vouchers). When a ledger has real amounts on both sides, its role is gst_igst / gst_cgst / gst_sgst / gst_cess, NEVER out_* or in_*: mapped as output tax, its purchase debits would wrongly reduce the output tax (even make it negative) and the ITC would be lost. The app then takes its credits on sales as output tax and its debits on purchases as ITC, voucher by voucher (sales side: a sales ledger in the voucher, else a party under Sundry Debtors, else a Sales / Credit Note type; purchase side likewise with purchase / expense ledgers and Sundry Creditors).
+- Sales return and purchase return ledgers, and discount / rate-difference ledgers that carry GST in credit or debit notes, are sales-side or purchase-side ledgers (sales; purchase_goods or purchase_services), not "ignore". A tax ledger credited in journals together with an input ledger debited for the same amount, for services from unregistered persons, imports of services, legal fees, GTA and the like, is RCM payable (rcm_*).
 - "transfer" only for stock or branch transfers between units of the same GSTIN. Transfers to another GSTIN are sales.
 - When unsure, choose the most likely role and say why in "notes".
 
@@ -718,6 +751,7 @@ export function workOutBooks(
     const baseOf = new Map(file.voucherTypes.map((t) => [t.name.toLowerCase(), t.base]));
     const ledgerGstin = new Map(file.ledgers.filter((l) => l.gstin).map((l) => [l.name.toLowerCase(), l.gstin!]));
     const stock = new Map(file.stockItems.map((s) => [s.name.toLowerCase(), s]));
+    const parties = partySides(file);
     for (const w of oneLedgerForBoth(file, mapping)) bothSides.push({ src, company: file.company, ledger: w.ledger, role: w.role, suggested: w.suggested, salesCr: w.salesCr, purchaseDr: w.purchaseDr, salesN: w.salesCrN, purchaseN: w.purchaseDrN });
     file.vouchers.forEach((v, idx) => {
       if (v.d < from || v.d > to) {
@@ -747,7 +781,7 @@ export function workOutBooks(
       let businessLines = 0;
       // A tax ledger kept for both sides is output tax or ITC by the side
       // the voucher is on
-      const side = voucherSide(v.l, base, map);
+      const side = voucherSide(v.l, base, map, parties, v.party);
       for (const [name, amt] of v.l) {
         const m = map.get(name.toLowerCase());
         if (!m) {
@@ -862,8 +896,10 @@ export function workOutBooks(
         if (blocked) flags.push("ITC booked on an expense blocked under 17(5)");
         month.itc = addHeads(month.itc, itcNow);
         itcByType[out.itcType] = addHeads(itcByType[out.itcType], itcNow);
-        // A credit to input tax outside a purchase return: ITC reversed
-        if (totalTax(itcNow) < 0 && base !== "Debit Note" && base !== "Purchase") {
+        // A credit to input tax in a journal or other voucher: ITC reversed.
+        // In a purchase, debit or credit note (a purchase return, a
+        // supplier's credit note) it is the ITC reduced, not a reversal
+        if (totalTax(itcNow) < 0 && !INVOICE_BASES.has(base)) {
           out.reversal = neg(itcNow);
           month.itcReversed = addHeads(month.itcReversed, out.reversal);
         }
