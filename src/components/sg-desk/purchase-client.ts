@@ -9,6 +9,7 @@
 import axios from "axios";
 import { DeskError } from "@/lib/sg-desk/desk";
 import * as P from "@/lib/sg-desk/purchase";
+import { readSheets } from "@/lib/sg-desk/excel";
 import { stateFromGstin } from "@/lib/sg-desk/matcher";
 import { addDays, dmy, todayIso } from "@/lib/sg-desk/util";
 import * as V from "@/lib/sg-desk/voucher";
@@ -344,6 +345,26 @@ export class PurchaseDesk {
     }
     this.twoB.set(month, data);
     this.changed();
+    return data;
+  }
+
+  /** The 2B Excel as the party gives it: its bills, and the month if its "Read me" sheet says it. */
+  async read2BExcel(file: File) {
+    const r = P.twoBFromExcel(await readSheets(await file.arrayBuffer()));
+    if (!r.docs.length) throw new DeskError("No bills found in this Excel. It must be the GSTR-2B Excel from the portal (sheet 'B2B' with the heading 'GSTIN of supplier').");
+    return r;
+  }
+
+  async upload2BExcel(file: File, read: ReturnType<typeof P.twoBFromExcel>, month: string) {
+    if (!/^\d{4}-\d{2}$/.test(month)) throw new DeskError("Choose the 2B month.");
+    let data: Saved2B;
+    try {
+      data = (await axios.post("/api/sg-desk/purchase/gstr2b", { excel: { month, gstin: read.gstin, docs: read.docs, file: file.name.slice(0, 200) } })).data;
+    } catch (e) {
+      throw new DeskError(errText(e));
+    }
+    this.twoB.set(data.month, data);
+    await this.list2B().catch(() => undefined);
     return data;
   }
 

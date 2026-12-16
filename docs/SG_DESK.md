@@ -245,8 +245,13 @@ Everything can be changed and saved.
 **GSTR-2B vs Tally.** The GSTR-2B is the one MVC already keeps in Compliance
 (found by SG's GSTIN; the list is cached two hours, so Neon is touched at most
 once in two hours, plus once each time someone presses the refresh button by the
-2B months, which looks in Compliance at once for a 2B downloaded meanwhile), copied once into `sg-desk/purchase/gstr2b/`. A 2B JSON can also be
-uploaded here. *Check now* (Tally PC):
+2B months, which looks in Compliance at once for a 2B downloaded meanwhile), copied once into `sg-desk/purchase/gstr2b/`. When Compliance does not have it,
+*Upload 2B (JSON or Excel)* takes the portal's 2B JSON, or the **2B Excel** as the
+party often gives it: sheets B2B, B2BA, B2B-CDNR, B2B-CDNRA are read by their
+'GSTIN of supplier' heading row (so a re-saved or trimmed sheet works), credit
+notes as minus, rejected documents left out; the month is taken from the
+'Read me' sheet, else the person chooses it. An uploaded 2B stays that month's
+2B until another is uploaded. *Check now* (Tally PC):
 
 1. reads Tally's purchases and debit notes from the oldest invoice date in the
    chosen 2Bs to today;

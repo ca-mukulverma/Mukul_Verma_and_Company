@@ -7,7 +7,7 @@
 // open, what was cleared since the last check) are here too. Pure functions:
 // used in the browser and in the tests.
 import { parseJsonReply } from "./cashmemo";
-import { toDate, toNum } from "./excel";
+import { type Sheets, toDate, toNum } from "./excel";
 import { gstinValid, matchItem, matchParty, norm, stateFromGstin } from "./matcher";
 import { taxKind, Tree } from "./tree";
 import type { Memory } from "./types";
@@ -768,6 +768,120 @@ export function twoBStatus(b: PBill, docs: TwoBDoc[], months: string[]): TwoBSta
   if (f.d.date && b.date && f.d.date !== b.date) why.push(`date (bill ${b.date}, 2B ${f.d.date})`);
   const hard = why.some((w) => /^(taxable|tax|2B|GSTIN)/.test(w));
   return { status: hard ? "differs" : "in_2b", period: f.d.period, why, at: Date.now(), months };
+}
+
+// ── GSTR-2B Excel (when the party gives the portal's Excel, not the JSON) ───
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/;
+const cellText = (v: unknown) => (v === null || v === undefined ? "" : v instanceof Date ? v.toISOString().slice(0, 10) : String(v)).replace(/\s+/g, " ").trim();
+const low = (v: unknown) => cellText(v).toLowerCase();
+
+/** The 2B month and GSTIN from the Excel's "Read me" sheet (Financial Year 2026-27, Tax Period November). */
+function twoBPeriod(sheets: Sheets): { month: string; gstin: string } {
+  let fy = "",
+    mon = -1,
+    gstin = "",
+    month = "";
+  for (const [name, rows] of Object.entries(sheets)) {
+    if (!/read|summary|itc/i.test(name)) continue;
+    for (const row of rows.slice(0, 40)) {
+      const cells = row.map(cellText);
+      cells.forEach((c, i) => {
+        const next = cells.slice(i + 1).find((x) => x) ?? "";
+        const l = c.toLowerCase();
+        if (/financial year/.test(l) && !fy) fy = /(\d{4})/.exec(next)?.[1] ?? /(\d{4})/.exec(c)?.[1] ?? "";
+        if (/tax period|return period/.test(l) && mon < 0) {
+          const t = (next || c.replace(/.*period/i, "")).toLowerCase();
+          const m6 = /^(\d{2})(\d{4})$/.exec(t.trim());
+          if (m6) month = `${m6[2]}-${m6[1]}`;
+          else mon = MONTHS.findIndex((m) => t.includes(m));
+          const y = /(\d{4})/.exec(t)?.[1];
+          if (mon >= 0 && y) month = `${y}-${String(mon + 1).padStart(2, "0")}`;
+        }
+        if (/^gstin/.test(l) && !gstin && GSTIN_RE.test(next.toUpperCase())) gstin = next.toUpperCase();
+      });
+    }
+  }
+  if (!month && mon >= 0 && /^\d{4}$/.test(fy)) month = `${mon >= 3 ? fy : Number(fy) + 1}-${String(mon + 1).padStart(2, "0")}`;
+  return { month, gstin };
+}
+
+/**
+ * The bills in the GSTR-2B Excel downloaded from the portal (sheets B2B, B2BA, B2B-CDNR, B2B-CDNRA): the heading row with
+ * "GSTIN of supplier" and the row of sub-headings under it are found on each sheet, so a sheet the party re-saved or
+ * trimmed is read too. Credit notes are minus. month: the 2B month if the "Read me" sheet says it ("" if not).
+ */
+export function twoBFromExcel(sheets: Sheets): { month: string; gstin: string; docs: TwoBDoc[]; sheets: string[] } {
+  const { month, gstin } = twoBPeriod(sheets);
+  const docs: TwoBDoc[] = [];
+  const used: string[] = [];
+  for (const [name, rows] of Object.entries(sheets)) {
+    const n = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+    // rejected documents (IMS) are not SG's input tax
+    if (!/^b2b/.test(n) || /isd|impg|summ|reject/.test(n)) continue;
+    const h = rows.findIndex((r) => r.some((c) => /gstin of (the )?supplier/.test(low(c))));
+    if (h < 0) continue;
+    const width = Math.max(...rows.slice(h, h + 3).map((r) => r.length));
+    // heading = the top cell (carried over merged cells) + the sub-heading under it
+    const top: string[] = [];
+    let carry = "";
+    for (let c = 0; c < width; c++) {
+      const t = low(rows[h][c]);
+      if (t) carry = t;
+      top.push(t || carry);
+    }
+    const sub = rows[h + 1] ?? [];
+    const subIsHead = !sub.some((c) => GSTIN_RE.test(cellText(c).toUpperCase()));
+    const head = top.map((t, c) => `${t} ${subIsHead ? low(sub[c]) : ""}`.trim());
+    const amended = /^b2ba|cdnra/.test(n);
+    const col = (re: RegExp, not?: RegExp) => {
+      const hits = head.map((t, i) => (re.test(t) && !(not && not.test(t)) ? i : -1)).filter((i) => i >= 0);
+      return hits.length ? (amended ? hits[hits.length - 1] : hits[0]) : -1;
+    };
+    const ci = {
+      gstin: col(/gstin/),
+      name: col(/trade|legal name/),
+      no: col(/(invoice|note|document) (number|no)/, /original/),
+      type: col(/note type|document type/),
+      date: col(/(invoice|note|document) date/, /filing|irn|original/),
+      taxable: col(/taxable value/),
+      igst: col(/integrated/),
+      cgst: col(/central/),
+      sgst: col(/state ?\/ ?ut|state tax|state\/ut/),
+      cess: col(/cess/),
+      rc: col(/reverse charge/),
+      itc: col(/itc availab/),
+    };
+    if (ci.gstin < 0 || ci.no < 0 || ci.taxable < 0) continue;
+    const cdn = /cdn/.test(n);
+    let found = 0;
+    for (const r of rows.slice(h + (subIsHead ? 2 : 1))) {
+      const g = cellText(r[ci.gstin]).toUpperCase();
+      if (!GSTIN_RE.test(g)) continue;
+      const credit = cdn && !/debit/i.test(cellText(r[ci.type]));
+      const sign = credit ? -1 : 1;
+      const v = (i: number) => (i < 0 ? 0 : r2(sign * Math.abs(toNum(r[i]))));
+      docs.push({
+        gstin: g,
+        supplier: cellText(r[ci.name]),
+        invNo: cellText(r[ci.no]),
+        date: ci.date >= 0 ? toDate(r[ci.date] instanceof Date ? r[ci.date] : cellText(r[ci.date])) : "",
+        taxable: v(ci.taxable),
+        igst: v(ci.igst),
+        cgst: v(ci.cgst),
+        sgst: v(ci.sgst),
+        cess: v(ci.cess),
+        itcAvailable: ci.itc < 0 || !/^no$|^n$/i.test(cellText(r[ci.itc])),
+        rcm: ci.rc >= 0 && /^(yes|y)$/i.test(cellText(r[ci.rc])),
+        kind: cdn ? (amended ? "CDNRA" : "CDNR") : amended ? "B2BA" : "B2B",
+        period: month,
+      });
+      found++;
+    }
+    if (found) used.push(name);
+  }
+  return { month, gstin, docs, sheets: used };
 }
 
 // ── Tally's purchase vouchers, for the reconciliation ───────────────────────

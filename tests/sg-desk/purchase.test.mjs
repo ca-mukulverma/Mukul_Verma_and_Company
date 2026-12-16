@@ -210,3 +210,37 @@ test("Tally purchase voucher -> reconciliation row (supplier invoice from REFERE
   assert.equal(pat.learned_from, 1);
   assert.equal(pat.number, "auto");
 });
+
+test("GSTR-2B Excel from the portal (as a party gives it): month from 'Read me', B2B and CDNR sheets", () => {
+  const sheets = {
+    "Read me": [["Goods and Services Tax - GSTR-2B"], [], ["Financial Year", "2026-27"], ["Tax Period", "November"], ["GSTIN", SG]],
+    "ITC Available": [["summary"]],
+    B2B: [
+      ["Goods and Services Tax - GSTR 2B"],
+      ["Taxable inward supplies received from registered persons"],
+      ["GSTIN of supplier", "Trade/Legal name", "Invoice Details", null, null, null, null, null, "Taxable Value (₹)", "Tax Amount", null, null, null, "GSTR-1/IFF/GSTR-5 Period", "GSTR-1/IFF/GSTR-5 Filing Date", "ITC Availability"],
+      [null, null, "Invoice number", "Invoice type", "Invoice Date", "Invoice Value(₹)", "Place of supply", "Supply Attract Reverse Charge", null, "Integrated Tax(₹)", "Central Tax(₹)", "State/UT Tax(₹)", "Cess(₹)", null, null, null],
+      [LOCAL, "Tyre House", "INV-885", "Regular", "02/09/2026", 7500, "Madhya Pradesh", "No", 6355.93, 0, 572.03, 572.03, 0, "Nov'26", "11/12/2026", "Yes"],
+      [OUTSIDE, "Plastics", "IN0000014770", "Regular", "25/11/2026", "70,781.00", "Madhya Pradesh", "No", "67,410.00", "3,370.50", 0, 0, 0, "Nov'26", "11/12/2026", "Yes"],
+    ],
+    "B2B-CDNR": [
+      ["GSTIN of supplier", "Trade/Legal name", "Credit note/Debit note details", null, null, null, null, null, null, "Taxable Value (₹)", "Tax Amount"],
+      [null, null, "Note number", "Note type", "Note Supply type", "Note date", "Note Value (₹)", "Place of supply", "Supply Attract Reverse Charge", null, "Integrated Tax(₹)", "Central Tax(₹)", "State/UT Tax(₹)", "Cess(₹)"],
+      [LOCAL, "Tyre House", "CN-4", "Credit Note", "Regular", "20/11/2026", 118, "Madhya Pradesh", "No", 100, 0, 9, 9, 0],
+    ],
+  };
+  const r = P.twoBFromExcel(sheets);
+  assert.equal(r.month, "2026-11");
+  assert.equal(r.gstin, SG);
+  assert.deepEqual(r.sheets, ["B2B", "B2B-CDNR"]);
+  assert.equal(r.docs.length, 3);
+  const [a, b, c] = r.docs;
+  assert.deepEqual([a.invNo, a.date, a.taxable, a.cgst, a.igst], ["INV-885", "2026-09-02", 6355.93, 572.03, 0]);
+  assert.deepEqual([b.taxable, b.igst], [67410, 3370.5]);
+  assert.deepEqual([c.kind, c.taxable, c.cgst], ["CDNR", -100, -9]);
+  // and it matches like the JSON does
+  const [bill] = P.parseReply(reply);
+  assert.equal(P.twoBStatus(bill, r.docs, [r.month]).status, "in_2b");
+  // no "Read me": month left to the person
+  assert.equal(P.twoBFromExcel({ B2B: sheets.B2B }).month, "");
+});

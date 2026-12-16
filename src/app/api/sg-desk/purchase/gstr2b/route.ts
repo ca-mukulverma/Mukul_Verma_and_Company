@@ -50,11 +50,38 @@ export async function GET(req: NextRequest) {
   });
 }
 
-// A GSTR-2B JSON downloaded from the portal by hand, when Compliance does not have it
+const doc = z.object({
+  gstin: z.string().max(15),
+  supplier: z.string().max(200),
+  invNo: z.string().max(60),
+  date: z.string().max(20),
+  taxable: z.number().finite(),
+  igst: z.number().finite(),
+  cgst: z.number().finite(),
+  sgst: z.number().finite(),
+  cess: z.number().finite(),
+  itcAvailable: z.boolean(),
+  rcm: z.boolean(),
+  kind: z.string().max(10),
+  period: z.string().max(7),
+});
+const excel = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/), gstin: z.string().max(15), docs: z.array(doc).max(50_000), file: z.string().max(200) });
+
+// A GSTR-2B downloaded from the portal by hand, when Compliance does not have it: the JSON, or the 2B Excel
+// (read in the browser, as the party often gives only the Excel)
 export async function POST(req: NextRequest) {
   return run(async () => {
-    const parsed = z.object({ json: z.any() }).safeParse(await req.json().catch(() => null));
+    const parsed = z.object({ json: z.any().optional(), excel: excel.optional() }).safeParse(await req.json().catch(() => null));
     if (!parsed.success) return bad("Bad request");
+    if (parsed.data.excel) {
+      const x = parsed.data.excel;
+      const gstin = await sgGstin();
+      if (x.gstin && x.gstin.toUpperCase() !== gstin) return bad(`This GSTR-2B Excel is of ${x.gstin}, not of SG (${gstin}).`);
+      if (!x.docs.length) return bad("No bills were found in this Excel (sheets B2B / B2B-CDNR with the heading 'GSTIN of supplier').");
+      const saved: Saved = { month: x.month, source: "upload", doc_id: `excel:${x.file}`, at: Date.now(), docs: x.docs.map((d) => ({ ...d, period: x.month })) };
+      await writeJson(twoBKey(x.month), saved, undefined);
+      return NextResponse.json(saved);
+    }
     const raw: any = parsed.data.json ?? {};
     const data = raw.data ?? raw;
     const rtn = String(data.rtnprd ?? "");

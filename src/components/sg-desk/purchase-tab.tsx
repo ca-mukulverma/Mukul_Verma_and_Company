@@ -377,7 +377,7 @@ function MonthPicks({ months, chosen, setChosen }: { months: string[]; chosen: s
           {monthName(m)}
         </label>
       ))}
-      {!months.length && <span className="text-xs text-muted-foreground">No GSTR-2B found in Compliance for SG – upload the 2B JSON below.</span>}
+      {!months.length && <span className="text-xs text-muted-foreground">No GSTR-2B found in Compliance for SG – upload the 2B JSON or Excel below.</span>}
     </div>
   );
 }
@@ -385,25 +385,74 @@ function MonthPicks({ months, chosen, setChosen }: { months: string[]; chosen: s
 function Upload2B() {
   const pd = useDesk().purchase;
   const ref = useRef<HTMLInputElement>(null);
+  const [xl, setXl] = useState<{ file: File; read: ReturnType<typeof P.twoBFromExcel> } | null>(null);
+  const [month, setMonth] = useState("");
+  const [busy, setBusy] = useState(false);
+  const pick = async (f: File) => {
+    if (/\.xlsx$|\.xlsm$/i.test(f.name)) {
+      const read = await attempt(() => pd.read2BExcel(f));
+      if (read) {
+        setMonth(read.month);
+        setXl({ file: f, read });
+      }
+      return;
+    }
+    if (/\.xls$/i.test(f.name)) return toast.error("An old .xls: open it in Excel and save it as .xlsx, then upload again.");
+    const r = await attempt(() => pd.upload2B(f));
+    if (r) toast.success(`GSTR-2B of ${monthName(r.month)} saved: ${r.docs.length} bill(s)`);
+  };
+  const save = async () => {
+    if (!xl) return;
+    setBusy(true);
+    const r = await attempt(() => pd.upload2BExcel(xl.file, xl.read, month));
+    setBusy(false);
+    if (r) {
+      toast.success(`GSTR-2B of ${monthName(r.month)} saved from the Excel: ${r.docs.length} bill(s)`);
+      setXl(null);
+    }
+  };
+  const t = xl?.read.docs.reduce((a, d) => ({ taxable: a.taxable + d.taxable, tax: a.tax + P.tax(d) }), { taxable: 0, tax: 0 });
   return (
     <>
       <input
         ref={ref}
         type="file"
-        accept=".json,.zip"
+        accept=".json,.xlsx,.xlsm,.xls"
         className="hidden"
         onChange={async (e) => {
           const f = e.target.files?.[0];
-          if (f) {
-            const r = await attempt(() => pd.upload2B(f));
-            if (r) toast.success(`GSTR-2B of ${monthName(r.month)} saved: ${r.docs.length} bill(s)`);
-          }
+          if (f) await pick(f);
           if (ref.current) ref.current.value = "";
         }}
       />
-      <Button size="sm" variant="outline" onClick={() => ref.current?.click()}>
-        <Upload className="mr-1 h-4 w-4" /> Upload a 2B JSON
+      <Button size="sm" variant="outline" onClick={() => ref.current?.click()} title="The GSTR-2B JSON or the GSTR-2B Excel from the portal (as the party gives it)">
+        <Upload className="mr-1 h-4 w-4" /> Upload 2B (JSON or Excel)
       </Button>
+      <Dialog open={!!xl} onOpenChange={(v) => !v && setXl(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>GSTR-2B Excel: {xl?.file.name}</DialogTitle>
+          </DialogHeader>
+          {xl && (
+            <div className="space-y-2 text-sm">
+              <div>
+                <b>{xl.read.docs.length}</b> bill(s) from sheet(s) {xl.read.sheets.join(", ")}: taxable {inr(t!.taxable)}, tax {inr(t!.tax)}.
+              </div>
+              {xl.read.gstin && <div>GSTIN in the Excel: {xl.read.gstin}</div>}
+              <label className="block">
+                2B month {xl.read.month ? "(as the Excel says)" : <span className="text-amber-600">(the Excel does not say – choose it)</span>}
+                <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
+              </label>
+              <p className="text-xs text-muted-foreground">It is kept as SG Desk&apos;s 2B of that month, in place of the one from Compliance, until a newer 2B is uploaded.</p>
+            </div>
+          )}
+          <DialogFooter>
+            <Button onClick={save} disabled={busy || !/^\d{4}-\d{2}$/.test(month)}>
+              Save as GSTR-2B of {month ? monthName(month) : "…"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
