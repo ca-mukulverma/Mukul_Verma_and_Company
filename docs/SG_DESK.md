@@ -244,7 +244,8 @@ Everything can be changed and saved.
 
 **GSTR-2B vs Tally.** The GSTR-2B is the one MVC already keeps in Compliance
 (found by SG's GSTIN; the list is cached two hours, so Neon is touched at most
-then), copied once into `sg-desk/purchase/gstr2b/`. A 2B JSON can also be
+once in two hours, plus once each time someone presses the refresh button by the
+2B months, which looks in Compliance at once for a 2B downloaded meanwhile), copied once into `sg-desk/purchase/gstr2b/`. A 2B JSON can also be
 uploaded here. *Check now* (Tally PC):
 
 1. reads Tally's purchases and debit notes from the oldest invoice date in the

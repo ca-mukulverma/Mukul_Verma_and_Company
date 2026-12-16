@@ -920,7 +920,7 @@ function Reco() {
         <CardContent className="space-y-3 text-sm">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium">GSTR-2B months</span>
-            <Button size="sm" variant="ghost" onClick={() => attempt(() => pd.list2B(), "List refreshed")}>
+            <Button size="sm" variant="ghost" title="Look in Compliance now for newly downloaded 2Bs" onClick={() => attempt(() => pd.list2B(true), "List refreshed from Compliance")}>
               <RefreshCw className="h-4 w-4" />
             </Button>
           </div>

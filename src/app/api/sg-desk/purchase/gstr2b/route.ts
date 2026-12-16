@@ -23,23 +23,25 @@ async function sgGstin(): Promise<string> {
   return String(s?.seller?.gstin || DEFAULT_SELLER.gstin).toUpperCase();
 }
 
-// ?list=1: the GSTR-2B months MVC keeps in Compliance for SG, and the ones already copied here.
+// ?list=1: the GSTR-2B months MVC keeps in Compliance for SG, and the ones already copied here
+// (the list is cached two hours; &fresh=1 reads the database now, when a person presses refresh).
 // ?month=yyyy-mm: that month's 2B bills (copied from Compliance once, then read from SG Desk's own copy;
 // &fresh=1 copies again, e.g. after a newer 2B was downloaded).
 export async function GET(req: NextRequest) {
   return run(async () => {
     const sp = req.nextUrl.searchParams;
     const gstin = await sgGstin();
+    const fresh = !!sp.get("fresh");
     if (sp.get("list")) {
-      const inCompliance = [...newestByMonth(await complianceDocs("", gstin), "2b").values()].map((d) => ({ month: d.month, at: d.at, name: d.name, id: d.id }));
+      const inCompliance = [...newestByMonth(await complianceDocs("", gstin, fresh), "2b").values()].map((d) => ({ month: d.month, at: d.at, name: d.name, id: d.id }));
       const here = (await listObjects(P("gstr2b/"))).map((o) => o.key.replace(/^.*\//, "").replace(/\.json$/, ""));
       return NextResponse.json({ gstin, compliance: inCompliance.sort((a, b) => b.month.localeCompare(a.month)), saved: here.sort().reverse() });
     }
     const month = sp.get("month") ?? "";
     if (!/^\d{4}-\d{2}$/.test(month)) return bad("Bad month");
     const cur = await readJson<Saved>(twoBKey(month));
-    const doc = newestByMonth(await complianceDocs("", gstin), "2b").get(month);
-    if (cur && !sp.get("fresh") && (!doc || cur.data.doc_id === doc.id || cur.data.source === "upload")) return NextResponse.json(cur.data);
+    const doc = newestByMonth(await complianceDocs("", gstin, fresh), "2b").get(month);
+    if (cur && !fresh && (!doc || cur.data.doc_id === doc.id || cur.data.source === "upload")) return NextResponse.json(cur.data);
     if (!doc) return cur ? NextResponse.json(cur.data) : bad(`No GSTR-2B of ${month} for ${gstin} in Compliance. Download it there, or upload the 2B JSON here.`, 404);
     const docs = parse2b(await readCDoc(doc)).map((d) => ({ ...d, period: d.period || month }));
     const saved: Saved = { month, source: "compliance", doc_id: doc.id, at: Date.now(), docs };

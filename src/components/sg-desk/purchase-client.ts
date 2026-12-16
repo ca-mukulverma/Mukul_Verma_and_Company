@@ -321,9 +321,12 @@ export class PurchaseDesk {
 
   // ── GSTR-2B ─────────────────────────────────────────────────────────────
 
-  async list2B(): Promise<NonNullable<PurchaseDesk["twoBList"]>> {
+  /** fresh: ask Compliance now, not the two-hour cached list (the refresh button) */
+  async list2B(fresh = false): Promise<NonNullable<PurchaseDesk["twoBList"]>> {
     try {
-      this.twoBList = (await axios.get("/api/sg-desk/purchase/gstr2b", { params: { list: 1 } })).data;
+      this.twoBList = (await axios.get("/api/sg-desk/purchase/gstr2b", { params: { list: 1, ...(fresh ? { fresh: 1 } : {}) } })).data;
+      // a month downloaded again in Compliance is read again too
+      if (fresh) this.twoB.clear();
     } catch (e) {
       throw new DeskError(errText(e));
     }
