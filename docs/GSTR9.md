@@ -374,6 +374,26 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    it to Claude with the **prompt** shown, bring back Claude's
    `mapping.json` (upload or paste); staff check and change it, then save.
    No fixed rules. The client's name goes in the file for Claude only.
+   **One tax ledger for both sides** (e.g. a single *CGST A/c* credited on
+   sales and debited on purchases): mapped *CGST (output and ITC)*
+   (`gst_cgst`, likewise IGST / SGST / cess). Voucher by voucher it is output
+   tax on the sales side and ITC on the purchase side. The side: a sales
+   ledger in the voucher makes it sales; else a purchase, expense, capital
+   goods or blocked ledger makes it purchase; else the party (the voucher's
+   party, or the one debtor / creditor in a journal's lines) under Sundry
+   Debtors is sales and under Sundry Creditors is purchase (a supplier's
+   credit note for a discount, a debit note to a customer for interest);
+   else the voucher type (Sales / Credit Note sales, Purchase / Debit Note
+   purchase). Sales returns reduce output tax as notes; purchase returns and
+   suppliers' credit notes reduce ITC (in any note or invoice type: not shown
+   as *ITC reversed by journal*, which is for journals). A payment from the
+   bank is left out as a set-off as before. Mapped as output tax only, each
+   purchase's tax would cut the output tax (negative output) and lose the ITC.
+   So the file for Claude gives each tax ledger's debits and credits on
+   sales-side and purchase-side vouchers (`bySide`); Claude's answer that maps
+   such a ledger one way only is corrected on reading (with a warning); and a
+   saved mapping like that is shown in red on the Books from Tally tab and in
+   the mapping, with a one-click fix, and asked about before filling.
 3. **Worked out**: month by month (sales, notes, exempt, ITC, RCM), by rate,
    ITC by type (6B; capital goods and input services of bills found in the
    year's GSTR-2B go to 6B, the balance is inputs), HSN from stock items where stock is kept; unmapped

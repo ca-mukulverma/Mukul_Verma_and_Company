@@ -11,7 +11,7 @@ import { downloadTallyExtension, extensionCanReadBooks, tallyExtensionVersion, B
 import { addHeads, ZERO, type Heads } from "@/lib/gst-read/types";
 import { monthLabel } from "@/lib/gst-read/working";
 import { rateLabel, sortRateKeys } from "@/lib/gstr9-rates";
-import { itc6bSplit, workOutBooks, type BooksResult, type BooksSource, type ClassifiedVoucher, type JobBooks, type Mapping, type Suggestion, type TallyBooksFile, type VoucherFilter } from "@/lib/gstr9-books";
+import { itc6bSplit, ROLE_LABELS, workOutBooks, type BooksResult, type BooksSource, type ClassifiedVoucher, type JobBooks, type Mapping, type Suggestion, type TallyBooksFile, type VoucherFilter } from "@/lib/gstr9-books";
 import { sumBooks, type BookMonth, type Itc6bBill, type Values, type VoucherReview, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import { addRateTables } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
@@ -97,6 +97,7 @@ export function TallyTab({
     if (!result) return;
     const typed = Object.values(state.books ?? {}).some((m) => m && Object.keys(m).length) || !!state.booksYear;
     if (typed && !confirm("Replace the books typed in the Books tab (and their rates) with these figures from Tally?")) return;
+    if (result.bothSides.length && !confirm(`${result.bothSides.map((b) => b.ledger).join(", ")} carry both output tax and ITC but are mapped one way only: the output tax and ITC are wrong. Fill anyway?`)) return;
     if (result.unmapped.length && !confirm(`${result.unmapped.length} ledger(s) are not mapped and are left out. Fill anyway?`)) return;
     if (result.suggestions.length && !confirm(`${result.suggestions.length} CGST / SGST / IGST correction(s) are not decided yet: the books go in as entered in Tally for those. Fill anyway?`)) return;
     // A quarter's figures go on its first month (the return period)
@@ -253,6 +254,39 @@ export function TallyTab({
           />
         );
       })}
+
+      {result && result.bothSides.length > 0 && (
+        <div className="space-y-1 rounded-md border border-red-300 bg-red-50 p-3 text-xs dark:bg-red-950/30">
+          <div className="text-sm font-semibold text-red-700 dark:text-red-400">One tax ledger for sales and purchases, mapped one way only: the output tax and ITC below are wrong</div>
+          <p>
+            These ledgers are credited on sales (output tax) and debited on purchases (ITC). Mapped as output tax, each purchase&apos;s tax cuts the output tax (it can go negative) and the ITC is lost. Map them as one ledger for both: the app then takes the credits on sales as output tax and the debits on purchases as ITC, voucher by voucher.
+          </p>
+          <ul className="list-disc pl-4">
+            {result.bothSides.map((b) => (
+              <li key={`${b.src}-${b.ledger}`}>
+                <b>{b.ledger}</b> ({b.company}): mapped {ROLE_LABELS[b.role]} · credited on {b.salesN} sales {money(b.salesCr)} · debited on {b.purchaseN} purchases {money(b.purchaseDr)} → {ROLE_LABELS[b.suggested]}
+              </li>
+            ))}
+          </ul>
+          {!readOnly && (
+            <Button
+              size="sm"
+              onClick={async () => {
+                for (const { s } of loaded) {
+                  const fix = result.bothSides.filter((b) => b.company === s.company && loaded[b.src]?.s.id === s.id);
+                  if (!fix.length || !s.mapping) continue;
+                  const ledgers = { ...s.mapping.ledgers };
+                  for (const b of fix) ledgers[b.ledger] = { role: b.suggested, ...(ledgers[b.ledger]?.rate && { rate: ledgers[b.ledger].rate }) };
+                  await put({ action: "mapping", sourceId: s.id, mapping: { ledgers, source: "staff", notes: s.mapping.notes } }).catch(() => undefined);
+                }
+                toast.success("Mapped as one ledger for both: the books are worked out again");
+              }}
+            >
+              Map {result.bothSides.length === 1 ? "it" : "them"} as one ledger for both and save
+            </Button>
+          )}
+        </div>
+      )}
 
       {result && (
         <>
