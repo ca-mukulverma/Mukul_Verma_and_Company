@@ -150,6 +150,19 @@ On a PC with the client's Tally backup restored and the company open: `MVCAuditA
 no key). It saves `<Company> - Tally export <date>.json.gz` on the Desktop for each company open. On the desk:
 client → **Settings** → **Load a Tally export** (Admin). Then **Run checks** on the Overview.
 
+### Both companies on one PC (agent 0.1.5)
+
+- **One Tally with both companies loaded** (F3 → Select Company):
+  - The agent reads both.
+  - If Tally's list of loaded companies shows only the active one, the agent asks Tally for each client's company
+    by its exact name, so the other is still found and pulled.
+  - The companies told to the desk include it, so the Overview's Data received card shows it.
+- **First pulls take turns**: about 10 minutes of one company, then the next. Each continues where it stopped
+  (kept in `state-clientN.json`), so both fill in together instead of the second waiting an hour or more.
+- **Check now on either client's page** wakes the agent for every client on that PC.
+- **Two separate Tally windows**: only one can serve port 9000, so the agent sees only the first. Load both
+  companies in one Tally.
+
 ## 3A. GST (monthly filers)
 
 **GSTR-2B follow-up**

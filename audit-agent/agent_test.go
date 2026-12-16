@@ -732,7 +732,7 @@ func TestCheckNowOnlyThatClient(t *testing.T) {
 	fs.mu.Lock()
 	fs.calls = nil
 	fs.mu.Unlock()
-	a.round(ctx, false, map[*clientRun]bool{a.clients[0]: true})
+	a.round(ctx, false, map[*clientRun]bool{a.clients[0]: true}, false)
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 	for _, c := range fs.calls {
@@ -851,5 +851,90 @@ func TestCompanyNameFromHeartbeatAndWhyLogged(t *testing.T) {
 	a.Tick(ctx, false)
 	if cr.hello.TallyCompany != "Advantage Marketing" || !strings.Contains(logs.String(), "pulling from this PC") {
 		t.Fatalf("name %q logs %s", cr.hello.TallyCompany, logs.String())
+	}
+}
+
+// Tally lists only the active company though another is loaded: the client's company is asked for by name.
+func TestCompanyFoundByNameWhenNotListed(t *testing.T) {
+	ft := &fakeTally{}
+	fs := &fakeSite{lockFree: true}
+	a, _ := setupAgent(t, ft, fs)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			b, _ := io.ReadAll(r.Body)
+			body := string(b)
+			if strings.Contains(body, "<ID>MVCAuditCmp</ID>") { // the list: only another company
+				w.Write([]byte(`<ENVELOPE><COLLECTION><COMPANY NAME="Rudra Herbals"><NAME>Rudra Herbals</NAME></COMPANY></COLLECTION></ENVELOPE>`))
+				return
+			}
+			if strings.Contains(body, "<ID>MVCAuditCmp1</ID>") {
+				if !strings.Contains(body, "<SVCURRENTCOMPANY>Advantage Marketing</SVCURRENTCOMPANY>") {
+					t.Error("asked by its name")
+				}
+				w.Write([]byte(cmpXML))
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(b))
+		}
+		ft.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	a.Tally = NewTally(srv.URL)
+	a.Tick(context.Background(), false)
+	acts := fs.actions()
+	if !strings.Contains(strings.Join(acts, ","), "masters") {
+		t.Fatalf("pulled: %v", acts)
+	}
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	for _, c := range fs.calls {
+		if c.Action == "heartbeat" {
+			got, _ := json.Marshal(c.Body["companies"])
+			if !strings.Contains(string(got), "Advantage Marketing") || !strings.Contains(string(got), "Rudra Herbals") {
+				t.Fatalf("companies told to the desk: %s", got)
+			}
+			return
+		}
+	}
+}
+
+// The first full pull goes in turns: it stops after its turn, says there is more, and goes on where it stopped.
+func TestFirstPullInTurns(t *testing.T) {
+	ft := &fakeTally{}
+	fs := &fakeSite{lockFree: true}
+	a, _ := setupAgent(t, ft, fs)
+	a.PullTurn = time.Nanosecond // one week per turn
+	ctx := context.Background()
+	if !a.Tick(ctx, false) {
+		t.Fatal("more to come after the first turn")
+	}
+	cr := a.clients[0]
+	if cr.state.FullNext == "" {
+		t.Fatal("where it got to is kept")
+	}
+	turns := 1
+	for a.Tick(ctx, false) {
+		turns++
+		if turns > 200 {
+			t.Fatal("never finishes")
+		}
+	}
+	if cr.state.FullNext != "" || turns < 20 { // about a turn per week of the books
+		t.Fatalf("finished after %d turns, next %q", turns, cr.state.FullNext)
+	}
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	var done int
+	var vch int
+	for _, c := range fs.calls {
+		if c.Action == "vouchers" {
+			vch += len(c.Body["vouchers"].([]any))
+			if c.Body["done"] == true {
+				done++
+			}
+		}
+	}
+	if done != 1 || vch != 2 {
+		t.Fatalf("done %d, vouchers %d (each sent once)", done, vch)
 	}
 }

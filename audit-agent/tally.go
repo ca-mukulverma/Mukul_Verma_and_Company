@@ -293,6 +293,28 @@ func (t *Tally) Companies(ctx context.Context) ([]CompanyInfo, error) {
 	return out, nil
 }
 
+// CompanyNamed asks Tally for one company by its exact name (as the current company of the request). Some Tally
+// setups list only the active company in the Company collection though several are loaded; this finds the others.
+func (t *Tally) CompanyNamed(ctx context.Context, name string) (*CompanyInfo, error) {
+	root, _, err := t.Post(ctx, collection("MVCAuditCmp1", name, "Company", "Name, AltVchId, AltMstId, BooksFrom, StartingFrom, GSTRegistrationNumber, StateName, Destination", "$Name = ##SVCurrentCompany", "", "", ""))
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range root.All("COMPANY") {
+		n := c.NameOf()
+		if !strings.EqualFold(strings.TrimSpace(n), strings.TrimSpace(name)) {
+			continue
+		}
+		bf := ymd(c.Val("BOOKSFROM"))
+		if bf == "" {
+			bf = ymd(c.Val("STARTINGFROM"))
+		}
+		return &CompanyInfo{Name: n, AltVchID: int64(num(c.Val("ALTVCHID"))), AltMstID: int64(num(c.Val("ALTMSTID"))), BooksFrom: bf,
+			GSTIN: strings.ToUpper(c.Val("GSTREGISTRATIONNUMBER")), State: c.Val("STATENAME"), DataPath: c.Val("DESTINATION")}, nil
+	}
+	return nil, nil
+}
+
 type Group struct {
 	Name   string `json:"name"`
 	Parent string `json:"parent"`

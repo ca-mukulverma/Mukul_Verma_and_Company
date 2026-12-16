@@ -16,6 +16,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -86,10 +87,13 @@ type seenFile struct {
 }
 
 type LocalState struct {
-	LastSweep string              `json:"lastSweep"` // yyyy-mm-dd
-	LastTimed string              `json:"lastTimed"` // the last set-time pull: yyyy-mm-dd hh:mm
-	LastAsk   string              `json:"lastAsk"`   // the last "Check now" acted on (its time from the desk)
-	Files     map[string]seenFile `json:"files"`     // drop-folder path -> what was uploaded
+	LastSweep string `json:"lastSweep"` // yyyy-mm-dd
+	LastTimed string `json:"lastTimed"` // the last set-time pull: yyyy-mm-dd hh:mm
+	LastAsk   string `json:"lastAsk"`   // the last "Check now" acted on (its time from the desk)
+	// the first full pull goes in turns with the other clients: where it got to, and the first day it started from
+	FullNext  string              `json:"fullNext,omitempty"`
+	FullFirst string              `json:"fullFirst,omitempty"`
+	Files     map[string]seenFile `json:"files"` // drop-folder path -> what was uploaded
 }
 
 type Agent struct {
@@ -106,6 +110,8 @@ type Agent struct {
 	Shares  func() map[string]string // this PC's shared folders: share name -> local path (Windows)
 	// how often the "Check now" file is read between the hourly rounds
 	AskEvery time.Duration
+	// how long one client's first full pull goes on before the next client's turn
+	PullTurn time.Duration
 	mu       sync.Mutex
 	clients  []*clientRun
 }
@@ -129,7 +135,7 @@ type clientRun struct {
 
 func NewAgent(c *Config, dir string, logger *log.Logger) *Agent {
 	a := &Agent{Conf: c, Dir: dir, Tally: NewTally(c.TallyURL), HTTP: &http.Client{Timeout: 2 * time.Minute}, Log: logger, Pause: 400 * time.Millisecond, Now: time.Now,
-		MinSize: 1 << 20, Restart: func() { os.Exit(3) }, Shares: localShares, AskEvery: 3 * time.Minute}
+		MinSize: 1 << 20, Restart: func() { os.Exit(3) }, Shares: localShares, AskEvery: 3 * time.Minute, PullTurn: 10 * time.Minute}
 	for i, cc := range c.Clients {
 		id := fmt.Sprintf("client%d", i+1)
 		cr := &clientRun{conf: cc, site: &Site{Base: c.Server, Key: cc.Key, Client: a.HTTP, Version: version},
@@ -153,11 +159,16 @@ func (cr *clientRun) save() {
 	_ = os.Rename(cr.path+".tmp", cr.path)
 }
 
+// errMore: a first full pull stopped for the other clients' turn; it goes on at the next round.
+var errMore = errors.New("first pull continues in the next turn")
+
 // Run loops until ctx ends: a round every hour, and in between a round for a client whose staff pressed "Check now".
 func (a *Agent) Run(ctx context.Context) {
 	a.logf("MVC Audit Agent %s started on %s (Tally %s, %d client(s))", version, pcName(), a.Conf.TallyURL, len(a.clients))
 	for {
-		a.Tick(ctx, true)
+		for a.Tick(ctx, true) && ctx.Err() == nil { // a first pull has more: the next turn at once
+			time.Sleep(2 * time.Second)
+		}
 		every := 60 * time.Minute
 		for _, cr := range a.clients {
 			if cr.hello != nil && cr.hello.HeartbeatMinutes > 0 {
@@ -194,8 +205,11 @@ func (a *Agent) waitAsking(ctx context.Context, every time.Duration) bool {
 
 // AskAfter: a round now for the clients whose staff pressed "Check now" since the last look.
 func (a *Agent) AskAfter(ctx context.Context) {
+	// a press on any client's page: a round for every client on this PC (both companies may be open here)
 	if asked := a.AskedClients(ctx); len(asked) > 0 {
-		a.round(ctx, true, asked)
+		for a.round(ctx, true, nil, true) && ctx.Err() == nil {
+			time.Sleep(2 * time.Second)
+		}
 	}
 }
 
@@ -261,13 +275,14 @@ func (a *Agent) checkAsk(ctx context.Context, cr *clientRun) bool {
 	return true
 }
 
-// Tick is one round for every client: heartbeat, queue, pull if needed, files, checks, update.
-func (a *Agent) Tick(ctx context.Context, files bool) {
-	a.round(ctx, files, nil)
+// Tick is one round for every client: heartbeat, queue, pull if needed, files, checks, update. True when a client's
+// first full pull stopped for the other clients' turn and has more to send.
+func (a *Agent) Tick(ctx context.Context, files bool) bool {
+	return a.round(ctx, files, nil, false)
 }
 
-// round does Tick for the clients in `only` (all when nil); `only` set means MVC staff asked ("Check now").
-func (a *Agent) round(ctx context.Context, files bool, only map[*clientRun]bool) {
+// round does Tick for the clients in `only` (all when nil); `asked` means MVC staff pressed "Check now".
+func (a *Agent) round(ctx context.Context, files bool, only map[*clientRun]bool, asked bool) (more bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	up := a.Tally.Up(ctx)
@@ -309,6 +324,13 @@ func (a *Agent) round(ctx context.Context, files bool, only map[*clientRun]bool)
 			return nil
 		}
 		mine := find()
+		if mine == nil && up { // not in Tally's list: ask for it by name (Tally may list only the active company)
+			if c, err := a.Tally.CompanyNamed(ctx, cr.hello.TallyCompany); err == nil && c != nil {
+				comps = append(comps, *c)
+				names = append(names, c.Name)
+				mine = find()
+			}
+		}
 		hb := map[string]any{"pc": pcName(), "version": version, "tally": up, "companies": names, "queue": cr.queue.Len(), "folder": cr.folder}
 		if u := a.loadUpdateStatus(); u != nil {
 			hb["lastUpdate"] = u
@@ -367,7 +389,10 @@ func (a *Agent) round(ctx context.Context, files bool, only map[*clientRun]bool)
 		}
 		timed := a.timedPullDue(cr)
 		if mine != nil && (ans.Pull || timed) {
-			if err := a.Pull(ctx, cr, *mine, ans.LastAlterID, ans.FullDone); err != nil {
+			if err := a.Pull(ctx, cr, *mine, ans.LastAlterID, ans.FullDone); errors.Is(err, errMore) {
+				more = true
+				a.logf("%s: first pull up to %s; the other client(s) next, then it goes on", cr.hello.Name, cr.state.FullNext)
+			} else if err != nil {
 				a.logf("%s pull: %v", cr.hello.Name, err)
 			} else if timed {
 				cr.state.LastTimed = a.Now().Format("2006-01-02 15:04")
@@ -382,14 +407,17 @@ func (a *Agent) round(ctx context.Context, files bool, only map[*clientRun]bool)
 				Checks  string `json:"checks"`
 				Pending bool   `json:"pending"` // checked less than an hour ago: ask again at a later round
 			}
-			if err := cr.site.Post(ctx, "changed", map[string]any{"pc": pcName(), "asked": only != nil}, &r); err == nil && !r.Pending {
+			if err := cr.site.Post(ctx, "changed", map[string]any{"pc": pcName(), "asked": asked}, &r); err == nil && !r.Pending {
 				cr.changed = false
 				a.logf("%s: checks on the desk: %s", cr.hello.Name, r.Checks)
 			}
 		}
 	}
 	// last, when nothing is half done: a newer version published in Control Centre
-	a.maybeUpdate(ctx, offerSite, offer)
+	if !more {
+		a.maybeUpdate(ctx, offerSite, offer)
+	}
+	return more
 }
 
 // The documents folder of a client as this PC reaches it: the settings file's own folder if set, else the
@@ -503,9 +531,26 @@ func (a *Agent) Pull(ctx context.Context, cr *clientRun, c CompanyInfo, lastAlte
 	}
 	sent := 0
 	if !fullDone || lastAlter == 0 {
-		// a week at a time (a busy company's month can be too much for Tally in one go); smaller when Tally is slow
+		// a week at a time (a busy company's month can be too much for Tally in one go); smaller when Tally is slow.
+		// In turns with the other clients: after PullTurn it stops (errMore) and goes on from FullNext next time.
 		ranges := dayRanges(first, now, ExportDays)
+		f0 := first.Format("2006-01-02")
+		if cr.state.FullFirst != f0 || cr.state.FullNext > now.Format("2006-01-02") {
+			cr.state.FullFirst, cr.state.FullNext = f0, ""
+		}
+		turn, did := time.Now(), 0
 		for i, r := range ranges {
+			if cr.state.FullNext != "" && r[0].Format("2006-01-02") < cr.state.FullNext {
+				continue // sent in an earlier turn
+			}
+			if did > 0 && i < len(ranges)-1 && a.PullTurn > 0 && time.Since(turn) > a.PullTurn { // at least a week per turn
+				cr.state.FullNext = r[0].Format("2006-01-02")
+				cr.save()
+				if sent > 0 {
+					cr.changed = true
+				}
+				return errMore
+			}
 			if err := a.renewLock(ctx, cr); err != nil {
 				return err
 			}
@@ -519,6 +564,13 @@ func (a *Agent) Pull(ctx context.Context, cr *clientRun, c CompanyInfo, lastAlte
 				return err
 			}
 			sent += len(vs)
+			did++
+			if i < len(ranges)-1 {
+				cr.state.FullNext = ranges[i+1][0].Format("2006-01-02")
+			} else {
+				cr.state.FullNext = ""
+			}
+			cr.save()
 			if err := a.breathe(ctx, took); err != nil {
 				return err
 			}
