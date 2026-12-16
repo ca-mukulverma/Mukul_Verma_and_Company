@@ -225,6 +225,10 @@ export function parseVoucher(v: XEl) {
     voucher_type: t(v, "VOUCHERTYPENAME") || v.attrs.VCHTYPE || "",
     number: t(v, "VOUCHERNUMBER"),
     party: t(v, "PARTYLEDGERNAME"),
+    // the supplier's invoice no. / date on a purchase
+    reference: t(v, "REFERENCE"),
+    reference_date: isoDate(t(v, "REFERENCEDATE")),
+    party_gstin: t(v, "PARTYGSTIN").toUpperCase(),
     buyer_name: t(v, "BASICBUYERNAME"),
     narration: t(v, "NARRATION"),
     view: t(v, "PERSISTEDVIEW") || v.attrs.OBJVIEW || "",
@@ -475,6 +479,40 @@ export class TallyClient {
       if (seen.has(k)) continue;
       seen.add(k);
       out.push(pv);
+    }
+    return out;
+  }
+
+  // Purchase (and debit note) vouchers month by month, for the purchase
+  // pattern and the GSTR-2B reconciliation
+  async purchaseVouchers(from: string, to: string, types: Set<string>, progress: (m: string) => void = () => undefined): Promise<Voucher[]> {
+    const out: Voucher[] = [];
+    const seen = new Set<string>();
+    let cur = from;
+    while (cur <= to) {
+      const [y, m] = cur.split("-").map(Number);
+      const monthEnd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+      const nxt = monthEnd < to ? monthEnd : to;
+      progress(`Reading purchases ${cur.slice(0, 7)} ...`);
+      const { sv, flt } = period(cur, nxt);
+      let root: XEl;
+      try {
+        root = await this.collection("SGPurchases", "Voucher", VCH_FETCH, [`($$IsPurchase:$VoucherTypeName OR $$IsDebitNote:$VoucherTypeName) AND ${flt}`], sv, "<NATIVEMETHOD>*</NATIVEMETHOD>", 600_000);
+      } catch (e) {
+        if (/isn't answering|didn't answer|extension/i.test((e as Error).message)) throw e;
+        root = await this.vouchersCollection(cur, nxt, false);
+      }
+      for (const v of iter(root, "VOUCHER")) {
+        if (!v.children.length) continue;
+        const pv = parseVoucher(v);
+        if (!pv.date || !(cur <= pv.date && pv.date <= nxt) || pv.cancelled || pv.optional) continue;
+        if (!types.has(pv.voucher_type.toLowerCase())) continue;
+        const k = pv.guid || [pv.voucher_type, pv.number, pv.date, pv.party].join("|");
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push(pv);
+      }
+      cur = addDays(nxt, 1);
     }
     return out;
   }

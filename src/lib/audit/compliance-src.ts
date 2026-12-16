@@ -12,13 +12,16 @@ export interface CDoc { id: string; kind: "2b" | "gstr1"; month: string; at: str
 const TTL = 2 * 3600;
 const GSTIN_RE = /^\d{2}[A-Z0-9]{13}$/;
 
-export async function complianceDocs(code: string, gstin: string): Promise<CDoc[]> {
+/** fresh: skip the cached list and read the database (a person asked to refresh); the cache is renewed. */
+export async function complianceDocs(code: string, gstin: string, fresh = false): Promise<CDoc[]> {
   const g = (gstin || "").toUpperCase();
   const ck = `audit:cdocs:${code}:${g}`;
-  try {
-    const hit = await redis.get(ck);
-    if (hit) return JSON.parse(hit) as CDoc[];
-  } catch { /* no Redis: read the database */ }
+  if (!fresh) {
+    try {
+      const hit = await redis.get(ck);
+      if (hit) return JSON.parse(hit) as CDoc[];
+    } catch { /* no Redis: read the database */ }
+  }
   const desk = await prisma.deskClient.findUnique({ where: { code }, select: { clientId: true } }).catch(() => null);
   const or: object[] = [];
   if (desk?.clientId) or.push({ clientId: desk.clientId });
