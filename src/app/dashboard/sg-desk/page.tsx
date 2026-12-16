@@ -15,6 +15,7 @@ import { TallyTab } from "@/components/sg-desk/tally-tab";
 import { SettingsTab } from "@/components/sg-desk/settings-tab";
 import { LogTab } from "@/components/sg-desk/log-tab";
 import { SendTab } from "@/components/sg-desk/send-tab";
+import { PurchaseTab } from "@/components/sg-desk/purchase-tab";
 
 // SG Desk: S.G Industrial Traders' sales into their TallyPrime, for the MVC
 // staff Admin allotted it to (docs/SG_DESK.md). Data in Cloudflare R2; Tally
@@ -59,7 +60,7 @@ export default function SgDeskPage() {
           <Flame className="h-6 w-6 text-orange-500" />
           <div>
             <h1 className="text-xl font-semibold">SG Desk</h1>
-            <p className="text-xs text-muted-foreground">S.G Industrial Traders, Bhopal – sales into Tally</p>
+            <p className="text-xs text-muted-foreground">S.G Industrial Traders, Bhopal – sales and purchases into Tally, GSTR-2B check</p>
           </div>
         </div>
         <Tabs value={tab} onValueChange={setTab}>
@@ -67,6 +68,7 @@ export default function SgDeskPage() {
             <TabsTrigger value="home">Home</TabsTrigger>
             <TabsTrigger value="bring">Bring in bills</TabsTrigger>
             <TabsTrigger value="check">Check &amp; Post</TabsTrigger>
+            <TabsTrigger value="purchase">Purchases &amp; 2B</TabsTrigger>
             <TabsTrigger value="send">Send to client</TabsTrigger>
             <TabsTrigger value="tally">Tally &amp; Pattern</TabsTrigger>
             <TabsTrigger value="settings">Settings</TabsTrigger>
@@ -80,6 +82,9 @@ export default function SgDeskPage() {
           </TabsContent>
           <TabsContent value="check">
             <CheckPostTab />
+          </TabsContent>
+          <TabsContent value="purchase">
+            <PurchaseTab />
           </TabsContent>
           <TabsContent value="send">
             <SendTab />

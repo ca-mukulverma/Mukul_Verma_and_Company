@@ -36,6 +36,11 @@ All SG data is JSON in the portal's existing R2 bucket, under `sg-desk/`:
 | `sg-desk/log/<yyyy-mm>.json` | Everything sent to Tally: who, when, Tally's answer |
 | `sg-desk/pack/<yyyy-mm>.json` | The month pack to the client: its files and every mail sent |
 | `sg-desk/pack/<yyyy-mm>/...` | The pack's files: HSN summary, sales register, Tally data zip |
+| `sg-desk/purchase/index.json` | One line per purchase-bill scan (month, counts, supplier GSTIN + invoice keys) |
+| `sg-desk/purchase/batches/<id>.json` | One scan of suppliers' bills with its bills |
+| `sg-desk/purchase/pattern.json` | How SG enters purchases (voucher type, ledgers per GST rate) |
+| `sg-desk/purchase/gstr2b/<yyyy-mm>.json` | SG Desk's copy of that month's GSTR-2B (from Compliance, or a JSON uploaded here) |
+| `sg-desk/purchase/reco.json` | The GSTR-2B vs Tally record: every bill open on either side, since when, and how it was cleared |
 
 How saving works:
 
@@ -188,6 +193,79 @@ When the month is complete from our side, SG gets three files:
 - Staff can change the client's email and the HSN digit rule; firm details stay
   Admin's.
 
+## Purchase bills and GSTR-2B (Purchases & 2B tab)
+
+SG's suppliers give their bills on paper; MVC scans them into one PDF (many
+suppliers, printed and handwritten, some over two pages, some scanned twice as
+Original / Duplicate). Logic: `src/lib/sg-desk/purchase.ts`; browser side
+`src/components/sg-desk/purchase-client.ts`; screens `purchase-tab.tsx`;
+storage `purchase-server.ts`; routes `/api/sg-desk/purchase/*`.
+
+**Bring in bills.** Upload the PDF, *Copy prompt*, in claude.ai attach the PDF
+and paste the prompt, copy back Claude's whole reply, *Add bills*. As with the
+cash memos there is no API cost. The prompt asks for one bill per invoice
+(copies joined, pages listed), the seller as supplier (never SG), the invoice
+value and not the previous / net balance, freight with or without GST, TCS, and
+what could not be read. A repeat of a bill already in the scan is left out.
+
+**Check & enter.** Each bill beside its page of the scan, with the points to
+look at:
+
+- items × rate (also when the printed rate includes GST), tax at the line's
+  rate, CGST = SGST, taxable + tax + TCS + round off = bill total;
+- supplier GSTIN check digit; IGST from another state, CGST/SGST from MP; SG's
+  own GSTIN printed on the bill (a bill without it will not reach SG's 2B);
+- handwritten bills and Claude's unclear fields;
+- the same supplier + invoice already brought in, or already in Tally.
+
+The supplier ledger is found by GSTIN, then name (remembered once chosen);
+*New in Tally* creates it under Sundry Creditors. In item mode each line gets
+a stock item (or *Create in Tally*).
+
+**Match with GSTR-2B before entering.** *Match with GSTR-2B* looks for every bill
+not yet in Tally in the 2B months chosen (the bills' months and later, as
+suppliers file late), by supplier GSTIN + invoice no. (also when written
+differently), and compares taxable, tax and IGST vs CGST/SGST. Each bill then
+shows *In 2B (month)*, *2B differs* (and what) or *Not in 2B*. *Enter all
+checked* warns how many are not matched.
+
+**Entering.** One purchase voucher per bill: supplier credited (bill-wise New
+Ref = invoice no.), purchase ledger per GST rate (the IGST one for other
+states), input CGST/SGST/IGST, freight (own ledger or into purchase), TCS, round
+off. The supplier's invoice no. and date go in Tally's Supplier Invoice No. /
+Date; the voucher number is the invoice no. or Tally's own, per the pattern;
+the voucher date is the invoice date unless changed. Tally's purchases of the
+month are read first so the same invoice is never entered twice.
+
+**Purchase pattern.** *Learn from Tally's purchases* reads SG's purchase vouchers
+(Tally PC) and takes the voucher type, accounting / item invoice, numbering and
+the ledgers per GST rate; before that, they are suggested from ledger names.
+Everything can be changed and saved.
+
+**GSTR-2B vs Tally.** The GSTR-2B is the one MVC already keeps in Compliance
+(found by SG's GSTIN; the list is cached two hours, so Neon is touched at most
+then), copied once into `sg-desk/purchase/gstr2b/`. A 2B JSON can also be
+uploaded here. *Check now* (Tally PC):
+
+1. reads Tally's purchases and debit notes from the oldest invoice date in the
+   chosen 2Bs to today;
+2. looks for each 2B bill in all of them, so a bill of an earlier month entered
+   late, or entered in another month, is found (and shown under *Entered in
+   another month*);
+3. reports a Tally purchase with input tax as *not in 2B* only when its month's
+   2B is among those checked;
+4. lists *In 2B, not in Tally*, *In Tally, not in 2B*, *Figures differ*,
+   *Matched*;
+5. updates the record: a bill still open keeps the day it was first seen (its
+   age is shown); a bill open last time and now found is **cleared**, with how
+   (entered in Tally as voucher X dated Y / now in the 2B of month M); bills of
+   months not checked this time are left as they were.
+
+A bill entered from SG Desk clears its *In 2B, not in Tally* line at once; the
+next check confirms it from Tally (and opens it again if it is not there).
+*Excel* gives Summary, In 2B not in Tally, In Tally not in 2B, Differences,
+Matched and Cleared sheets.
+
 ## Working on SG's PC
 
 1. Chrome with the MV Company Tally extension 1.5.0. Download it from SG Desk →
@@ -217,6 +295,8 @@ be done on the Tally PC.
 - GSTIN check digit
 - Claude's reply
 - Excel round trip
+- purchase bills: reading, checks, pattern, voucher XML, 2B status, the
+  reconciliation and its record (`purchase.test.mjs`)
 
 The extension's SG rules are covered in `tests/tally-extension/e2e.test.mjs`.
 

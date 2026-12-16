@@ -20,6 +20,7 @@ import { TallyClient, TallyError, Voucher } from "@/lib/sg-desk/tally";
 import type { Batch, BatchSummary, Bill, LogEntry, Masters, Memory, Profile, Settings } from "@/lib/sg-desk/types";
 import { addDays, dmy, inr, r2, stampDmy, todayIso } from "@/lib/sg-desk/util";
 import * as V from "@/lib/sg-desk/voucher";
+import { PurchaseDesk } from "./purchase-client";
 import { tallyFolder, zipFolder } from "./tally-folder";
 
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -46,6 +47,8 @@ export class SgDesk {
   ctx: D.Ctx = D.makeCtx({ profile: null, masters: null, memory: null, index: [], existing: null, seller: D.DEFAULT_SELLER, company: "" });
   loaded = false;
   version = 0;
+  // purchase bills and the GSTR-2B reconciliation (purchase-client.ts)
+  purchase: PurchaseDesk = new PurchaseDesk(this);
   private listeners = new Set<Listener>();
 
   // ── change notices for React (useSyncExternalStore) ──
@@ -59,7 +62,7 @@ export class SgDesk {
     for (const l of this.listeners) l();
   }
 
-  private rebuild() {
+  rebuild() {
     const m = this.masters
       ? { ...this.masters, ledgers: [...this.masters.ledgers.filter((l) => !this.added.ledgers.some((a) => a.name === l.name)), ...this.added.ledgers], items: [...this.masters.items, ...this.added.items.filter((a) => !this.masters!.items.some((i) => i.name === a.name))] }
       : null;
@@ -128,7 +131,7 @@ export class SgDesk {
     return this.patch(batchId, [{ op: "save", bills }]);
   }
 
-  private async log(entries: Omit<LogEntry, "by" | "ts">[]) {
+  async log(entries: Omit<LogEntry, "by" | "ts">[]) {
     await axios.post("/api/sg-desk/log", { entries }).catch(() => undefined);
   }
 
@@ -136,7 +139,7 @@ export class SgDesk {
     return (await axios.get("/api/sg-desk/log", { params: { month } })).data.log;
   }
 
-  private async remember(kind: "party" | "item" | "hsn", entries: Record<string, any>) {
+  async remember(kind: "party" | "item" | "hsn", entries: Record<string, any>) {
     Object.assign(this.memory[kind], entries);
     await axios.post("/api/sg-desk/doc", { op: "remember", kind, entries }).catch(() => undefined);
   }
@@ -237,7 +240,7 @@ export class SgDesk {
 
   // ── bringing in bills ───────────────────────────────────────────────────
 
-  private async upload(file: File, type: "xlsx" | "pdf"): Promise<string> {
+  async upload(file: File, type: "xlsx" | "pdf"): Promise<string> {
     const { data } = await axios.post("/api/sg-desk/files", { type });
     const res = await fetch(data.url, { method: "PUT", body: file, headers: { "Content-Type": data.contentType } });
     if (!res.ok) throw new D.DeskError("The file could not be uploaded. Try again.");
