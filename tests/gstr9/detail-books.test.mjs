@@ -221,6 +221,74 @@ test("books worked out: one tax ledger, rate-wise ledgers, notes, ITC through ex
   assert.equal(p.length, 0, "bill matched by the voucher's reference");
 });
 
+test("one CGST / SGST ledger for sales and purchases (Aarush): output tax from sales, ITC from purchases", () => {
+  const SUP = "23AAAAA0000A1Z5";
+  const sale = (id, d, no, v) => ({ id, d, vt: "Sales", no, party: "Buyer", l: [["Buyer", -(v * 1.18)], ["Sales", v], ["CGST A/C", v * 0.09], ["SGST A/C", v * 0.09]] });
+  const buy = (id, d, no, v) => ({ id, d, vt: "Purchase", no, party: "Supplier", pg: SUP, l: [["Supplier", v * 1.18], ["Purchase", -v], ["CGST A/C", -(v * 0.09)], ["SGST A/C", -(v * 0.09)]] });
+  const file = {
+    format: "mvc-tally-books",
+    version: 1,
+    company: "Aarush",
+    readAt: "",
+    from: "2025-04-01",
+    to: "2026-03-31",
+    groups: [],
+    ledgers: [{ name: "CGST A/C", group: "Duties & Taxes" }, { name: "SGST A/C", group: "Duties & Taxes" }, { name: "Sales", group: "Sales Accounts" }, { name: "Purchase", group: "Purchase Accounts" }],
+    voucherTypes: [
+      { name: "Sales", base: "Sales" },
+      { name: "Purchase", base: "Purchase" },
+      { name: "Credit Note", base: "Credit Note" },
+      { name: "Payment", base: "Payment" },
+    ],
+    stockItems: [],
+    vouchers: [
+      sale("1", "2025-04-04", "1", 1000),
+      sale("2", "2025-04-06", "2", 2000),
+      buy("3", "2025-04-02", "P1", 5000),
+      buy("4", "2025-04-03", "P2", 1000),
+      // A sales return: reduces the output tax, not ITC
+      { id: "5", d: "2025-04-20", vt: "Credit Note", no: "CN1", party: "Buyer", l: [["Buyer", 118], ["Sales", -100], ["CGST A/C", -9], ["SGST A/C", -9]] },
+      // Tax paid from the bank: left out as before
+      { id: "6", d: "2025-05-20", vt: "Payment", no: "PAY1", l: [["CGST A/C", -50], ["Bank", 50]] },
+    ],
+  };
+  const ignore = { role: "ignore" };
+  const wrong = { by: "t", at: "", source: "claude", ledgers: { Sales: { role: "sales" }, Purchase: { role: "purchase_goods" }, "CGST A/C": { role: "out_cgst" }, "SGST A/C": { role: "out_sgst" }, Buyer: ignore, Supplier: ignore, Bank: ignore } };
+
+  // As mapped by Claude before: output CGST goes down by the purchases' tax
+  const bad = B.workOutBooks([{ file, mapping: wrong, filter: { kind: "all" } }], { gstin: GSTIN, fy: 2025 });
+  assert.equal(bad.bothSides.length, 2, "both ledgers are reported");
+  assert.equal(bad.bothSides[0].suggested, "gst_cgst");
+
+  // Mapped as one ledger for both
+  const right = { ...wrong, ledgers: { ...wrong.ledgers, "CGST A/C": { role: "gst_cgst" }, "SGST A/C": { role: "gst_sgst" } } };
+  const res = B.workOutBooks([{ file, mapping: right, filter: { kind: "all" } }], { gstin: GSTIN, fy: 2025 });
+  assert.equal(res.bothSides.length, 0);
+  const apr = res.months["2025-04"];
+  assert.equal(apr.sales.cgst, 270, "output CGST: 90 + 180");
+  assert.equal(apr.sales.taxable, 3000);
+  assert.equal(apr.notes.cgst, 9, "the credit note reduces the output tax");
+  assert.equal(apr.itc.cgst, 540, "ITC: 450 + 90");
+  assert.equal(apr.itc.sgst, 540);
+  assert.equal(res.itcByType.ip.cgst, 540);
+  assert.equal(res.vouchers.filter((v) => v.kind === "note").length, 1, "purchases are not taken as notes");
+  assert.equal(res.leftOut.setoffs, 1, "the tax payment is left out");
+  assert.equal(res.vouchers.filter((v) => v.flags.length).length, 0);
+
+  // Claude's answer mapping it one way only is corrected on reading
+  const { mapping, warnings } = B.readClaudeAnswer(JSON.stringify({ ledgers: wrong.ledgers }), file, "Staff");
+  assert.equal(mapping.ledgers["CGST A/C"].role, "gst_cgst");
+  assert.equal(mapping.ledgers["SGST A/C"].role, "gst_sgst");
+  assert.ok(warnings.some((w) => /CGST A\/C: Claude said Output CGST/.test(w)));
+
+  // The file for Claude shows the ledger's use on both sides
+  const req = B.claudeRequest(file, { name: "Aarush", gstin: GSTIN, fy: "2025-26" }, null);
+  const cg = req.ledgers.find((l) => l.name === "CGST A/C");
+  assert.equal(cg.bySide.onSalesVouchers.credit, 270);
+  assert.equal(cg.bySide.onPurchaseVouchers.debit, 540);
+  assert.ok(req.roles.gst_cgst);
+});
+
 test("Claude's mapping file is read and checked", () => {
   const file = { format: "mvc-tally-books", version: 1, company: "C", readAt: "", from: "", to: "", groups: [], ledgers: [{ name: "Sales @18%", group: "Sales Accounts" }, { name: "Cash", group: "Cash-in-Hand" }], voucherTypes: [], stockItems: [], vouchers: [] };
   const req = B.claudeRequest(file, { name: "Client", gstin: GSTIN, fy: "2025-26" }, null);

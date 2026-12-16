@@ -6,7 +6,7 @@ import { Bot, ClipboardCopy, Download, Loader2, Save, Upload } from "lucide-reac
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { CLAUDE_PROMPT, claudeRequest, ledgersFromVouchers, readClaudeAnswer, ROLE_KEYS, ROLE_LABELS, type BooksSource, type LedgerMap, type Mapping, type Role, type TallyBooksFile } from "@/lib/gstr9-books";
+import { CLAUDE_PROMPT, claudeRequest, ledgersFromVouchers, oneLedgerForBoth, readClaudeAnswer, ROLE_KEYS, ROLE_LABELS, type BooksSource, type LedgerMap, type Mapping, type Role, type TallyBooksFile } from "@/lib/gstr9-books";
 import { round2 } from "@/lib/gst-read/types";
 import { cn } from "@/lib/utils";
 import { money } from "./cells";
@@ -17,7 +17,7 @@ import { download } from "./tally-pull";
 // Claude with the prompt, bring back Claude's mapping.json), staff check and
 // change it here, and it is saved for the company (and used next year).
 
-const RATED: Role[] = ["sales", "sales_export", "out_igst", "out_cgst", "out_sgst"];
+const RATED: Role[] = ["sales", "sales_export", "out_igst", "out_cgst", "out_sgst", "gst_igst", "gst_cgst", "gst_sgst"];
 
 export function MappingPanel({
   source,
@@ -60,6 +60,8 @@ export function MappingPanel({
   }, [file]);
 
   const used = ledgers.filter((l) => l.n > 0);
+  // Tax ledgers used on sales and purchases but mapped one way only
+  const bothSides = useMemo(() => oneLedgerForBoth(file, { ledgers: draft }), [file, draft]);
   const unmapped = used.filter((l) => !draft[l.name]);
   const shown = ledgers.filter((l) => {
     if (search && !l.name.toLowerCase().includes(search.toLowerCase()) && !l.group.toLowerCase().includes(search.toLowerCase())) return false;
@@ -166,6 +168,21 @@ export function MappingPanel({
           ))}
         </ul>
       )}
+      {bothSides.length > 0 && (
+        <div className="space-y-1 rounded-md border border-red-300 bg-red-50 p-2 text-xs dark:bg-red-950/30">
+          <b className="text-red-700 dark:text-red-400">One tax ledger for sales and purchases, mapped one way only:</b>
+          {bothSides.map((b) => (
+            <div key={b.ledger}>
+              {b.ledger}: mapped {ROLE_LABELS[b.role]}, but credited on {b.salesCrN} sales ({money(b.salesCr)}) and debited on {b.purchaseDrN} purchases ({money(b.purchaseDr)}). As it is, the purchases&apos; tax cuts the output tax and the ITC is lost.
+              {!readOnly && (
+                <Button size="sm" variant="outline" className="ml-2 h-6 text-xs" onClick={() => set(b.ledger, { role: b.suggested, ...(draft[b.ledger]?.rate && { rate: draft[b.ledger].rate }) })}>
+                  Make it {ROLE_LABELS[b.suggested]}
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
       {notes && (
         <p className="rounded-md border p-2 text-xs">
           <b>Claude&apos;s notes:</b> {notes}
@@ -267,7 +284,7 @@ export function MappingPanel({
         </table>
       </div>
       <p className="text-xs text-muted-foreground">
-        Rate: only for a sales or output-tax ledger kept for one rate (the full GST rate: 18 for &quot;CGST 9%&quot;). Leave it blank when one ledger carries every rate: each voucher&apos;s rate is then worked out from its tax.
+        Rate: only for a sales or output-tax ledger kept for one rate (the full GST rate: 18 for &quot;CGST 9%&quot;). Leave it blank when one ledger carries every rate: each voucher&apos;s rate is then worked out from its tax. A client with one CGST (SGST, IGST) ledger for both sales and purchases: map it &quot;CGST (output and ITC)&quot;, so its credits on sales are output tax and its debits on purchases (and expenses) are ITC.
       </p>
     </div>
   );

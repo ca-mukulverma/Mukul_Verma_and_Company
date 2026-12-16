@@ -209,6 +209,10 @@ export const ROLES = {
   in_cgst: "Input CGST (ITC)",
   in_sgst: "Input SGST / UTGST (ITC)",
   in_cess: "Input cess (ITC)",
+  gst_igst: "ONE IGST ledger for both output tax and ITC (credited on sales, debited on purchases / expenses). Give the rate when the ledger is for one rate only",
+  gst_cgst: "ONE CGST ledger for both output tax and ITC (credited on sales, debited on purchases / expenses). Give the full GST rate (18 for 'CGST 9%') when for one rate only",
+  gst_sgst: "ONE SGST / UTGST ledger for both output tax and ITC (credited on sales, debited on purchases / expenses). Give the full GST rate when for one rate only",
+  gst_cess: "ONE cess ledger for both output cess and input cess",
   rcm_igst: "IGST payable on reverse charge (liability)",
   rcm_cgst: "CGST payable on reverse charge (liability)",
   rcm_sgst: "SGST payable on reverse charge (liability)",
@@ -237,6 +241,10 @@ export const ROLE_LABELS: Record<Role, string> = {
   in_cgst: "Input CGST",
   in_sgst: "Input SGST",
   in_cess: "Input cess",
+  gst_igst: "IGST (output and ITC)",
+  gst_cgst: "CGST (output and ITC)",
+  gst_sgst: "SGST (output and ITC)",
+  gst_cess: "Cess (output and ITC)",
   rcm_igst: "RCM IGST payable",
   rcm_cgst: "RCM CGST payable",
   rcm_sgst: "RCM SGST payable",
@@ -254,6 +262,101 @@ export interface LedgerMap {
   // Sales and output tax ledgers kept rate by rate. For CGST / SGST: the
   // whole GST rate (18 for a "CGST 9%" ledger) once read
   rate?: number;
+}
+
+// ── Tax ledgers kept for both sides ──
+// Many clients keep one CGST (SGST, IGST) ledger for output tax and ITC:
+// credited on sales, debited on purchases. Mapped as output tax, every
+// purchase's debit cuts the output tax (it can go negative) and the ITC is
+// lost. Such a ledger is mapped gst_* and split voucher by voucher.
+
+const TAX_ROLE = /^(out|in|gst)_(igst|cgst|sgst|cess)$/;
+const PURCHASE_ROLES = new Set<string>(["purchase_goods", "purchase_services", "capital_goods", "blocked"]);
+const SALES_BASES = new Set(["Sales", "Credit Note"]);
+const PURCHASE_BASES = new Set(["Purchase", "Debit Note"]);
+export type VoucherSide = "sales" | "purchase" | null;
+
+// Which side a voucher is on: from its lines' mapping (a sales ledger, a
+// purchase / expense ledger), else from its voucher type
+export function voucherSide(lines: [string, number][], base: string, map?: Map<string, LedgerMap>): VoucherSide {
+  if (map) {
+    let purchase = false;
+    for (const [name] of lines) {
+      const r = map.get(name.toLowerCase())?.role;
+      if (r?.startsWith("sales")) return "sales";
+      if (r && PURCHASE_ROLES.has(r)) purchase = true;
+    }
+    if (purchase) return "purchase";
+  }
+  if (SALES_BASES.has(base)) return "sales";
+  if (PURCHASE_BASES.has(base)) return "purchase";
+  return null;
+}
+
+// What a gst_* line is in one voucher: ITC on the purchase side, else output
+// tax (a payment or set-off against bank is then left out as before)
+export function sideRole(role: Role, side: VoucherSide): Role {
+  const m = role.match(/^gst_(igst|cgst|sgst|cess)$/);
+  if (!m) return role;
+  return `${side === "purchase" ? "in" : "out"}_${m[1]}` as Role;
+}
+
+export interface LedgerSides {
+  ledger: string;
+  role?: Role;
+  // Credits on sales-side vouchers (output tax) and debits on purchase-side
+  // ones (ITC), with the number of vouchers; and the other way round
+  salesCr: number;
+  salesCrN: number;
+  salesDr: number;
+  purchaseDr: number;
+  purchaseDrN: number;
+  purchaseCr: number;
+}
+
+// Debits and credits of each tax ledger on the sales and purchase side.
+// With a mapping, only the tax ledgers of the mapping; without, every ledger
+// (voucher side from the voucher type only)
+export function ledgerSides(file: TallyBooksFile, mapping?: Pick<Mapping, "ledgers"> | null): Map<string, LedgerSides> {
+  const map = mapping ? new Map(Object.entries(mapping.ledgers).map(([k, v]) => [k.toLowerCase(), v])) : undefined;
+  const baseOf = new Map(file.voucherTypes.map((t) => [t.name.toLowerCase(), t.base]));
+  const out = new Map<string, LedgerSides>();
+  for (const v of file.vouchers) {
+    const side = voucherSide(v.l, baseOf.get(v.vt.toLowerCase()) ?? "", map);
+    if (!side) continue;
+    const seen = new Set<string>();
+    for (const [name, amt] of v.l) {
+      const k = name.toLowerCase();
+      const role = map?.get(k)?.role;
+      if (map && (!role || !TAX_ROLE.test(role))) continue;
+      const s = out.get(k) ?? { ledger: name, ...(role && { role }), salesCr: 0, salesCrN: 0, salesDr: 0, purchaseDr: 0, purchaseDrN: 0, purchaseCr: 0 };
+      const first = !seen.has(k);
+      seen.add(k);
+      if (side === "sales") {
+        if (amt > 0) {
+          s.salesCr = round2(s.salesCr + amt);
+          if (first) s.salesCrN++;
+        } else s.salesDr = round2(s.salesDr - amt);
+      } else if (amt < 0) {
+        s.purchaseDr = round2(s.purchaseDr - amt);
+        if (first) s.purchaseDrN++;
+      } else s.purchaseCr = round2(s.purchaseCr + amt);
+      out.set(k, s);
+    }
+  }
+  return out;
+}
+
+// Both sides in earnest: output tax on sales and ITC on purchases
+const usedBothWays = (s: LedgerSides) => s.salesCrN >= 2 && s.purchaseDrN >= 2 && s.salesCr >= 1 && s.purchaseDr >= 1;
+
+// Tax ledgers mapped as output only or input only that carry both: to be
+// mapped gst_* (one ledger for both)
+export function oneLedgerForBoth(file: TallyBooksFile, mapping: Pick<Mapping, "ledgers"> | null): (LedgerSides & { role: Role; suggested: Role })[] {
+  if (!mapping) return [];
+  return [...ledgerSides(file, mapping).values()]
+    .filter((s) => s.role && /^(out|in)_/.test(s.role) && usedBothWays(s))
+    .map((s) => ({ ...s, role: s.role!, suggested: `gst_${s.role!.split("_")[1]}` as Role }));
 }
 
 // Which vouchers of a company belong to this GSTIN (a company with several
@@ -299,10 +402,11 @@ export const CLAUDE_PROMPT = `You are helping a firm of Chartered Accountants in
 
 The attached JSON file (format "mvc-gstr9-claude-request") lists every ledger of one Tally company with its group, the GST details Tally holds, how many vouchers touch it, its total debits and credits for the year, and up to three example vouchers each. Clients keep their books differently: one CGST/SGST/IGST ledger or one per rate; ITC booked through expense entries or journals; RCM through journals; exports; several branches. Work from the evidence in the file, not from the names alone.
 
-For EVERY ledger in the file decide its "role" from the list in the file's "roles" (sales, sales_export, sales_exempt, sales_nil, sales_nongst, out_igst, out_cgst, out_sgst, out_cess, in_igst, in_cgst, in_sgst, in_cess, rcm_igst, rcm_cgst, rcm_sgst, rcm_cess, purchase_goods, purchase_services, capital_goods, blocked, transfer, ignore). Rules:
+For EVERY ledger in the file decide its "role" from the list in the file's "roles" (sales, sales_export, sales_exempt, sales_nil, sales_nongst, out_igst, out_cgst, out_sgst, out_cess, in_igst, in_cgst, in_sgst, in_cess, gst_igst, gst_cgst, gst_sgst, gst_cess, rcm_igst, rcm_cgst, rcm_sgst, rcm_cess, purchase_goods, purchase_services, capital_goods, blocked, transfer, ignore). Rules:
 - Party ledgers (debtors, creditors), bank, cash, capital, loans, salary, TDS, round off and the like are "ignore".
-- Give "rate" (the full GST rate, e.g. 18) only for a sales or output-tax ledger that is clearly for one rate (its name, Tally's GST rate, or the examples show it). For a CGST or SGST ledger of 9% the rate is 18.
-- A tax ledger under Duties & Taxes that is credited on sales is output tax; one debited on purchases or expenses is input tax (ITC). A tax ledger credited in journals together with an input ledger debited for the same amount, for services from unregistered persons, imports of services, legal fees, GTA and the like, is RCM payable (rcm_*).
+- Give "rate" (the full GST rate, e.g. 18) only for a sales, output-tax or gst_* ledger that is clearly for one rate (its name, Tally's GST rate, or the examples show it). For a CGST or SGST ledger of 9% the rate is 18.
+- A tax ledger under Duties & Taxes that is credited on sales is output tax; one debited on purchases or expenses is input tax (ITC).
+- Many clients keep ONE ledger per head (e.g. "CGST A/c") for both: credited on sales AND debited on purchases. Look at each tax ledger's "bySide" (its debits and credits on sales-side and purchase-side vouchers). When a ledger has real amounts on both sides, its role is gst_igst / gst_cgst / gst_sgst / gst_cess, NEVER out_* or in_*: mapped as output tax, its purchase debits would wrongly reduce the output tax (even make it negative) and the ITC would be lost. The app then takes its credits on sales as output tax and its debits on purchases as ITC, voucher by voucher. A tax ledger credited in journals together with an input ledger debited for the same amount, for services from unregistered persons, imports of services, legal fees, GTA and the like, is RCM payable (rcm_*).
 - "transfer" only for stock or branch transfers between units of the same GSTIN. Transfers to another GSTIN are sales.
 - When unsure, choose the most likely role and say why in "notes".
 
@@ -343,6 +447,7 @@ export function claudeRequest(file: TallyBooksFile, job: { name: string; gstin: 
       stats.set(k, s);
     }
   }
+  const sides = ledgerSides(file);
   return {
     format: "mvc-gstr9-claude-request",
     version: 1,
@@ -365,9 +470,20 @@ export function claudeRequest(file: TallyBooksFile, job: { name: string; gstin: 
         totalDebit: s?.dr ?? 0,
         totalCredit: s?.cr ?? 0,
         examples: s?.ex ?? [],
+        ...(sideInfo(sides.get(l.name.toLowerCase())) && { bySide: sideInfo(sides.get(l.name.toLowerCase())) }),
         ...(current?.ledgers[l.name] && { currentRole: current.ledgers[l.name] }),
       };
     }),
+  };
+}
+
+// A ledger's use on sales-type and purchase-type vouchers, for Claude (only
+// when it has both, as tax ledgers kept for both sides do)
+function sideInfo(s?: LedgerSides) {
+  if (!s || !(s.salesCr || s.salesDr) || !(s.purchaseDr || s.purchaseCr)) return undefined;
+  return {
+    onSalesVouchers: { credit: s.salesCr, debit: s.salesDr },
+    onPurchaseVouchers: { debit: s.purchaseDr, credit: s.purchaseCr },
   };
 }
 
@@ -406,6 +522,12 @@ export function readClaudeAnswer(text: string, file: TallyBooksFile, by: string)
     }
     const rate = m.rate == null || m.rate === "" ? undefined : Number(m.rate);
     ledgers[real] = { role: m.role as Role, ...(rate && Number.isFinite(rate) && rate > 0 && { rate: round2(rate) }) };
+  }
+  // A tax ledger Claude made output (or input) only that the vouchers show
+  // carries both: taken as one ledger for both
+  for (const w of oneLedgerForBoth(file, { ledgers })) {
+    ledgers[w.ledger] = { role: w.suggested, ...(ledgers[w.ledger].rate && { rate: ledgers[w.ledger].rate }) };
+    warnings.push(`${w.ledger}: Claude said ${ROLE_LABELS[w.role]}, but it is credited on ${w.salesCrN} sales (${w.salesCr.toFixed(2)}) and debited on ${w.purchaseDrN} purchases (${w.purchaseDr.toFixed(2)}): taken as ${ROLE_LABELS[w.suggested]}`);
   }
   const missing = [...names.values()].filter((n) => !ledgers[n]);
   if (missing.length) warnings.push(`${missing.length} ledger(s) not in Claude's answer, left unmapped: ${missing.slice(0, 10).join(", ")}${missing.length > 10 ? "…" : ""}`);
@@ -475,6 +597,9 @@ export interface BooksResult {
   suggestions: Suggestion[];
   // HSN from the stock items sold (when the books keep stock)
   hsn: { hsn: string; rate: string; taxable: number; qty: number }[];
+  // Tax ledgers mapped output only (or input only) that are used on both
+  // sides: the output tax and ITC are wrong until mapped as one for both
+  bothSides: { src: number; company: string; ledger: string; role: Role; suggested: Role; salesCr: number; purchaseDr: number; salesN: number; purchaseN: number }[];
 }
 
 const HEADS_OF: Record<string, keyof Heads> = { igst: "igst", cgst: "cgst", sgst: "sgst", cess: "cess" };
@@ -584,6 +709,7 @@ export function workOutBooks(
   const suggestions: Suggestion[] = [];
   const ownState = job.gstin.slice(0, 2);
   const hsnMap = new Map<string, { hsn: string; rate: string; taxable: number; qty: number }>();
+  const bothSides: BooksResult["bothSides"] = [];
   const from = `${job.fy}-04-01`;
   const to = `${job.fy + 1}-03-31`;
 
@@ -592,6 +718,7 @@ export function workOutBooks(
     const baseOf = new Map(file.voucherTypes.map((t) => [t.name.toLowerCase(), t.base]));
     const ledgerGstin = new Map(file.ledgers.filter((l) => l.gstin).map((l) => [l.name.toLowerCase(), l.gstin!]));
     const stock = new Map(file.stockItems.map((s) => [s.name.toLowerCase(), s]));
+    for (const w of oneLedgerForBoth(file, mapping)) bothSides.push({ src, company: file.company, ledger: w.ledger, role: w.role, suggested: w.suggested, salesCr: w.salesCr, purchaseDr: w.purchaseDr, salesN: w.salesCrN, purchaseN: w.purchaseDrN });
     file.vouchers.forEach((v, idx) => {
       if (v.d < from || v.d > to) {
         leftOut.outsideYear++;
@@ -618,6 +745,9 @@ export function workOutBooks(
       // Lines other than GST ledgers (set-off / payment entries have none
       // that are sales, purchases or expenses)
       let businessLines = 0;
+      // A tax ledger kept for both sides is output tax or ITC by the side
+      // the voucher is on
+      const side = voucherSide(v.l, base, map);
       for (const [name, amt] of v.l) {
         const m = map.get(name.toLowerCase());
         if (!m) {
@@ -627,7 +757,7 @@ export function workOutBooks(
           unmapped.set(name.toLowerCase(), u);
           continue;
         }
-        const r = m.role;
+        const r = sideRole(m.role, side);
         if (r !== "ignore" && !r.startsWith("out_") && !r.startsWith("in_") && !r.startsWith("rcm_")) businessLines++;
         if (r.startsWith("sales")) salesLines.push({ role: r, rate: m.rate, amt });
         else if (r.startsWith("out_")) {
@@ -752,6 +882,7 @@ export function workOutBooks(
     leftOut,
     suggestions,
     hsn: [...hsnMap.values()].sort((a, b) => a.hsn.localeCompare(b.hsn)),
+    bothSides,
   };
 }
 
