@@ -30,6 +30,7 @@ import { readHsn, readSales, type HsnRow, type SaleDoc } from "./gst-returns";
 import { parse2b, type B2bDoc } from "./gstr2b";
 import { act, isOpen, manualIssue, syncFindings, type Action, type Actor, type HandoverSheet } from "./issues";
 import { snapshot, type Snapshot } from "./ledgers";
+import { updateRegister, type LedgerRegister } from "./newledgers";
 import type { AgentHealth, FileEntry, Report15 } from "./report";
 import { runChecks, type RunResult } from "./run";
 import { withDefaults } from "./settings";
@@ -69,10 +70,14 @@ export const K = {
   openingUpload: (c: string, sha: string) => P(c) + `opening/upload/${sha}.json.gz`,
   openingTbFile: (c: string, sha: string, name: string) => P(c) + `opening/tb/${sha.slice(0, 16)}-${name}`,
   opening: (c: string) => P(c) + "opening/result.json", // the last opening check
+  g1Remarks: (c: string) => P(c) + "gst/gstr1-remarks.json", // month -> the reason for GSTR-1 (books vs filed) differences
+  g3Remarks: (c: string) => P(c) + "gst/gstr3b-remarks.json", // month -> the reason for GSTR-3B (working vs filed) differences
+  ledgerReg: (c: string) => P(c) + "ledgers/known.json", // every ledger seen, when first seen, and staff's GST / RCM / TDS marks
+  followups: (c: string) => P(c) + "followups.json", // the daily follow-up messages (prepared, read, sent)
 };
 
 /** Points kept by their own checks (gst-desk.ts), not closed by the main run. */
-export const SEPARATE = ["purchase:track:", "gst:filed:", "gst:marg:", "parties:", "ledgers:opening:"];
+export const SEPARATE = ["purchase:track:", "gst:filed:", "gst:marg:", "gst:3b:", "sales:gstrate:", "parties:", "ledgers:opening:"];
 
 export const CODE_RE = /^[A-Z0-9_-]{2,30}$/;
 export class Refused extends Error {}
@@ -142,7 +147,7 @@ export async function forClient(code: string, fn: (who: Actor, s: AuditSettings)
   const who = await auditUser(code);
   if (!who) return bad("This audit client is only for Admin and the staff Admin allotted it to", 403);
   const s = await settingsOf(code);
-  if (!s) return bad(who.role === "admin" ? "Set up this client first (Audit Desk → Set up)" : "This client is not set up yet", 404);
+  if (!s) return bad(who.role === "admin" ? "Set up this client first (Internal Audit → Set up)" : "This client is not set up yet", 404);
   try {
     return await fn(who, s);
   } catch (error) {
@@ -178,6 +183,16 @@ export async function storeMasters(code: string, m: Masters, pc: string, ids: { 
   await writeJson(K.masters(code), m, undefined);
   await update<SyncState>(K.state(code), emptyState, (st) =>
     logPull({ ...st, altMstId: ids.altMstId ?? st.altMstId, lastPull: new Date().toISOString(), lastPullPc: pc }, { at: new Date().toISOString(), pc, kind: "masters", count: m.ledgers.length }));
+  await ledgerRegister(code, m).catch((e) => console.error("audit ledger register", e));
+}
+
+/** New ledgers: the register of every ledger seen, brought up to date with these masters (the New Ledgers tab). */
+export async function ledgerRegister(code: string, m: Masters): Promise<LedgerRegister> {
+  const cur = await read<LedgerRegister | null>(K.ledgerReg(code), null);
+  const baseline = cur ? null : (await latestSnapshot(code, "9999-12-31"))?.ledgers.map((l) => l.name) ?? null;
+  const next = updateRegister(cur, m, baseline);
+  await writeJson(K.ledgerReg(code), next, undefined);
+  return next;
 }
 
 export async function storeVouchers(code: string, vouchers: Voucher[], pc: string, opts: { full: boolean; altVchId?: number }) {
@@ -356,6 +371,10 @@ export async function runFor(code: string, s: AuditSettings, from: string, to: s
   });
   const run: StoredRun = { ...result, problems: inputs.problems, by: who.name };
   await writeJson(K.lastRun(code), run, undefined);
+  // the ledger snapshot is kept by itself at an audit (the next audit compares with it): when there is none yet, or
+  // the last is over a month old (Admin can still keep one for any date in Client Setup)
+  const last = (await listObjects(P(code) + "snapshots/")).map((o) => o.key.slice(-15, -5)).sort().pop();
+  if (!last || Date.parse(to) - Date.parse(last) > 30 * 864e5) await saveSnapshot(code, to).catch(() => null);
   const areaOf: Record<string, Area[]> = { cash: ["cash"], bank: ["bank"], registers: ["sales", "purchase"], "2b": ["purchase"], gst: ["gst"], rcm: ["rcm"], tds: ["tds"], ledgers: ["ledgers"], intercompany: ["intercompany"] };
   const areas = [...new Set(result.ran.flatMap((r) => areaOf[r] ?? []))];
   let counts = { opened: 0, reopened: 0, closed: 0 };

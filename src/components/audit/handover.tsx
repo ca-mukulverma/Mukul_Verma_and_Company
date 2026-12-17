@@ -31,7 +31,7 @@ export function HandoverTab({ code, o, reload }: { code: string; o: Overview; re
     if (!confirm(`Hand ${o.settings.name} over to ${p.name ?? p.email}? Open points move to them.`)) return;
     const r = await call<{ sheet: HandoverSheet }>(code, "handover", "POST", { toId: p.id, toName: p.name ?? p.email, pending: pending.split("\n").map((x) => x.trim()).filter(Boolean) });
     if (r) {
-      toast.success("Handed over. Allot them as Staff on the Audit Desk page if not done yet.");
+      toast.success("Handed over. Allot them as Staff on the Internal Audit page if not done yet.");
       setTo(""); setPending("");
       load(); reload();
     }

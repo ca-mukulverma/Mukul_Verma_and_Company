@@ -2,7 +2,7 @@
 // a bill is entered or appears in a later 2B), RCM by expense (transport, rent, advocate ...), the 3B working and
 // the GSTR-1 working (from Marg when its file is today's, else from Tally), and the filed GSTR-1 JSON against Marg.
 // Pure: src/lib/audit/server.ts loads and stores.
-import { booksFor, GST_RATES, invKey, month, near, partyOf, r2, Tree } from "./books";
+import { booksFor, GST_RATES, invKey, lineRate, month, near, partyOf, r2, Tree } from "./books";
 import { match2b, type B2bDoc } from "./gstr2b";
 import type { SaleDoc } from "./gst-returns";
 import type { RegisterBill } from "./registers";
@@ -187,13 +187,16 @@ export interface Working3b {
   month: string;
   outward: { taxable: number } & Heads; // sales less credit notes, from the books
   rcmOut: { taxable: number } & Heads; // RCM liability
-  itc2b: Heads; // 2B of the month, bill in the books
-  itcLate: Heads; // earlier 2B bills entered in the books this month (cleared)
+  itc2b: Heads; // every bill in the month's 2B with input tax available: taken in full, nothing held back
   itcRcm: Heads; // RCM paid is input tax too
-  held: Heads; // 2B bills not in the books: not claimed
   itc: Heads; // total claimed
   payable: Heads; // after set-off, in cash
   creditLeft: Heads;
+  // for information: 2B bills not yet in the books (taken in the input tax above: enter them in Tally) and books'
+  // bills not in 2B (not claimed: the supplier must file)
+  notInBooks: { count: number } & Heads;
+  notIn2b: { count: number } & Heads;
+  ineligible: Heads; // 2B marks the input tax not available
   notes: string[];
 }
 
@@ -211,7 +214,12 @@ export function setOff(liab: Heads, cr: Heads): { payable: Heads; left: Heads } 
   return { payable: rd(L), left: rd(C) };
 }
 
-export function working3b(ym: string, bills: RegisterBill[], docs: B2bDoc[], track: TrackItem[], rcm: RcmLine[], s: AuditSettings, openingCredit: Heads = zero()): Working3b {
+/**
+ * The 3B working: outward supplies as per the books (sales less credit notes), RCM on the chosen ledgers, and input
+ * tax as per the month's GSTR-2B in full (every bill with input tax available, whether entered in Tally or not:
+ * nothing is held back). The filed 3B is then compared with this (compare3b).
+ */
+export function working3b(ym: string, bills: RegisterBill[], docs: B2bDoc[], rcm: RcmLine[], s: AuditSettings, openingCredit: Heads = zero()): Working3b {
   const notes: string[] = [];
   const out = { taxable: 0, ...zero() };
   for (const b of bills.filter((x) => month(x.date) === ym && (x.kind === "sales" || x.kind === "credit_note"))) {
@@ -225,31 +233,86 @@ export function working3b(ym: string, bills: RegisterBill[], docs: B2bDoc[], tra
     const inter = l.gstin && home && l.gstin.slice(0, 2) !== home;
     if (inter) rcmOut.igst += l.rcm; else { rcmOut.cgst += l.rcm / 2; rcmOut.sgst += l.rcm / 2; }
   }
-  const rows = match2b(bills, docs.filter((d) => d.period === ym));
-  let itc2b = zero(), held = zero();
-  for (const r of rows) {
-    if (!r.doc || r.doc.rcm || !r.doc.itcAvailable) continue;
-    const h = { igst: r.doc.igst, cgst: r.doc.cgst, sgst: r.doc.sgst };
-    if (r.bill) itc2b = add(itc2b, h); else held = add(held, h);
+  const month2b = docs.filter((d) => d.period === ym);
+  let itc2b = zero(), ineligible = zero();
+  for (const d of month2b) {
+    if (d.rcm) continue; // RCM bills: the tax is paid in cash (RCM working) and taken back from there
+    const h = { igst: d.igst, cgst: d.cgst, sgst: d.sgst };
+    if (d.itcAvailable) itc2b = add(itc2b, h); else ineligible = add(ineligible, h);
   }
-  // earlier 2B bills entered in the books this month: claim now
-  let itcLate = zero();
-  for (const t of track.filter((x) => x.side === "not_in_books" && x.status === "cleared" && x.period < ym && (x.clearedOn ?? "").slice(0, 7) === ym)) {
-    const d = docs.find((x) => `nb:${x.gstin}:${invKey(x.invNo)}` === t.id);
-    if (d) itcLate = add(itcLate, { igst: d.igst, cgst: d.cgst, sgst: d.sgst });
+  const rows = match2b(bills, month2b);
+  const notInBooks = { count: 0, ...zero() }, notIn2b = { count: 0, ...zero() };
+  for (const r of rows) {
+    if (r.status === "2b_only" && r.doc && r.doc.itcAvailable && !r.doc.rcm) { notInBooks.count++; notInBooks.igst += r.doc.igst; notInBooks.cgst += r.doc.cgst; notInBooks.sgst += r.doc.sgst; }
+    if (r.status === "books_only" && r.bill && month(r.bill.date) === ym) { notIn2b.count++; notIn2b.igst += r.bill.igst; notIn2b.cgst += r.bill.cgst; notIn2b.sgst += r.bill.sgst; }
   }
   const itcRcm = { igst: r2(rcmOut.igst), cgst: r2(rcmOut.cgst), sgst: r2(rcmOut.sgst) };
-  const itc = add(add(add(itc2b, itcLate), itcRcm), openingCredit);
+  const itc = add(add(itc2b, itcRcm), openingCredit);
   // RCM must be paid in cash: set off only the outward tax, then add RCM as cash
-  const so = setOff({ igst: out.igst, cgst: out.cgst, sgst: out.sgst }, add(add(itc2b, itcLate), openingCredit));
+  const so = setOff({ igst: out.igst, cgst: out.cgst, sgst: out.sgst }, add(itc2b, openingCredit));
   const payable = add(so.payable, itcRcm);
-  if (!docs.some((d) => d.period === ym)) notes.push(`No GSTR-2B of ${ym} loaded: input tax shows nil until it is.`);
-  if (held.igst + held.cgst + held.sgst > 0) notes.push("Bills in 2B but not in the books are held back until entered (they come into a later month's working).");
+  if (!month2b.length) notes.push(`No GSTR-2B of ${ym} yet: input tax shows nil until it is saved in Compliance (or loaded on the Client Documents tab).`);
+  if (notInBooks.count) notes.push(`${notInBooks.count} bill(s) of the 2B are not yet entered in Tally. Their input tax is taken above as per 2B; get them entered in Tally.`);
+  if (notIn2b.count) notes.push(`${notIn2b.count} purchase bill(s) of the month in the books are not in 2B: their input tax is not taken until the supplier files.`);
   const rd = <T extends object>(x: T): T => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, r2(v as number)])) as T;
-  return { month: ym, outward: rd(out), rcmOut: rd(rcmOut), itc2b: rd(itc2b), itcLate: rd(itcLate), itcRcm, held: rd(held), itc: rd(itc), payable: rd(payable), creditLeft: so.left, notes };
+  return { month: ym, outward: rd(out), rcmOut: rd(rcmOut), itc2b: rd(itc2b), itcRcm, itc: rd(itc), payable: rd(payable), creditLeft: so.left, notInBooks: rd(notInBooks), notIn2b: rd(notIn2b), ineligible: rd(ineligible), notes };
+}
+
+// ------------------------------------------------------------------ the filed GSTR-3B against the working
+
+/** The filed 3B's figures, as Compliance read them from the 3B PDF (src/lib/gst-read). */
+export interface Filed3b {
+  outward: { taxable: number } & Heads; // 3.1(a)
+  rcmInward: { taxable: number } & Heads; // 3.1(d)
+  itcOther: Heads; // 4A(5): all other ITC (the 2B bills)
+  itcRcm: Heads; // 4A(3)
+  itcNet: Heads; // 4C
+}
+
+export interface Compare3bRow { label: string; working: { taxable?: number } & Heads; filed: { taxable?: number } & Heads; difference: { taxable?: number } & Heads; differs: boolean }
+
+/** Head by head: the working (books + 2B) against what was filed. Difference = filed − working. */
+export function compare3b(w: Working3b, f: Filed3b): Compare3bRow[] {
+  const row = (label: string, a: { taxable?: number } & Heads, b: { taxable?: number } & Heads): Compare3bRow => {
+    const difference = { igst: r2(b.igst - a.igst), cgst: r2(b.cgst - a.cgst), sgst: r2(b.sgst - a.sgst), ...(a.taxable !== undefined && b.taxable !== undefined ? { taxable: r2(b.taxable - a.taxable) } : {}) };
+    const differs = Object.values(difference).some((v) => Math.abs(v as number) > 1);
+    return { label, working: a, filed: b, difference, differs };
+  };
+  return [
+    row("3.1(a) Outward taxable supplies", w.outward, f.outward),
+    row("3.1(d) Inward supplies under RCM", w.rcmOut, f.rcmInward),
+    row("4A(5) Input tax: all other (as per 2B)", w.itc2b, f.itcOther),
+    row("4A(3) Input tax: RCM", w.itcRcm, f.itcRcm),
+    row("Total input tax", { ...add(w.itc2b, w.itcRcm) }, f.itcNet),
+  ];
+}
+
+export function compare3bFindings(rows: Compare3bRow[], ym: string): Finding[] {
+  return rows.filter((r) => r.differs).map((r) => ({
+    key: `gst:3b:${ym}:${r.label.slice(0, 6)}`,
+    area: "gst" as const,
+    check: "gstr3b_differs",
+    severity: "high" as const,
+    title: `GSTR-3B of ${ym}: ${r.label} differs from the books`,
+    detail: `Filed − working: ${r.difference.taxable !== undefined ? `taxable ${r.difference.taxable}, ` : ""}IGST ${r.difference.igst}, CGST ${r.difference.cgst}, SGST ${r.difference.sgst}. Find the reason and correct it in the next 3B (or in the books).`,
+    amount: r2(r.difference.igst + r.difference.cgst + r.difference.sgst),
+    period: ym,
+  }));
 }
 
 // ------------------------------------------------------------------ GSTR-1 working
+
+export interface RateIssue {
+  no: string;
+  date: string;
+  party: string;
+  gstin: string;
+  taxable: number;
+  tax: number;
+  rate: number; // what the bill works out to (tax / taxable)
+  expected: number | null; // the tax it should carry, when the rates are known
+  why: string;
+}
 
 export interface Gstr1Working {
   month: string;
@@ -260,16 +323,85 @@ export interface Gstr1Working {
   cdnurTotal: number;
   docs: { series: string; from: string; to: string; count: number }[];
   totals: { taxable: number } & Heads;
+  // bills whose tax is not taxable x a GST rate: wrong tax charged, to be corrected (bill by bill)
+  rateIssues: RateIssue[];
+  // the documents the working was made from (rate by rate), for the filed GSTR-1 comparison
+  all: SaleDoc[];
+}
+
+const near1 = (a: number, b: number, taxable: number) => Math.abs(a - b) <= Math.max(1, Math.abs(taxable) * 0.0005);
+
+/**
+ * A Tally bill into GSTR-1 lines rate by rate. A bill with items at more than one rate (each sales ledger names its
+ * rate: "5 GST ... SALE", "12 GST ... SALE") is split by its lines, so B2C small never shows a blended 5.22% or
+ * 10.63%. Returns the lines and, when the tax is not what the rates give, why.
+ */
+export function splitBill(b: RegisterBill): { docs: SaleDoc[]; issue: RateIssue | null } {
+  const kind: SaleDoc["kind"] = b.kind === "credit_note" ? "CN" : "INV";
+  const tax = r2(b.igst + b.cgst + b.sgst);
+  const inter = b.igst > 0;
+  const one = (rate: number, taxable: number, t: number): SaleDoc => ({
+    no: b.number, date: b.date, party: b.party, gstin: b.gstin, rate, taxable: r2(taxable), kind,
+    igst: inter ? r2(t) : 0, cgst: inter ? 0 : r2(t / 2), sgst: inter ? 0 : r2(t / 2),
+  });
+  const raw = b.taxable ? (tax / b.taxable) * 100 : 0;
+  const issue = (expected: number | null, why: string): RateIssue => ({ no: b.number, date: b.date, party: b.party, gstin: b.gstin, taxable: b.taxable, tax, rate: r2(raw), expected, why });
+  // the sales lines with their rates (from the ledger names)
+  const parts = new Map<number, number>();
+  for (const l of b.lines) {
+    if (!(l.amount < 0 ? kind === "INV" : kind === "CN")) continue;
+    if (l.ledger === b.party) continue;
+    // the tax ledgers ("Output IGST 18%") are not items; a sales ledger may carry GST in its name ("5 IGST SALES")
+    if (!/sale/i.test(l.ledger) && /\b(c|s|i|ut)gst\b|\btax\b|output|cess|round/i.test(l.ledger)) continue;
+    const r = lineRate(l.ledger);
+    if (r === null) continue;
+    parts.set(r, (parts.get(r) ?? 0) + Math.abs(l.amount));
+  }
+  if (!b.taxable) return { docs: [one(0, 0, tax)], issue: tax ? issue(null, "tax charged but no taxable value") : null };
+  const partTotal = [...parts.values()].reduce((t, x) => t + x, 0);
+  if (parts.size > 0 && near1(partTotal, b.taxable, b.taxable)) {
+    const expected = r2([...parts].reduce((t, [r, v]) => t + (v * r) / 100, 0));
+    const docs = [...parts].map(([r, v]) => one(r, v, (v * r) / 100));
+    if (parts.size > 1 || !near1(expected, tax, b.taxable)) {
+      // the actual tax spread over the rates in proportion, so the totals stay as in the books
+      const k = expected ? tax / expected : 0;
+      docs.forEach((d) => { d.igst = r2(d.igst * k); d.cgst = r2(d.cgst * k); d.sgst = r2(d.sgst * k); });
+    }
+    if (!near1(expected, tax, b.taxable)) return { docs, issue: issue(expected, `tax by the rates of the items is ${expected}, but ${tax} is charged`) };
+    return { docs, issue: null };
+  }
+  const snap = GST_RATES.find((r) => Math.abs(r - raw) <= 0.1);
+  if (snap !== undefined) return { docs: [one(snap, b.taxable, tax)], issue: null };
+  return { docs: [one(r2(raw), b.taxable, tax)], issue: issue(null, parts.size > 1 ? "items at more than one rate, but the item values do not add up to the taxable value" : "tax is not taxable value x any GST rate: wrong rate or wrong tax on the bill") };
+}
+
+/** A Marg line (one rate of a bill): the tax must be its taxable value x its rate. */
+function margIssue(d: SaleDoc): RateIssue | null {
+  const tax = r2(d.igst + d.cgst + d.sgst);
+  const raw = d.taxable ? (tax / d.taxable) * 100 : 0;
+  if (!d.taxable) return null;
+  const validRate = GST_RATES.includes(d.rate);
+  const expected = validRate ? r2((d.taxable * d.rate) / 100) : null;
+  if (validRate && near1(expected!, tax, d.taxable)) return null;
+  return { no: d.no, date: d.date, party: d.party, gstin: d.gstin, taxable: d.taxable, tax, rate: r2(raw), expected, why: validRate ? `rate ${d.rate}% gives tax ${expected}, but ${tax} is charged` : `rate ${d.rate}% is not a GST rate` };
 }
 
 /** Bills of the month into GSTR-1 tables. Marg's docs when given (the latest file), else the Tally register. */
 export function gstr1Working(ym: string, home: string, marg: SaleDoc[] | null, bills: RegisterBill[]): Gstr1Working {
-  const docs: SaleDoc[] = marg?.length
-    ? marg.filter((d) => month(d.date) === ym)
-    : bills.filter((b) => month(b.date) === ym && (b.kind === "sales" || b.kind === "credit_note")).map((b) => ({
-        no: b.number, date: b.date, party: b.party, gstin: b.gstin, rate: rateOf(b), taxable: b.taxable, cgst: b.cgst, sgst: b.sgst, igst: b.igst, kind: b.kind === "credit_note" ? "CN" : "INV",
-      }));
-  const w: Gstr1Working = { month: ym, source: marg?.length ? "marg" : "tally", b2b: [], b2cs: [], cdnr: [], cdnurTotal: 0, docs: [], totals: { taxable: 0, ...zero() } };
+  const rateIssues: RateIssue[] = [];
+  let docs: SaleDoc[];
+  if (marg?.length) {
+    docs = marg.filter((d) => month(d.date) === ym);
+    for (const d of docs) { const x = margIssue(d); if (x) rateIssues.push(x); }
+  } else {
+    docs = [];
+    for (const b of bills.filter((x) => month(x.date) === ym && (x.kind === "sales" || x.kind === "credit_note"))) {
+      const sp = splitBill(b);
+      docs.push(...sp.docs);
+      if (sp.issue) rateIssues.push(sp.issue);
+    }
+  }
+  const w: Gstr1Working = { month: ym, source: marg?.length ? "marg" : "tally", b2b: [], b2cs: [], cdnr: [], cdnurTotal: 0, docs: [], totals: { taxable: 0, ...zero() }, rateIssues, all: docs };
   const b2cs = new Map<string, Gstr1Working["b2cs"][number]>();
   for (const d of docs) {
     const row = { gstin: d.gstin, party: d.party, no: d.no, date: d.date, rate: d.rate, taxable: d.taxable, igst: d.igst, cgst: d.cgst, sgst: d.sgst };
@@ -285,14 +417,14 @@ export function gstr1Working(ym: string, home: string, marg: SaleDoc[] | null, b
   }
   w.b2cs = [...b2cs.values()].map((x) => ({ ...x, taxable: r2(x.taxable), igst: r2(x.igst), cgst: r2(x.cgst), sgst: r2(x.sgst) })).sort((a, b) => a.rate - b.rate);
   // document summary: number series = the invoice no. without its last number
-  const series = new Map<string, string[]>();
+  const series = new Map<string, Set<string>>();
   for (const d of docs.filter((x) => x.kind === "INV")) {
     const s = d.no.replace(/\d+$/, "") || "(no prefix)";
-    series.set(s, [...(series.get(s) ?? []), d.no]);
+    series.set(s, (series.get(s) ?? new Set()).add(d.no));
   }
-  for (const [s, nos] of series) {
-    const sorted = nos.sort((a, b) => (Number(a.match(/\d+$/)?.[0]) || 0) - (Number(b.match(/\d+$/)?.[0]) || 0));
-    w.docs.push({ series: s, from: sorted[0], to: sorted[sorted.length - 1], count: nos.length });
+  for (const [s, set] of series) {
+    const sorted = [...set].sort((a, b) => (Number(a.match(/\d+$/)?.[0]) || 0) - (Number(b.match(/\d+$/)?.[0]) || 0));
+    w.docs.push({ series: s, from: sorted[0], to: sorted[sorted.length - 1], count: set.size });
   }
   w.totals = { taxable: r2(w.totals.taxable), igst: r2(w.totals.igst), cgst: r2(w.totals.cgst), sgst: r2(w.totals.sgst) };
   w.cdnurTotal = r2(w.cdnurTotal);
@@ -300,10 +432,39 @@ export function gstr1Working(ym: string, home: string, marg: SaleDoc[] | null, b
   return w;
 }
 
-function rateOf(b: RegisterBill): number {
-  if (!b.taxable) return 0;
-  const raw = ((b.igst + b.cgst + b.sgst) / b.taxable) * 100;
-  return GST_RATES.find((r) => Math.abs(r - raw) <= 0.2) ?? r2(raw);
+export function rateIssueFindings(list: RateIssue[], ym: string): Finding[] {
+  return list.map((x) => ({
+    key: `sales:gstrate:${invKey(x.no)}:${x.date}`,
+    area: "sales" as const,
+    check: "gst_rate_wrong",
+    severity: "high" as const,
+    title: "Wrong GST rate / tax on a sales bill",
+    detail: `Bill ${x.no} of ${x.date}${x.party ? ` (${x.party})` : ""}: taxable ${x.taxable}, tax ${x.tax} (works out to ${x.rate}%). ${x.why}. Correct the bill${ym ? ` (and GSTR-1 of ${ym} if already filed)` : ""}.`,
+    date: x.date,
+    voucher: x.no,
+    party: x.party,
+    amount: x.expected === null ? x.tax : r2(x.tax - x.expected),
+    period: ym,
+  }));
+}
+
+// ------------------------------------------------------------------ GSTR-1: books against the filed return
+
+export interface G1Totals { b2b: { taxable: number; tax: number; count: number }; b2c: { taxable: number; tax: number }; notes: { taxable: number; tax: number; count: number }; total: { taxable: number; tax: number } }
+
+export function g1Totals(docs: SaleDoc[]): G1Totals {
+  const t: G1Totals = { b2b: { taxable: 0, tax: 0, count: 0 }, b2c: { taxable: 0, tax: 0 }, notes: { taxable: 0, tax: 0, count: 0 }, total: { taxable: 0, tax: 0 } };
+  const bills = new Set<string>(), notes = new Set<string>();
+  for (const d of docs) {
+    const x = tax(d), sg = d.kind === "CN" ? -1 : 1;
+    if (d.kind === "CN") { t.notes.taxable += d.taxable; t.notes.tax += x; notes.add(invKey(d.no)); }
+    else if (d.gstin) { t.b2b.taxable += d.taxable; t.b2b.tax += x; bills.add(invKey(d.no)); }
+    else { t.b2c.taxable += d.taxable; t.b2c.tax += x; }
+    t.total.taxable += sg * d.taxable; t.total.tax += sg * x;
+  }
+  t.b2b.count = bills.size; t.notes.count = notes.size;
+  for (const k of ["b2b", "b2c", "notes", "total"] as const) { t[k].taxable = r2(t[k].taxable); t[k].tax = r2(t[k].tax); }
+  return t;
 }
 
 /** A filed GSTR-1 JSON (as downloaded from the portal) into documents; B2C small comes as one line per rate. */
@@ -329,8 +490,8 @@ export function parseGstr1(json: unknown): { docs: SaleDoc[]; period: string } {
   return { docs: out, period };
 }
 
-/** Filed GSTR-1 against the latest Marg (bill by bill for B2B and credit notes; totals for B2C). */
-export function compareFiled(filed: SaleDoc[], marg: SaleDoc[], period: string): Finding[] {
+/** Filed GSTR-1 against the books (the latest Marg, else Tally): bill by bill for B2B and credit notes; totals for B2C. */
+export function compareFiled(filed: SaleDoc[], marg: SaleDoc[], period: string, src = "Marg"): Finding[] {
   const out: Finding[] = [];
   const byNo = (xs: SaleDoc[]) => {
     const m = new Map<string, SaleDoc>();
@@ -344,20 +505,20 @@ export function compareFiled(filed: SaleDoc[], marg: SaleDoc[], period: string):
   const F = byNo(filed.filter((d) => d.gstin)), M = byNo(marg.filter((d) => d.gstin && month(d.date) === period));
   for (const [k, m] of M) {
     const f = F.get(k);
-    if (!f) out.push({ key: `gst:filed:missing:${k}`, area: "gst", check: "gstr1_missing", severity: "high", title: "Bill in Marg, not in the filed GSTR-1", detail: `${m.kind === "CN" ? "Credit note" : "Bill"} ${m.no} of ${m.date} to ${m.gstin}: taxable ${m.taxable}, tax ${tax(m)}. Show it in the next GSTR-1 (or amend).`, date: m.date, voucher: m.no, amount: tax(m), period });
+    if (!f) out.push({ key: `gst:filed:missing:${k}`, area: "gst", check: "gstr1_missing", severity: "high", title: `Bill in ${src}, not in the filed GSTR-1`, detail: `${m.kind === "CN" ? "Credit note" : "Bill"} ${m.no} of ${m.date} to ${m.gstin}: taxable ${m.taxable}, tax ${tax(m)}. Show it in the next GSTR-1 (or amend).`, date: m.date, voucher: m.no, amount: tax(m), period });
     else {
       const why: string[] = [];
-      if (f.gstin !== m.gstin) why.push(`GSTIN (Marg ${m.gstin}, filed ${f.gstin})`);
-      if (!near(f.taxable, m.taxable, 1)) why.push(`taxable (Marg ${r2(m.taxable)}, filed ${r2(f.taxable)})`);
-      if (!near(tax(f), tax(m), 1)) why.push(`tax (Marg ${tax(m)}, filed ${tax(f)})`);
-      if (why.length) out.push({ key: `gst:filed:diff:${k}`, area: "gst", check: "gstr1_differs", severity: "high", title: "Filed GSTR-1 differs from Marg", detail: `${m.no} of ${m.date}: ${why.join("; ")}. Amend in the next GSTR-1.`, date: m.date, voucher: m.no, amount: r2(tax(f) - tax(m)), period });
+      if (f.gstin !== m.gstin) why.push(`GSTIN (${src} ${m.gstin}, filed ${f.gstin})`);
+      if (!near(f.taxable, m.taxable, 1)) why.push(`taxable (${src} ${r2(m.taxable)}, filed ${r2(f.taxable)})`);
+      if (!near(tax(f), tax(m), 1)) why.push(`tax (${src} ${tax(m)}, filed ${tax(f)})`);
+      if (why.length) out.push({ key: `gst:filed:diff:${k}`, area: "gst", check: "gstr1_differs", severity: "high", title: `Filed GSTR-1 differs from ${src}`, detail: `${m.no} of ${m.date}: ${why.join("; ")}. Amend in the next GSTR-1.`, date: m.date, voucher: m.no, amount: r2(tax(f) - tax(m)), period });
     }
   }
-  for (const [k, f] of F) if (!M.has(k)) out.push({ key: `gst:filed:extra:${k}`, area: "gst", check: "gstr1_extra", severity: "high", title: "In the filed GSTR-1, not in Marg", detail: `${f.no} of ${f.date} to ${f.gstin}: taxable ${f.taxable}. Cancelled in Marg after filing?`, date: f.date, voucher: f.no, amount: tax(f), period });
+  for (const [k, f] of F) if (!M.has(k)) out.push({ key: `gst:filed:extra:${k}`, area: "gst", check: "gstr1_extra", severity: "high", title: `In the filed GSTR-1, not in ${src}`, detail: `${f.no} of ${f.date} to ${f.gstin}: taxable ${f.taxable}. Cancelled or changed in the books after filing?`, date: f.date, voucher: f.no, amount: tax(f), period });
   const b2cF = filed.filter((d) => !d.gstin), b2cM = marg.filter((d) => !d.gstin && month(d.date) === period);
   const sum = (xs: SaleDoc[]) => r2(xs.reduce((t, d) => t + (d.kind === "CN" ? -1 : 1) * d.taxable, 0));
   if (b2cM.length && !near(sum(b2cF), sum(b2cM), 10))
-    out.push({ key: `gst:filed:b2c:${period}`, area: "gst", check: "gstr1_b2c", severity: "medium", title: "B2C sales in the filed GSTR-1 differ from Marg", detail: `Filed ${sum(b2cF)}, Marg ${sum(b2cM)}.`, amount: r2(sum(b2cF) - sum(b2cM)), period });
+    out.push({ key: `gst:filed:b2c:${period}`, area: "gst", check: "gstr1_b2c", severity: "medium", title: `B2C sales in the filed GSTR-1 differ from ${src}`, detail: `Filed ${sum(b2cF)}, ${src} ${sum(b2cM)}.`, amount: r2(sum(b2cF) - sum(b2cM)), period });
   return out;
 }
 

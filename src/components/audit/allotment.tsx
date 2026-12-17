@@ -46,7 +46,7 @@ export function AuditAllotment() {
                         <select className="rounded border bg-background px-2 py-1" value={p.audit[c.code] ?? "none"} onChange={(e) => set(p, c.code, e.target.value)}>
                           <option value="none">–</option>
                           <option value="staff">Staff</option>
-                          <option value="reviewer">Reviewer</option>
+                          <option value="reviewer">Checker (reviewer)</option>
                         </select>
                       </td>
                     ))}

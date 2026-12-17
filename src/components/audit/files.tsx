@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { FileEntry } from "@/lib/audit/report";
 import { call, uploadFile, when } from "./api";
 import type { Overview } from "./overview";
+import { ShareBar } from "./ui";
 
 // Files for the checks: from the agent's drop folder at the client's office, or uploaded here (GSTR-2B JSON that MVC
 // downloads, a statement the staff got by email ...). The month and bank are guessed; correct them here.
@@ -42,7 +43,12 @@ export function FilesTab({ code, o }: { code: string; o: Overview }) {
 
   return (
     <div className="space-y-4">
-      {o.missing.length > 0 && <p className="text-sm text-amber-600">Still needed for {o.month}: {o.missing.join(", ")}</p>}
+      {o.missing.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+          <span>Still needed for {o.month}: {o.missing.join(", ")}</span>
+          <ShareBar code={code} contacts={o.settings.contacts} canSend={o.who.role !== "viewer"} only={["mail", "wa"]} size="xs" what="Files still needed" doc={() => ({ title: "Documents still needed", subtitle: `${o.settings.name} · ${o.month}`, sections: [{ head: ["#", "Document"], rows: o.missing.map((m, i) => [i + 1, m]) }] })} />
+        </div>
+      )}
       {o.who.role !== "viewer" && (
         <Card>
           <CardHeader><CardTitle className="text-base">Add files</CardTitle></CardHeader>

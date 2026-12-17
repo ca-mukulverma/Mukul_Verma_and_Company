@@ -6,9 +6,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { FileSpreadsheet, FileText, Mail } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import type { ClientReport } from "@/lib/audit/clientreport";
 import type { Report15 } from "@/lib/audit/report";
-import { call, day, inr, when } from "./api";
+import { call, day, inr, todayIst, when } from "./api";
 import type { Overview } from "./overview";
+import { Hint, Stat } from "./ui";
 
 // The 15-day report: made by the daily job for each half-month and sent to Admin and the reviewer. The reviewer or
 // Admin can make one now and send it (docs/AUDIT_DESK.md).
@@ -32,6 +37,12 @@ export function ReportsTab({ code, o }: { code: string; o: Overview }) {
   }
 
   return (
+    <div className="space-y-6">
+    <ClientReportCard code={code} o={o} />
+    <div>
+      <h3 className="mb-1 text-base font-semibold">15-day report (internal: Admin and the checker)</h3>
+      <Hint>Made by itself for each half-month and sent to Admin and the checker as a notification: what is stuck, reasons not judged, visits, cash count, suspense and missing files.</Hint>
+    </div>
     <div className="grid gap-4 lg:grid-cols-[16rem_1fr]">
       <div className="space-y-2">
         {reviewer && (
@@ -46,6 +57,91 @@ export function ReportsTab({ code, o }: { code: string; o: Overview }) {
       </div>
       {r && <ReportView r={r} o={o} />}
     </div>
+    </div>
+  );
+}
+
+const fyStart = (d: string) => (Number(d.slice(5, 7)) >= 4 ? d.slice(0, 4) : String(Number(d.slice(0, 4)) - 1)) + "-04-01";
+
+// The report for the client (docs/AUDIT_DESK.md "Reports"): every query of the period and where it stands on the
+// report date ("Corrected on …" / pending). Download as PDF / Excel, or mail it to the client from
+// "Audit-CA Mukul Verma" (only on Send).
+function ClientReportCard({ code, o }: { code: string; o: Overview }) {
+  const t = todayIst();
+  const [from, setFrom] = useState(t.slice(0, 8) + "01");
+  const [to, setTo] = useState(t);
+  const [r, setR] = useState<ClientReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [mailTo, setMailTo] = useState<Set<string>>(new Set());
+  const [other, setOther] = useState("");
+  const [note, setNote] = useState("");
+  const canSend = o.who.role !== "viewer";
+  async function make() {
+    setBusy(true);
+    const d = await call<{ report: ClientReport }>(code, "client-report", "GET", undefined, { from, to });
+    setBusy(false);
+    if (d) setR(d.report);
+  }
+  async function file(format: "pdf" | "xlsx") {
+    const res = await fetch(`/api/audit/${code}/client-report`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from, to, format }) });
+    if (!res.ok) return toast.error((await res.json().catch(() => ({}))).error ?? "Not made");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? `report.${format}`;
+    a.click();
+  }
+  async function send() {
+    const all = [...mailTo, ...other.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean)];
+    if (!all.length) return toast.error("Choose who gets the report");
+    setBusy(true);
+    const d = await call<{ sent: number; failed: string[] }>(code, "client-report", "POST", { from, to, mail: { to: all, note: note || undefined } });
+    setBusy(false);
+    if (d) toast.success(`Report mailed to ${d.sent} from "Audit-CA Mukul Verma"${d.failed.length ? `; not sent: ${d.failed.join(", ")}` : ""}`);
+  }
+  return (
+    <Card className="border-primary/20">
+      <CardHeader className="space-y-2">
+        <CardTitle className="text-base">Internal audit report for the client</CardTitle>
+        <Hint>A professional report on the firm&apos;s format: a covering letter, a summary by kind of query, then every query with its status on the report date. A query corrected by then is marked &quot;Corrected on &lt;date&gt;&quot;; the rest are pending (with the reason given, if any).</Hint>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="space-y-1"><span className="text-xs text-muted-foreground">From</span><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+          <label className="space-y-1"><span className="text-xs text-muted-foreground">Report date</span><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+          <Button size="sm" variant="ghost" onClick={() => { setFrom(fyStart(t)); setTo(t); }}>This year</Button>
+          <Button disabled={busy} onClick={make}>{busy ? "Making…" : "Make the report"}</Button>
+        </div>
+      </CardHeader>
+      {r && (
+        <CardContent className="space-y-4 text-sm">
+          <div className="grid gap-2 sm:grid-cols-3">
+            <Stat label="Queries identified" value={r.totals.found} />
+            <Stat label="Corrected" value={r.totals.corrected} tone="good" />
+            <Stat label="Pending" value={r.totals.pending} tone={r.totals.pending ? "bad" : "good"} />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => file("pdf")}><FileText className="mr-1.5 h-4 w-4 text-rose-700" />PDF</Button>
+            <Button size="sm" variant="outline" onClick={() => file("xlsx")}><FileSpreadsheet className="mr-1.5 h-4 w-4 text-emerald-700" />Excel</Button>
+          </div>
+          <div className="max-h-56 overflow-auto rounded border">
+            <table className="w-full text-xs"><thead className="sticky top-0 bg-muted/90"><tr className="text-left"><th className="p-1.5">Kind of query</th><th className="p-1.5 text-right">Found</th><th className="p-1.5 text-right">Corrected</th><th className="p-1.5 text-right">Pending</th></tr></thead>
+              <tbody>{r.summary.map((x) => <tr key={x.kind} className="border-t"><td className="p-1.5">{x.kind}</td><td className="p-1.5 text-right">{x.found}</td><td className="p-1.5 text-right text-emerald-700">{x.corrected}</td><td className="p-1.5 text-right text-rose-600">{x.pending}</td></tr>)}</tbody></table>
+          </div>
+          <div className="max-h-96 overflow-auto rounded border">
+            <table className="w-full text-xs"><thead className="sticky top-0 bg-muted/90"><tr className="text-left"><th className="p-1.5">#</th><th className="p-1.5">Query</th><th className="p-1.5">Date</th><th className="p-1.5">Vch</th><th className="p-1.5 text-right">Amount</th><th className="p-1.5">Status</th></tr></thead>
+              <tbody>{r.rows.slice(0, 300).map((x) => <tr key={x.n} className="border-t align-top"><td className="p-1.5">{x.n}</td><td className="p-1.5"><span className="text-muted-foreground">{x.kind}</span><br />{x.query}</td><td className="p-1.5">{day(x.date)}</td><td className="p-1.5">{x.voucher}</td><td className="p-1.5 text-right">{x.amount === null ? "" : inr(x.amount)}</td><td className={`p-1.5 ${x.corrected ? "text-emerald-700" : "text-rose-600"}`}>{x.status}</td></tr>)}</tbody></table>
+            {r.rows.length > 300 && <p className="p-2 text-xs text-muted-foreground">First 300 shown here; the PDF and Excel have all {r.rows.length}.</p>}
+          </div>
+          {canSend && (
+            <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
+              <p className="font-medium">Mail the report to the client (PDF and Excel attached, from &quot;Audit-CA Mukul Verma&quot;)</p>
+              <div className="flex flex-wrap gap-3">{o.settings.contacts.filter((c) => c.email).map((c) => <label key={c.email} className="flex items-center gap-1.5"><input type="checkbox" checked={mailTo.has(c.email!)} onChange={(e) => { const n = new Set(mailTo); if (e.target.checked) n.add(c.email!); else n.delete(c.email!); setMailTo(n); }} />{c.name} <span className="text-muted-foreground">({c.email})</span></label>)}</div>
+              <Input placeholder="Other email (optional)" value={other} onChange={(e) => setOther(e.target.value)} />
+              <Textarea rows={2} placeholder="A line for the mail (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+              <Button disabled={busy} onClick={send}><Mail className="mr-2 h-4 w-4" />Send the report</Button>
+            </div>
+          )}
+        </CardContent>
+      )}
+    </Card>
   );
 }
 

@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { VouchLine, VouchList } from "@/lib/audit/types";
 import { call, day, inr, todayIst, uploadFile } from "./api";
 import type { Overview } from "./overview";
+import { ShareBar } from "./ui";
 
 type Mark = { guid: string; side: string; mark: "ok" | "problem" | null; problem?: string; note?: string; photo?: string };
 const lineKey = (l: { guid: string; side: string }) => `${l.guid}|${l.side}`;
@@ -124,6 +125,13 @@ function VouchListView({ code, o, from, to, back }: { code: string; o: Overview;
         <select className="rounded border bg-background px-2 py-1.5 text-sm" value={side} onChange={(e) => setSide(e.target.value as typeof side)}>
           <option value="">Receipts and payments</option><option value="receipt">Receipts</option><option value="payment">Payments</option>
         </select>
+        <div className="ml-auto">
+          <ShareBar code={code} contacts={o.settings.contacts} canSend={canWrite} what="Cash bill checking" size="xs" doc={() => ({
+            title: filter === "problem" ? "Cash bills: problems found" : "Cash bill checking",
+            subtitle: `${o.settings.name} · ${day(from)} – ${day(to)} · ${list.cashLedger}`,
+            sections: [{ head: ["Date", "Type / No.", "Receipt / payment", "Party", "Ledger", "Amount", "Narration", "Checks", "Mark", "Problem / note"], rows: shown.map((l) => [day(l.date), `${l.type} ${l.number}`, l.side === "receipt" ? "Receipt" : "Payment", l.party, l.ledger, inr(l.amount), l.narration, l.flags.join("; "), l.mark === "ok" ? "Seen" : l.mark === "problem" ? "Problem" : "Not marked", [l.problem, l.note].filter(Boolean).join(": ")]) }],
+          })} />
+        </div>
       </div>
       <div className="space-y-2">
         {shown.map((l) => (

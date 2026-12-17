@@ -6,9 +6,16 @@ import { askPcs, health, lastAsk, latestAgent } from "@/lib/audit/agent";
 import { autoCheck, type AutoRun } from "@/lib/audit/auto";
 import { complianceDocs } from "@/lib/audit/compliance-src";
 import { checkTb, claudeFile, loadAudited, OPENING_PROMPT, runOpening, saveClaudeAnswer, type OpeningResult } from "@/lib/audit/opening-desk";
-import { closeRcm, gstMonth, mail2b, materialityOf, onMargFile, refresh2b, runParties, type PartyRun, type SentMail } from "@/lib/audit/gst-desk";
+import { closeRcm, gstMonth, gstr1Year, mail2b, materialityOf, onMargFile, refresh2b, runParties, saveRemark, syncGstPoints, type PartyRun, type SentMail } from "@/lib/audit/gst-desk";
+import { onVisitList } from "@/lib/audit/categories";
+import { clientReport, clientReportDoc } from "@/lib/audit/clientreport";
+import { safeFile, shareExcel, sharePdf, type ShareDoc } from "@/lib/audit/export";
+import { followUps, makeFollowUp, markRead, sendFollowUp, yesterday } from "@/lib/audit/followup-desk";
+import { followUpText } from "@/lib/audit/followup";
+import { newLedgerRows, type LedgerRegister } from "@/lib/audit/newledgers";
+import { logSent, mailDoc } from "@/lib/audit/share";
 import { validVoucher } from "@/lib/audit/sync";
-import { allBalances, balanceOn, monthsBetween, r2, Tree } from "@/lib/audit/books";
+import { allBalances, balanceOn, monthsBetween, normName, r2, Tree } from "@/lib/audit/books";
 import { cashCountDifference, cashLedgers } from "@/lib/audit/cash";
 import { LEDGER_PROMPT, ledgerAnswer, ledgerRequest, queryList } from "@/lib/audit/claude";
 import { guessMonth, safeName } from "@/lib/audit/files";
@@ -17,7 +24,7 @@ import { checklist, FILE_KINDS, missingFiles, type FileEntry, type FileKind, typ
 import { lastWindow, makeReport, notifyPush, sendReport } from "@/lib/audit/notify";
 import { CHECK_AREAS, withDefaults } from "@/lib/audit/settings";
 import {
-  actOn, addCashCount, addFile, addIssue, bad, cashCounts, fileIndex, forClient, handovers, issuesOf, K, lastRun, loadBooks, makeVouching,
+  actOn, addCashCount, addFile, addIssue, bad, cashCounts, fileIndex, forClient, handovers, issuesOf, K, lastRun, ledgerRegister, loadBooks, makeVouching,
   markFullDone, markVouch, read, storeMasters, storeVouchers, vouchIssues, reportsOf, runFor, saveSnapshot, saveVisit, syncState, update, visitsOf, vouchingLists, vouchingOf,
 } from "@/lib/audit/server";
 import { AREAS, DENOMINATIONS, VOUCH_PROBLEMS, type Area, type AuditSettings, type CashCount, type Issue, type Masters, type Visit } from "@/lib/audit/types";
@@ -49,6 +56,13 @@ export const maxDuration = 60;
 //   parties   GET / POST     the debtors / creditors review (POST runs it now)
 //   opening   GET / POST     last year's finalised (audited) books against the client's Tally: entries to add / delete /
 //                            change, ledger closings, the finalised trial balance; ?claude=1 the file for Claude
+//   gst-year  GET ?fy        GSTR-1 month by month: books against the filed return, and each month's reason
+//   ledgers-new GET / PUT    New Ledgers: ledgers created in Tally since the desk began watching / staff's GST, RCM, TDS marks
+//   export    POST           any table as Excel or PDF (the file comes back)
+//   share     POST           any table mailed from "Audit-CA Mukul Verma" (only when staff press Send)
+//   whatsapp  POST           note that staff sent something on WhatsApp (the app only opens WhatsApp with the text)
+//   followup  GET / POST     the daily follow-up: list / prepare, mark read, send (email) or note sent on WhatsApp
+//   client-report GET / POST the report to the client for a period: queries and their status (POST: PDF / Excel / mail)
 
 type Ctx = { params: Promise<{ code: string; section: string }> };
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -56,6 +70,23 @@ const today = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10
 const prevYm = (d: string) => { const [y, m] = d.slice(0, 7).split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; };
 const json = async (req: NextRequest) => req.json().catch(() => null);
 const writes = (role: string) => role !== "viewer";
+const cellZ = z.union([z.string().max(4000), z.number(), z.null()]).optional();
+const DOC = z.object({
+  title: z.string().min(1).max(200),
+  subtitle: z.string().max(300).optional(),
+  intro: z.array(z.string().max(4000)).max(10).optional(),
+  sections: z.array(z.object({ title: z.string().max(300).optional(), note: z.string().max(1000).optional(), head: z.array(z.string().max(100)).max(30), rows: z.array(z.array(cellZ).max(30)).max(20000) })).min(1).max(20),
+});
+async function fileResponse(format: "xlsx" | "pdf", doc: ShareDoc) {
+  const name = safeFile(`${doc.title}${doc.subtitle ? " - " + doc.subtitle : ""}`);
+  const body = format === "pdf" ? sharePdf(doc) : await shareExcel(doc);
+  return new NextResponse(new Uint8Array(body), {
+    headers: {
+      "Content-Type": format === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": `attachment; filename="${name}.${format}"`,
+    },
+  });
+}
 
 export async function GET(req: NextRequest, ctx: Ctx) {
   const { code, section } = await ctx.params;
@@ -68,7 +99,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         const month = q.get("month") ?? new Date(Date.now() - 20 * 86400000).toISOString().slice(0, 7);
         const vl = (await vouchingLists(code)).filter((v) => v.from.slice(0, 7) <= month && v.to.slice(0, 7) >= month);
         const vouch = vl.length ? await vouchingOf(code, vl[0].from, vl[0].to) : null;
-        const open = issues.filter((i) => i.status !== "closed");
+        const open = issues.filter((i) => i.status !== "closed" && onVisitList(i));
         return NextResponse.json({
           who, settings: s, state: { lastPull: st.lastPull, lastPullPc: st.lastPullPc, fullDone: st.fullDone, months: st.months, log: st.log.slice(0, 20) },
           agent: await health(code, st.lastPull, st.lastPullPc),
@@ -112,7 +143,8 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       case "run":
         return NextResponse.json({ run: await lastRun(code) });
       case "issues": {
-        const issues = await issuesOf(code);
+        // GST follow-up points (2B lists, filed GSTR-1 / 3B) stay on the GST tab and in the 15-day report
+        const issues = (await issuesOf(code)).filter(onVisitList);
         const view = q.get("view") ?? "open";
         const list = view === "visit" ? visitOrder(issues) : view === "verdict" ? awaitingVerdict(issues) : view === "all" ? issues : issues.filter((i) => i.status !== "closed");
         return NextResponse.json({ issues: list, total: issues.length });
@@ -157,6 +189,28 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         const b = await loadBooks(code, date, date);
         if (!b) return bad("No books from Tally yet");
         return NextResponse.json({ prompt: LEDGER_PROMPT, file: ledgerRequest(b.masters, s, allBalances(b, date)), fileName: `ledgers-${code}-${date}.json` });
+      }
+      case "gst-year": {
+        const fy = q.get("fy") ?? "";
+        if (!/^\d{4}-04-01$/.test(fy)) return bad("Choose the year");
+        return NextResponse.json({ months: await gstr1Year(code, s, fy) });
+      }
+      case "ledgers-new": {
+        const m = await read<Masters | null>(K.masters(code), null);
+        if (!m) return NextResponse.json({ rows: [], since: null });
+        const reg = (await read<LedgerRegister | null>(K.ledgerReg(code), null)) ?? (await ledgerRegister(code, m));
+        const t = today();
+        const b = await loadBooks(code, t, t);
+        return NextResponse.json({ rows: newLedgerRows(reg, m, b ? allBalances(b, t) : undefined), since: reg.since });
+      }
+      case "followup": {
+        const list = await followUps(code);
+        return NextResponse.json({ list: list.slice(0, 30), texts: Object.fromEntries(list.slice(0, 30).map((f) => [f.id, followUpText(f, s, who.name)])), contacts: s.contacts, yesterday: yesterday() });
+      }
+      case "client-report": {
+        const from = q.get("from") ?? "", to = q.get("to") ?? "";
+        if (!ymd.safeParse(from).success || !ymd.safeParse(to).success || from > to) return bad("Choose the period");
+        return NextResponse.json({ report: clientReport(await issuesOf(code), s, from, to, who.name) });
       }
       default:
         return bad("Unknown request", 404);
@@ -267,11 +321,17 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         return NextResponse.json({ sheet });
       }
       case "gst": {
-        const p = z.object({ action: z.enum(["refresh", "rcm-close", "mail"]), month: z.string().regex(/^\d{4}-\d{2}$/).optional(), guids: z.array(z.string().max(80)).max(5000).optional(), ids: z.array(z.string().max(200)).max(2000).optional(), to: z.array(z.string().email()).max(10).optional(), note: z.string().max(1000).optional() }).safeParse(b);
+        const p = z.object({ action: z.enum(["refresh", "rcm-close", "mail", "remark"]), month: z.string().regex(/^\d{4}-\d{2}$/).optional(), guids: z.array(z.string().max(80)).max(5000).optional(), ids: z.array(z.string().max(200)).max(2000).optional(), to: z.array(z.string().email()).max(10).optional(), note: z.string().max(1000).optional(), which: z.enum(["gstr1", "gstr3b"]).optional(), text: z.string().max(8000).optional() }).safeParse(b);
         if (!p.success) return bad("Bad request");
         if (p.data.action === "refresh") {
           const r = await refresh2b(code);
+          if (p.data.month) await syncGstPoints(code, s, p.data.month).catch(() => null);
           return NextResponse.json({ ok: true, open: r.items.filter((i) => i.status === "open").length, counts: r.counts });
+        }
+        if (p.data.action === "remark") {
+          if (!p.data.month || !p.data.which || !p.data.text || p.data.text.trim().length < 5) return bad("Write the reason for the month's differences");
+          await saveRemark(code, p.data.which, p.data.month, p.data.text, who);
+          return NextResponse.json({ ok: true });
         }
         if (p.data.action === "rcm-close") {
           if (who.role === "staff") return bad("Only the reviewer or Admin", 403);
@@ -392,11 +452,58 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       }
       case "query": {
         const p = z.object({ areas: z.array(z.string()).optional(), ids: z.array(z.string()).optional() }).safeParse(b ?? {});
-        const issues = await issuesOf(code);
+        const issues = (await issuesOf(code)).filter(onVisitList);
         const text = queryList(issues, s, { areas: p.success ? p.data.areas : undefined, ids: p.success ? p.data.ids : undefined, by: who.name });
         const ids = p.success && p.data.ids?.length ? p.data.ids : [];
         if (ids.length) await actOn(code, ids, { kind: "ask", whom: s.contacts[0]?.name ?? "Accounts team", note: "Sent in the problem list" }, who);
         return NextResponse.json({ text });
+      }
+      case "export": {
+        const p = z.object({ format: z.enum(["xlsx", "pdf"]), doc: DOC }).safeParse(b);
+        if (!p.success) return bad("Nothing to export");
+        return fileResponse(p.data.format, p.data.doc as ShareDoc);
+      }
+      case "share": {
+        const p = z.object({ doc: DOC, to: z.array(z.string().email()).min(1).max(10), note: z.string().max(2000).optional(), greeting: z.string().max(100).optional(), what: z.string().max(100).optional() }).safeParse(b);
+        if (!p.success) return bad("Choose who gets the mail (a valid email)");
+        const r = await mailDoc(code, who, { doc: p.data.doc as ShareDoc, to: p.data.to, note: p.data.note, greeting: p.data.greeting, what: p.data.what });
+        if (!r.sent) return bad(r.failed[0] ?? "Not sent", 502);
+        return NextResponse.json({ ok: true, sent: r.sent, failed: r.failed });
+      }
+      case "whatsapp": {
+        const p = z.object({ to: z.string().max(100), what: z.string().max(200) }).safeParse(b);
+        if (!p.success) return bad("Bad request");
+        await logSent(code, { at: new Date().toISOString(), by: who.name, to: [p.data.to], subject: p.data.what, ids: [], what: p.data.what, via: "whatsapp" });
+        return NextResponse.json({ ok: true });
+      }
+      case "followup": {
+        const p = z.object({ action: z.enum(["make", "read", "send"]), id: z.string().max(60).optional(), day: ymd.optional(), via: z.enum(["email", "whatsapp"]).optional(), to: z.array(z.string().max(100)).max(10).optional() }).safeParse(b);
+        if (!p.success) return bad("Bad request");
+        try {
+          if (p.data.action === "make") return NextResponse.json({ followup: await makeFollowUp(code, p.data.day ?? yesterday()) });
+          if (!p.data.id) return bad("Which follow-up?");
+          if (p.data.action === "read") return NextResponse.json({ followup: await markRead(code, p.data.id, who) });
+          if (p.data.via === "email" && (p.data.to ?? []).some((t) => !z.string().email().safeParse(t).success)) return bad("Choose valid email addresses");
+          return NextResponse.json({ ok: true, ...(await sendFollowUp(code, p.data.id, who, p.data.via ?? "email", p.data.to ?? [])) });
+        } catch (e) {
+          return bad((e as Error).message, 409);
+        }
+      }
+      case "client-report": {
+        const p = z.object({ from: ymd, to: ymd, format: z.enum(["xlsx", "pdf"]).optional(), mail: z.object({ to: z.array(z.string().email()).min(1).max(10), note: z.string().max(2000).optional() }).optional() }).safeParse(b);
+        if (!p.success || p.data.from > p.data.to) return bad("Choose the period");
+        const r = clientReport(await issuesOf(code), s, p.data.from, p.data.to, who.name);
+        const doc = clientReportDoc(r);
+        if (p.data.format) return fileResponse(p.data.format, doc);
+        if (!p.data.mail) return NextResponse.json({ report: r });
+        const sent = await mailDoc(code, who, {
+          doc, to: p.data.mail.to, note: p.data.mail.note, what: "Internal audit report",
+          greeting: s.contacts.find((c) => c.email && p.data.mail!.to.includes(c.email))?.name,
+          intro: `Please find attached our internal audit report for ${s.name} for the period ${p.data.from} to ${p.data.to}: ${r.totals.found} point(s) identified, ${r.totals.corrected} corrected and ${r.totals.pending} pending as on ${p.data.to}. The summary is given below.`,
+          attach: ["pdf", "xlsx"],
+        });
+        if (!sent.sent) return bad(sent.failed[0] ?? "Not sent", 502);
+        return NextResponse.json({ ok: true, sent: sent.sent, failed: sent.failed });
       }
       default:
         return bad("Unknown request", 404);
@@ -447,6 +554,22 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
         if (e.kind === "marg") await onMargFile(code, e).catch(() => null); // back-dated changes since the last Marg file
         if (e.kind === "gstr2b") await refresh2b(code).catch(() => null);
         return NextResponse.json({ file: e });
+      }
+      case "ledgers-new": {
+        const mark = z.enum(["yes", "no", "check", ""]);
+        const p = z.object({ name: z.string().min(1).max(300), gst: mark.optional(), rcm: mark.optional(), tds: z.string().max(40).optional(), note: z.string().max(500).optional() }).safeParse(b);
+        if (!p.success) return bad("Bad request");
+        const k = normName(p.data.name);
+        let ok = false;
+        await update<LedgerRegister | null>(K.ledgerReg(code), () => null, (reg) => {
+          if (!reg?.ledgers[k]) return reg;
+          ok = true;
+          const { name: _n, ...marks } = p.data;
+          void _n;
+          return { ...reg, ledgers: { ...reg.ledgers, [k]: { ...reg.ledgers[k], ...marks, by: who.name, at: new Date().toISOString() } } };
+        });
+        if (!ok) return bad("No such ledger", 404);
+        return NextResponse.json({ ok: true });
       }
       default:
         return bad("Unknown request", 404);

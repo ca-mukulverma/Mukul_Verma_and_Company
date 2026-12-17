@@ -7,6 +7,7 @@ import { r2Configured, writeJson } from "@/lib/r2";
 import { lastSeen } from "@/lib/desk";
 import { defaultSettings, SOP_CLIENTS, withDefaults } from "@/lib/audit/settings";
 import { accessKey, auditClients, bad, issuesOf, K, settingsOf, syncState, update } from "@/lib/audit/server";
+import { onVisitList } from "@/lib/audit/categories";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +27,7 @@ export async function GET() {
   const rows = await Promise.all(
     mine.map(async (c) => {
       const [s, st, issues] = await Promise.all([settingsOf(c.code), syncState(c.code), issuesOf(c.code)]);
-      const open = issues.filter((i) => i.status !== "closed");
+      const open = issues.filter((i) => i.status !== "closed" && onVisitList(i));
       return {
         code: c.code, name: s?.name ?? c.name, kind: s?.kind, staff: s?.staff?.name ?? null, level: admin ? "admin" : desks[accessKey(c.code)],
         open: open.length, high: open.filter((i) => i.severity === "high").length, awaiting: open.filter((i) => i.status === "not_done" && !i.reasonVerdict).length,

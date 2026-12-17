@@ -24,7 +24,7 @@ interface Row {
   agentSeen: string | null;
 }
 
-// Audit Desk: internal-audit clients (docs/AUDIT_DESK.md). Only MVC staff see it; the client sees nothing here.
+// Internal Audit: internal-audit clients (docs/AUDIT_DESK.md). Only MVC staff see it; the client sees nothing here.
 export default function AuditPage() {
   const [data, setData] = useState<{ clients: Row[]; notSetUp: { code: string; name: string }[]; admin: boolean } | null>(null);
   const load = useCallback(() => {
@@ -51,8 +51,8 @@ export default function AuditPage() {
       <div className="flex items-center gap-3">
         <ShieldCheck className="h-6 w-6" />
         <div>
-          <h1 className="text-2xl font-semibold">Audit Desk</h1>
-          <p className="text-sm text-muted-foreground">Internal audit of clients: weekly visit list, cash vouching, and checks on the books the agent brings from Tally. Internal to MVC.</p>
+          <h1 className="text-2xl font-semibold">Internal Audit</h1>
+          <p className="text-sm text-muted-foreground">Internal audit of clients: queries to clear, cash bill checking, GST reconciliation and checks on the books the agent brings from Tally. Nothing goes to the client unless staff press Send.</p>
         </div>
       </div>
       {!data ? (
