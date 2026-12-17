@@ -45,3 +45,50 @@ Status: collecting points only. Nothing has been built yet.
 - Match the GSTR-1 working from books against the **GSTR-1 actually filed**, month by month.
 - Show the differences. Staff must find out the reason and record a remark for **every month** that has a difference.
 - The remark should ideally list the bill-wise differences, but a plain comment is allowed. Show staff a prompt or warning asking them to put the bill-wise differences in the remark.
+
+## 9. Send and download from every tab
+- Every tab (Debtors and all the others) needs buttons to:
+  - **Email** the party.
+  - **Download** as Excel and as PDF.
+  - **Share on WhatsApp** when needed.
+- ⚠ This changes an earlier design decision. The code currently says "nothing ever goes to the client, everything is internal to MVC" (`src/lib/audit/notify.ts`, decision 16).
+
+## 10. Dr / Cr everywhere
+- Show every opening and closing balance as **Dr / Cr**, not as plus / minus figures.
+
+## 11. New ledgers tab
+- One tab listing **every new ledger created in Tally**, under any group.
+- Purpose: check whether GST, RCM, TDS and similar apply to each new ledger.
+- Build on the existing ledger snapshot comparison ("New ledger since the last audit").
+
+## 12. Explain plus and minus
+- In any tab that still uses plus and minus figures, say at the top what minus means and what plus means.
+
+## 13. Move Purchase register vs GSTR-2B
+- Move it from Workings into the **GST** section as its own tab, with proper difference columns, so all GST work happens in one place.
+
+## 14. TDS working
+- The user thinks the current TDS working is picking up wrong figures. An explanation of how it works today was given in chat.
+- **Do not change the TDS working yet.** The user will set up the right method first.
+
+## 15. Two companies, ledger by ledger: drill-down
+- When a ledger pair shows a difference, clicking it should open an entry-wise summary:
+  - entries to **add to / remove from our ledger**;
+  - entries to **add to / remove from Rudra's ledger**.
+- Goal: action can be taken on each ledger and it can be corrected.
+
+## 16. Explain sections
+- Explain what "Ledgers that do not agree with Tally" means (done in chat).
+- Every working section should carry a short description of what it does.
+
+## 17. Professional report format
+- Use a clean, professional format for creating and sending reports.
+- The report lists the queries found. Any query **corrected by the report date is marked as corrected**.
+
+## 18. Questions answered in chat
+- What the ledger snapshot is for, and what "Ledger review with Claude" does.
+
+## 19. Daily follow-up of the previous day's work (new feature)
+- Each day the app checks the **previous day's entries** and lists what needs correcting (suspense entries, other issues).
+- The list goes to the **client's staff** by email or WhatsApp, asking them to fix it.
+- The next day the app checks whether those items were fixed. Anything still open is included again, **escalated**.
