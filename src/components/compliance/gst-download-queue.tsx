@@ -227,6 +227,9 @@ interface Queue {
   openInstall: () => void;
   // Called with the client whose files were saved
   onSaved: (handler: (clientId: string) => void) => () => void;
+  // Return files of a client saved to its Compliance documents by GSTIN and
+  // period, as files from the portal are (uploaded on another page: GSTR 9)
+  saveClientFiles: (party: ClientRef[], files: File[]) => Promise<PortalSaved[]>;
 }
 
 const QueueContext = createContext<Queue | null>(null);
@@ -562,7 +565,22 @@ export function GstDownloadProvider({ workTypes, children }: { workTypes: WorkTy
   }, []);
 
   const value = useMemo<Queue>(
-    () => ({ version, latest, mixed, run, jobs, collect, enqueue, openInstall: () => setInstalling(true), onSaved }),
+    () => ({
+      version,
+      latest,
+      mixed,
+      run,
+      jobs,
+      collect,
+      enqueue,
+      openInstall: () => setInstalling(true),
+      onSaved,
+      saveClientFiles: async (party: ClientRef[], files: File[]) => {
+        const saved = await saveFilesHeadless(files, party, workTypesRef.current);
+        if (saved.some((x) => x.ok)) for (const c of party) notifySaved(c.id);
+        return saved;
+      },
+    }),
     // enqueue only reads refs and stable setters
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [version, latest, mixed, run, jobs, collect, onSaved]
