@@ -7,6 +7,7 @@ import { categoryOf, onVisitList } from "./categories";
 import { dmy } from "./clientreport";
 import type { ShareDoc } from "./share-text";
 import { isOpen, newId } from "./issues";
+import type { Touched } from "./sync";
 import type { AuditSettings, Issue } from "./types";
 
 export interface FollowItem {
@@ -24,7 +25,7 @@ export interface FollowItem {
 
 export interface FollowUp {
   id: string;
-  day: string; // the day whose entries were checked (yesterday)
+  day: string; // the day whose entries were checked (yesterday): vouchers dated, entered or changed that day
   made: string; // ISO
   items: FollowItem[]; // new points of that day
   pending: FollowItem[]; // sent before and still not done
@@ -40,12 +41,19 @@ const item = (i: Issue, times = 0, firstSent?: string): FollowItem => ({
   id: i.id, kind: categoryOf(i), title: i.title, detail: i.detail, date: i.date, voucher: i.voucher, party: i.party, amount: i.amount, times, firstSent,
 });
 
+/** A point is on one of these vouchers: its key carries the voucher's GUID, or its voucher number and date match. */
+export function onVouchers(i: Pick<Issue, "key" | "voucher" | "date">, vs: Touched[]): boolean {
+  return vs.some((v) => i.key.includes(v.guid) || (!!i.voucher && i.voucher === v.number && i.date === v.date));
+}
+
 /**
- * The follow-up for `day`: open points dated that day or found that day (entries made that day, even back-dated),
- * plus what earlier messages asked that is still open (asked once more); what they asked that is corrected now is
+ * The follow-up for `day` (made the next morning: on the 17th, the 16th's): only open points on vouchers dated that
+ * day, or on vouchers entered or changed in Tally that day whatever their date (`touched`: from the pulls of that
+ * day). Without the day list (books from before it was kept) points found that day stand in for the changed ones.
+ * Plus what earlier messages asked that is still open (asked once more); what they asked that is corrected now is
  * listed as done. GST follow-up points stay with the GST tab.
  */
-export function prepareFollowUp(issues: Issue[], earlier: FollowUp[], day: string, now = new Date()): FollowUp {
+export function prepareFollowUp(issues: Issue[], earlier: FollowUp[], day: string, now = new Date(), touched?: Touched[]): FollowUp {
   const open = issues.filter((i) => isOpen(i) && onVisitList(i));
   const byId = new Map(issues.map((i) => [i.id, i]));
   // every point ever sent, with how often and since when
@@ -69,7 +77,8 @@ export function prepareFollowUp(issues: Issue[], earlier: FollowUp[], day: strin
       done.push({ title: i.title, voucher: i.voucher, on: closed ? ist(closed.at) : day });
     }
   }
-  const items = open.filter((i) => !sent.has(i.id) && (i.date === day || ist(i.firstFound) === day)).map((i) => item(i));
+  const ofDay = (i: Issue) => i.date === day || (touched ? onVouchers(i, touched) : ist(i.firstFound) === day);
+  const items = open.filter((i) => !sent.has(i.id) && ofDay(i)).map((i) => item(i));
   const order = (a: FollowItem, b: FollowItem) => a.kind.localeCompare(b.kind) || (a.date ?? "").localeCompare(b.date ?? "");
   return { id: newId("f"), day, made: now.toISOString(), items: items.sort(order), pending: pending.sort((a, b) => b.times - a.times || order(a, b)), done, status: "draft" };
 }
@@ -84,7 +93,7 @@ const line = (x: FollowItem) => [x.title, x.date && dmy(x.date), x.voucher && `V
 /** The WhatsApp message (plain text). */
 export function followUpText(f: FollowUp, s: Pick<AuditSettings, "name" | "contacts">, by: string): string {
   const to = s.contacts[0]?.name ?? "Accounts team";
-  const out = [`${to} ji, namaste.`, `${s.name}: internal audit follow-up of the entries of ${dmy(f.day)}.`, ""];
+  const out = [`${to} ji, namaste.`, `${s.name}: internal audit follow-up of the entries dated or changed on ${dmy(f.day)}.`, ""];
   if (f.items.length) {
     out.push(`*Points to correct (${f.items.length})*`);
     f.items.forEach((x, n) => out.push(`${n + 1}. ${line(x)}${x.detail ? `\n   ${x.detail}` : ""}`));
@@ -107,7 +116,7 @@ export function followUpDoc(f: FollowUp, s: Pick<AuditSettings, "name">): ShareD
   const rows = (xs: FollowItem[]) => xs.map((x, n) => [n + 1, x.kind, x.detail ? `${x.title}: ${x.detail}` : x.title, dmy(x.date ?? ""), x.voucher ?? "", x.party ?? "", x.amount === undefined ? "" : `Rs. ${x.amount.toLocaleString("en-IN")}`]);
   return {
     title: "Daily follow-up",
-    subtitle: `${s.name} · entries of ${dmy(f.day)}`,
+    subtitle: `${s.name} · entries dated or changed on ${dmy(f.day)}`,
     sections: [
       ...(f.items.length ? [{ title: `Points to correct (${f.items.length})`, head, rows: rows(f.items) }] : []),
       ...(f.pending.length ? [{ title: `NOT DONE YET – asked again (${f.pending.length})`, note: "These were sent before and are still not done.", head: [...head, "Asked", "Since"], rows: f.pending.map((x, n) => [n + 1, ...rows([x])[0].slice(1), `${x.times} time(s)`, dmy(x.firstSent ?? "")]) }] : []),

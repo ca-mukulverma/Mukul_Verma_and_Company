@@ -112,6 +112,12 @@ test("sync: same voucher from two PCs once, edits replace, date moves, sweep dro
   assert.equal(m.find((x) => x.guid === "b").lines[1].amount, 250);
   m = SY.mergeMonth(m, [v("b", "2026-11-03", 8, 999)], undefined, "T4", true);
   assert.equal(m.find((x) => x.guid === "b").lines[1].amount, 250, "an older copy never replaces a newer one");
+  const ch = [];
+  SY.mergeMonth(m, [v("b", "2026-11-03", 9, 250), v("c", "2026-11-04", 12), v("d", "2026-11-05", 13)], undefined, "T5", true, ch);
+  assert.deepEqual(ch.map((x) => x.guid), ["c", "d"], "the same copy again is not a change; an edit and a new voucher are");
+  let st = SY.noteTouched(SY.emptyState(), "2026-12-16", ch);
+  st = SY.noteTouched(st, "2026-12-16", ch);
+  assert.equal(st.touched["2026-12-16"].length, 2, "one entry per voucher a day");
   const plan = SY.planMerge({ a: "2026-11", b: "2026-11" }, [v("a", "2026-12-01", 10)]);
   assert.deepEqual([...plan.add.keys()], ["2026-12"]);
   assert.deepEqual([...plan.remove.get("2026-11")], ["a"]);

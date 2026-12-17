@@ -95,7 +95,10 @@ URL hashes (`#issues`, `#gst` …) are unchanged.
 
 **Daily follow-up** (`followup.ts`, `followup-desk.ts`; card at the top of Queries to Clear)
 - Every morning (daily job step `audit-daily-followups`) the desk lists the open queries of the previous day's
-  entries (dated that day, or found that day) for the client's staff. Staff are notified it is ready.
+  entries for the client's staff: on the 17th, only queries on vouchers dated the 16th, or on vouchers entered or
+  changed in Tally on the 16th whatever their date (back-dated entries, edits of old vouchers). Which vouchers were
+  entered or changed on a day comes from that day's pulls (`SyncState.touched`, last 14 days; Tally's AlterID). For
+  days before that list was kept, queries found that day stand in. Staff are notified it is ready.
 - Staff must open it and press **I have read and checked this list**; only then the **Send by email** / **Send on
   WhatsApp** buttons appear. Nothing goes by itself.
 - Next day, what was sent and is still open comes again under **NOT DONE YET – asked again**, with how many times
