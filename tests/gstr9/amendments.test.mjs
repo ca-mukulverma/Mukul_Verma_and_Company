@@ -168,3 +168,31 @@ test("a detail read before amendments were kept: every amendment in 4K / 4L, rea
   assert.equal(values.get("4K").value.central, 2532.4);
   assert.equal(values.get("4L").value.taxable, 0);
 });
+
+test("against the books, GSTR-1 and 3B are taken less earlier years' amendments", () => {
+  const { periods, y } = returns();
+  const { detail: g1 } = D.buildGstr1Detail(2025, [jsonFile("2025-04"), jsonFile("2025-05")]);
+  const detail = { gstr1: g1, gstr2b: D.buildGstr2bDetail(2025, []).detail };
+  // Books: the year's own sales only (May's invoice, April's as amended)
+  const state = W.readState({ books: { "2025-04": { sales: h(12000, 1080) }, "2025-05": { sales: h(373096.42, 31429.78) } } });
+  const split = W.amendSplit(y, detail);
+  assert.deepEqual(Object.keys(split.earlierByPeriod), ["2025-05"]);
+  const [sales] = W.comparisons(periods, state, split.earlierByPeriod);
+  const byKey = Object.fromEntries(sales.lines.map((l) => [l.key, l]));
+  assert.deepEqual(round(byKey.g1_prev_amend.total), earlier);
+  // GSTR-1 vs 3B as filed: nil; against the books: nil once taken out
+  assert.deepEqual(round(byKey.g1_g3.total), Z);
+  assert.deepEqual(round(byKey.g1_books.total), Z);
+  assert.deepEqual(round(byKey.g3_books.total), Z);
+  // Without the split, the amendment shows as a difference with the books
+  const [plain] = W.comparisons(periods, state);
+  assert.deepEqual(round(plain.lines.find((l) => l.key === "g1_books").total), earlier);
+
+  // The GSTR 9 working: returns less the earlier years' amendments = books
+  const values = W.gstr9Values(y, Z, state, detail);
+  const books = W.booksYear(state, ["2025-04", "2025-05"]);
+  const { sections } = W.baseWorkingFull(values, y, books, state, detail);
+  const out = Object.fromEntries(sections[0].lines.map((l) => [l.key, l]));
+  assert.deepEqual(round(out.oPrevAmend.h), earlier);
+  assert.deepEqual(round(out.oDiff.h), Z);
+});
