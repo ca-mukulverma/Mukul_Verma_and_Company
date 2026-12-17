@@ -36,7 +36,7 @@ import { runChecks, type RunResult } from "./run";
 import { withDefaults } from "./settings";
 import { readJsonFile, readSheets } from "./sheets";
 import { complianceDocs, newestByMonth, readCDoc } from "./compliance-src";
-import { emptyState, logPull, mergeMonth, planMerge, sweepMonth, type GuidIndex, type SyncState } from "./sync";
+import { emptyState, istDay, logPull, mergeMonth, noteTouched, planMerge, sweepMonth, type GuidIndex, type SyncState } from "./sync";
 import type { Area, AuditSettings, Books, CashCount, Issue, Masters, Visit, Voucher, VouchList } from "./types";
 
 export const P = (code: string) => `audit/${code}/`;
@@ -203,14 +203,19 @@ export async function storeVouchers(code: string, vouchers: Voucher[], pc: strin
   const { add, remove } = planMerge(index, vouchers);
   const months = new Set([...add.keys(), ...remove.keys()]);
   const counts: Record<string, number> = {};
-  for (const ym of months) counts[ym] = await writeMonthGz(code, ym, (cur) => mergeMonth(cur, add.get(ym) ?? [], remove.get(ym), now, fullDone));
+  const changed: Voucher[] = [];
+  for (const ym of months) {
+    const mine: Voucher[] = []; // the callback can run again on a retry: keep only the last run's list
+    counts[ym] = await writeMonthGz(code, ym, (cur) => { mine.length = 0; return mergeMonth(cur, add.get(ym) ?? [], remove.get(ym), now, fullDone, mine); });
+    changed.push(...mine);
+  }
   await update<GuidIndex>(K.index(code), () => ({}), (ix) => {
     for (const v of vouchers) ix[v.guid] = v.date.slice(0, 7);
     return ix;
   });
   const maxAlter = vouchers.reduce((m, v) => Math.max(m, v.alterId || 0), 0);
   await update<SyncState>(K.state(code), emptyState, (s) =>
-    logPull({ ...s, lastAlterId: Math.max(s.lastAlterId, maxAlter), altVchId: opts.altVchId ?? s.altVchId, months: { ...s.months, ...counts }, lastPull: now, lastPullPc: pc }, { at: now, pc, kind: opts.full ? "full" : "changes", count: vouchers.length }));
+    logPull({ ...noteTouched(s, istDay(now), changed), lastAlterId: Math.max(s.lastAlterId, maxAlter), altVchId: opts.altVchId ?? s.altVchId, months: { ...s.months, ...counts }, lastPull: now, lastPullPc: pc }, { at: now, pc, kind: opts.full ? "full" : "changes", count: vouchers.length }));
   return { months: [...months], stored: vouchers.length };
 }
 

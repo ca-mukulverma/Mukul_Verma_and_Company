@@ -70,11 +70,11 @@ export function FollowUpCard({ code, o }: { code: string; o: Overview }) {
           </div>
         </div>
         <Hint>
-          Every morning the app checks the previous day&apos;s entries and lists what needs correcting (suspense, cash, bank, tax on bills …). Read it first; then send it by email or WhatsApp. The next day, what is still not done is sent again marked <b>NOT DONE YET</b>, with how many times it was asked. Nothing is sent by itself.
+          Every morning the app checks the previous day&apos;s entries (today the 17th: vouchers dated the 16th, or entered or changed in Tally on the 16th, even if dated earlier) and lists what needs correcting (suspense, cash, bank, tax on bills …). Read it first; then send it by email or WhatsApp. The next day, what is still not done is sent again marked <b>NOT DONE YET</b>, with how many times it was asked. Nothing is sent by itself.
         </Hint>
         {f && (
           <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-            <Badge variant="outline">Entries of {day(f.day)}</Badge>
+            <Badge variant="outline">Entries dated or changed on {day(f.day)}</Badge>
             <Badge variant="secondary">{f.items.length} new</Badge>
             {f.pending.length > 0 && <Badge variant="destructive">{f.pending.length} not done yet</Badge>}
             {f.done.length > 0 && <Badge className="bg-emerald-600">{f.done.length} done since last</Badge>}

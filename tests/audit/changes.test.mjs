@@ -82,6 +82,20 @@ test("daily follow-up: new points of the day; sent and still open comes again wi
   assert.match(FU.followUpText(again, settings, "Staff"), /NOT DONE YET/);
 });
 
+test("daily follow-up: only vouchers dated that day or entered / changed that day", () => {
+  const dated = issue("d", "cash_negative", "Cash paid over limit", { date: "2026-12-16", firstFound: "2026-12-17T05:00:00Z", voucher: "12" });
+  const edited = issue("e", "bank_suspense", "Bank entry in suspense", { key: "bank:suspense:G-OLD", date: "2026-11-03", firstFound: "2026-12-16T09:00:00Z", voucher: "7" });
+  const backDated = issue("b", "cash_negative", "Cash paid over limit", { key: "cash:x:G-NEW", date: "2026-12-02", firstFound: "2026-12-17T04:00:00Z", voucher: "40" });
+  const byNumber = issue("n", "cash_negative", "Cash paid over limit", { date: "2026-12-10", firstFound: "2026-12-17T04:00:00Z", voucher: "55" });
+  const foundOnly = issue("f", "cash_negative", "Cash paid over limit", { date: "2026-10-01", firstFound: "2026-12-16T09:00:00Z", voucher: "3" });
+  const touched = [{ guid: "G-NEW", number: "40", date: "2026-12-02" }, { guid: "G-X", number: "55", date: "2026-12-10" }];
+  const f = FU.prepareFollowUp([dated, edited, backDated, byNumber, foundOnly], [], "2026-12-16", new Date(), touched);
+  assert.deepEqual(f.items.map((x) => x.id).sort(), ["b", "d", "n"], "found on the 16th alone, on an old voucher not changed then, is left out");
+  assert.match(FU.followUpText(f, settings, "Staff"), /entries dated or changed on/);
+  const none = FU.prepareFollowUp([edited, foundOnly], [], "2026-12-16", new Date(), []);
+  assert.equal(none.items.length, 0, "a day with no changes in Tally: only vouchers dated that day");
+});
+
 test("client report: corrected by the report date is marked with the date; pending with the reason", () => {
   const a = issue("a", "cash_negative", "Cash balance negative", { status: "closed", events: [{ at: "2026-12-02T05:00:00Z", by: "Desk", what: "found" }, { at: "2026-12-10T06:00:00Z", by: "Desk", what: "closed", note: "No longer found: cleared in the data" }], firstFound: "2026-12-02T05:00:00Z" });
   const b = issue("b", "bank_to_suspense", "Bank entry put to Suspense", { status: "not_done", events: [{ at: "2026-12-02T05:00:00Z", by: "Desk", what: "found" }, { at: "2026-12-05T06:00:00Z", by: "Ravi", what: "not done", note: "party not known yet" }], firstFound: "2026-12-02T05:00:00Z" });
