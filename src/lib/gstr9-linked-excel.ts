@@ -219,6 +219,7 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
   const sourceRef = (s: BaseSource, head: (typeof HEADS)[number]): string | null => {
     if (!s.h) return null;
     const hi = HEADS.indexOf(head) + 2;
+    if (s.origin.kind === "value") return String(s.h[head]);
     if (s.origin.kind === "returns") return `${quote(RETURNS)}!${colLetter(hi)}${returnTotals.get(s.origin.key)}`;
     if (s.origin.kind === "books") return s.origin.key === "exempt" && head !== "taxable" ? null : `${quote(BOOKS)}!${colLetter(hi)}${bookTotals.get(s.origin.key)}`;
     if (s.origin.kind !== "r9" && s.origin.kind !== "prev") return null;
@@ -400,7 +401,11 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
   const changeRows = (list: ChangeLine[]) =>
     list.map((l) => {
       const tax = (h: Heads | null) => (h ? h.igst + h.cgst + h.sgst + h.cess : 0);
-      return [SEC[l.sec] ?? l.sec, l.gstin ?? "", l.num ?? "", day(l.date), l.filed ? monthLabel(l.filed) : "removed", l.was?.taxable ?? 0, tax(l.was), l.now?.taxable ?? 0, l.change.taxable, l.change.igst, l.change.cgst, l.change.sgst, l.change.cess];
+      // An amendment of a document whose return isn't read: its change is
+      // only in the GSTR-1 PDF (left blank here)
+      const change = l.change ? [l.change.taxable, l.change.igst, l.change.cgst, l.change.sgst, l.change.cess] : ["", "", "", "", ""];
+      const filed = l.filed ? `${monthLabel(l.filed)}${l.amended ? " (amended)" : ""}` : "removed";
+      return [SEC[l.sec] ?? l.sec, l.gstin ?? "", l.num ?? "", day(l.date), filed, l.was?.taxable ?? 0, tax(l.was), l.now?.taxable ?? 0, ...change];
     });
   const next1 = input.detail?.gstr1.nextYear.lines ?? [];
   if (next1.length) {

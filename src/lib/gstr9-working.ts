@@ -1,6 +1,7 @@
 import { addHeads, addPayments, Gstr2bRead, Gstr3bRead, Heads, isNil, Payment3b, paymentUsable, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
 import { buildPeriod, DocRead, monthLabel, PeriodResult, RowKey, sumRows } from "@/lib/gst-read/working";
 import { bookRatesOf, claimedTotal, gstr1Rates, YEAR_KEY, type BookRates, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
+import type { AmendLine } from "@/lib/gst-read/detail";
 import { addRateTables, RateTable, rateTableTotal, ROUND_OFF } from "@/lib/gstr9-rates";
 
 // The GSTR-9 working (docs/GSTR9.md §7–§8): month-wise returns vs books, and
@@ -338,6 +339,10 @@ export interface YearReturns {
   // Periods whose GSTR-3B / GSTR-2B is not saved
   missing3b: string[];
   missing2b: string[];
+  // Each period's amendments as per the GSTR-1 / 1A PDFs (net differential),
+  // and the months whose GSTR-1 PDF is saved: split by the year of the
+  // documents amended in amendSplit
+  amendments?: { start: string; months: string[]; pdf: Heads; pdfMonths: string[] }[];
 }
 
 export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearReturns {
@@ -377,7 +382,90 @@ export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearRetur
     missingPaid: withPeriod.filter((x) => !paymentUsable(x.read)).map((x) => x.start),
     missing3b: periods.filter((p) => !p.files.some((f) => f.kind === "GSTR3B_PDF" && f.docId)).map((p) => p.start),
     missing2b: periods.filter((p) => p.files.some((f) => f.kind === "GSTR2B_JSON" && !f.docId)).map((p) => p.start),
+    amendments: periods.map((p) => ({
+      start: p.start,
+      months: p.months,
+      pdf: addHeads(p.rows.g1_amend, p.rows.a_amend),
+      pdfMonths: p.files.filter((f) => f.kind === "GSTR1_PDF" && f.state === "ok").map((f) => f.month),
+    })),
   };
+}
+
+// ── Amendments by the year of the document amended ──
+// An amendment belongs to the year of the invoice or note it amends: this
+// year's go to 4K / 4L; an earlier year's stay out of table 4 (they are that
+// year's GSTR-9 tables 10 / 11), as the portal fills it. The GSTR-1 PDF gives
+// only a period's net differential; the JSONs give each document amended,
+// with the original's date, and the change where the original's return is
+// read (always for this year's documents). So: this year's = the change of
+// this year's documents; earlier years' = the PDF less that.
+
+export interface AmendSplit {
+  // To 4K (+) / 4L (−), by head
+  thisYear: Heads;
+  // Earlier years' documents: paid through this year's GSTR-3B (table 9),
+  // not in table 4
+  earlier: Heads;
+  // The earlier years' documents amended
+  earlierLines: AmendLine[];
+  // Periods not split (all kept in 4K / 4L), and why
+  unsplit: { start: string; why: string }[];
+  // Periods with earlier years' amendments but no GSTR-1 PDF: their change
+  // (and so table 9's gap) isn't known
+  noPdf: string[];
+  // The JSONs were read before amendments were kept: read them again
+  readAgain: boolean;
+}
+
+const fyOfDate = (iso: string) => (Number(iso.slice(5, 7)) >= 4 ? Number(iso.slice(0, 4)) : Number(iso.slice(0, 4)) - 1);
+
+export function amendSplit(y: YearReturns, detail: JobDetail | null): AmendSplit {
+  const out: AmendSplit = { thisYear: { ...ZERO }, earlier: { ...ZERO }, earlierLines: [], unsplit: [], noPdf: [], readAgain: false };
+  const list = y.amendments ?? [];
+  if (!list.length) {
+    // A year read before the periods' amendments were kept: as before
+    out.thisYear = addHeads(y.rows.g1_amend, y.rows.a_amend);
+    return out;
+  }
+  const fy = Number(list[0].start.slice(0, 4));
+  const all = detail?.gstr1.amendments;
+  for (const p of list) {
+    const lines = (all ?? []).filter((l) => p.months.includes(l.filed));
+    const hasPdf = !isNil(p.pdf, 0.01);
+    if (!detail || !all) {
+      // Not read invoice by invoice (or read before amendments were kept)
+      out.thisYear = addHeads(out.thisYear, p.pdf);
+      if (detail && hasPdf) out.readAgain = true;
+      continue;
+    }
+    if (!lines.length) {
+      if (hasPdf && !p.months.some((m) => detail.gstr1.monthsRead.includes(m))) out.unsplit.push({ start: p.start, why: "GSTR-1 JSON not saved" });
+      out.thisYear = addHeads(out.thisYear, p.pdf);
+      continue;
+    }
+    const mine = lines.filter((l) => fyOfDate(l.date) >= fy);
+    const before = lines.filter((l) => fyOfDate(l.date) < fy);
+    const known = mine.every((l) => l.change);
+    const mineH = addHeads(...mine.map((l) => l.change ?? ZERO));
+    const pdfOk = [...new Set(lines.map((l) => l.filed))].every((m) => p.pdfMonths.includes(m));
+    if (!before.length) {
+      // This year's only: the PDF as filed; without it, the JSONs' change
+      out.thisYear = addHeads(out.thisYear, pdfOk || !known ? p.pdf : mineH);
+      continue;
+    }
+    out.earlierLines.push(...before);
+    if (!known) {
+      out.thisYear = addHeads(out.thisYear, p.pdf);
+      out.unsplit.push({ start: p.start, why: "the GSTR-1 JSON of a month whose invoices were amended is not saved" });
+    } else if (!pdfOk) {
+      out.thisYear = addHeads(out.thisYear, mineH);
+      out.noPdf.push(p.start);
+    } else {
+      out.thisYear = addHeads(out.thisYear, mineH);
+      out.earlier = addHeads(out.earlier, subHeads(p.pdf, mineH));
+    }
+  }
+  return out;
 }
 
 // 2B figures for the year, whatever the periods' completeness (8A)
@@ -458,8 +546,15 @@ export const GSTR9_TABLES: Table9[] = [
       { code: "4H", label: "Sub-total (A to G1 above)", cols: TV, kind: "formula", calc: (c) => sumOf(c, TV, ["4A", "4B", "4C", "4D", "4E", "4F", "4G", "4G1"]) },
       { code: "4I", label: "Credit Notes issued in respect of transactions specified in (B) to (E) above (-)", cols: TV, kind: "auto", calc: (c) => toValues(addHeads(c.y.rows.g1_cn, c.y.rows.a_cn)) },
       { code: "4J", label: "Debit Notes issued in respect of transactions specified in (B) to (E) above (+)", cols: TV, kind: "auto", calc: (c) => toValues(addHeads(c.y.rows.g1_dn, c.y.rows.a_dn)) },
-      { code: "4K", label: "Supplies / tax declared through Amendments (+)", cols: TV, kind: "auto", calc: (c) => toValues(positivePart(addHeads(c.y.rows.g1_amend, c.y.rows.a_amend))), hint: "Net effect of amendments by head, from the GSTR-1 / 1A PDFs" },
-      { code: "4L", label: "Supplies / tax reduced through Amendments (-)", cols: TV, kind: "auto", calc: (c) => toValues(negativePart(addHeads(c.y.rows.g1_amend, c.y.rows.a_amend))) },
+      {
+        code: "4K",
+        label: "Supplies / tax declared through Amendments (+)",
+        cols: TV,
+        kind: "auto",
+        calc: (c) => toValues(positivePart(amendSplit(c.y, c.detail).thisYear)),
+        hint: "Amendments of this year's documents, net by head (GSTR-1 / 1A PDFs, split by the JSONs). Earlier years' invoices amended this year are kept out: they go to that year's GSTR-9 tables 10 / 11",
+      },
+      { code: "4L", label: "Supplies / tax reduced through Amendments (-)", cols: TV, kind: "auto", calc: (c) => toValues(negativePart(amendSplit(c.y, c.detail).thisYear)) },
       { code: "4M", label: "Sub-total (I to L above)", cols: TV, kind: "formula", calc: (c) => combine([-1, 1, 1, -1], [c.get("4I"), c.get("4J"), c.get("4K"), c.get("4L")], TV) },
       { code: "4N", label: "Supplies and advances on which tax is to be paid (H + M) above", cols: TV, kind: "formula", calc: (c) => sumOf(c, TV, ["4H", "4M"]) },
     ],
@@ -742,6 +837,7 @@ export function gstr9Checks(
       if (missing.length) checks.push({ level: "warn", text: `GSTR-1 JSON not saved for ${missing.map((n) => label(n.key)).join(", ")}: rate-wise and HSN are incomplete` });
       if (d.gstr1.later.length) checks.push({ level: "warn", text: `${d.gstr1.later.length} document(s) in this year's GSTR-1 are dated after the year: check their dates` });
     }
+    checks.push(...amendChecks(amendSplit(y, d), label));
     const differs = more.rates.filter((p) => p.sameButDiffers !== null);
     if (differs.length) checks.push({ level: "warn", text: `Books "same as GSTR-1" but the totals differ (${differs.map((p) => label(p.period)).join(", ")}): type those periods by rate` });
     const noAdd = more.rates.filter((p) => p.ratesDontAdd !== null);
@@ -783,6 +879,11 @@ export function gstr9Checks(
       const ours6a = itcFrom3b(y);
       if (sys.rows["6A"] && Math.abs(taxOf(sys.rows["6A"]) - taxOf(ours6a)) >= 1) checks.push({ level: "warn", text: `6A on the portal ${rupees(taxOf(sys.rows["6A"]))} is not the GSTR-3Bs' 4A ${rupees(taxOf(ours6a))}: a GSTR-3B is missing or read wrong` });
       if (sys.rows["8A"] && Math.abs(taxOf(sys.rows["8A"]) - totalTax(y2bOf(values))) >= 1) checks.push({ level: "warn", text: `8A on the portal ${rupees(taxOf(sys.rows["8A"]))} differs from 8A here ${rupees(totalTax(y2bOf(values)))}` });
+      // Rows filled from the returns where the portal's figure differs (6A
+      // and 8A are checked above; sub-totals the portal leaves blank aren't
+      // compared)
+      const differs = ALL_ROWS.filter((r) => r.kind === "auto" && r.code !== "6A" && r.code !== "8A" && sys.rows[r.code] && r.cols.some((c) => Math.abs(v(sys.rows[r.code], c) - v(g(r.code), c)) >= 1)).map((r) => r.code);
+      if (differs.length) checks.push({ level: "warn", text: `The portal's system-computed figure differs from the figure here for ${differs.join(", ")}: see the "Portal" line under each row on the GSTR-9 tab and note why` });
       if (sys.unread.length) checks.push({ level: "warn", text: `Not found in the system-computed PDF: ${sys.unread.slice(0, 12).join(", ")}${sys.unread.length > 12 ? "…" : ""}: check them on the GSTR-9 tab` });
     }
     const prev = st.portal?.prev;
@@ -836,6 +937,28 @@ export function gstr9Checks(
   }
   if (!checks.some((c) => c.level !== "ok")) checks.push({ level: "ok", text: "No problems found" });
   return checks;
+}
+
+// What the amendments' split by year needs looked at (amendSplit)
+function amendChecks(a: AmendSplit, label: (key: string) => string): Check[] {
+  const out: Check[] = [];
+  const day = (d: string) => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
+  if (a.readAgain) out.push({ level: "warn", text: 'Amendments are not split by year yet: press "Read everything again" (until then 4K / 4L take every amendment, earlier years\' invoices too)' });
+  if (a.earlierLines.length) {
+    const docs = a.earlierLines.map((l) => `${l.orig ?? l.num ?? "B2C small"} of ${day(l.date)} (amended in ${monthLabel(l.filed)})`);
+    const list = `${docs.slice(0, 6).join(", ")}${docs.length > 6 ? ` and ${docs.length - 6} more` : ""}`;
+    const tax = (["igst", "cgst", "sgst", "cess"] as const).filter((k) => Math.abs(a.earlier[k]) >= 0.01).map((k) => `${k === "cess" ? "Cess" : k.toUpperCase()} ${rupees(a.earlier[k])}`);
+    const known = !isNil(a.earlier, 0.01);
+    out.push({
+      level: "warn",
+      text: `Earlier years' invoices amended in this year's GSTR-1: ${list}. Kept out of 4K / 4L, as the portal does: they go to last year's GSTR-9 tables 10 / 11.${
+        known ? ` Their net change (taxable ${rupees(a.earlier.taxable)}${tax.length ? `, ${tax.join(", ")}` : ""}) is in this year's GSTR-3B, so table 9 is more than table 4 by that tax: note it` : ""
+      }`,
+    });
+  }
+  if (a.noPdf.length) out.push({ level: "warn", text: `GSTR-1 PDF not saved for ${a.noPdf.map(label).join(", ")}: the change made by its amendments of earlier years' invoices is only in the PDF; upload it` });
+  if (a.unsplit.length) out.push({ level: "warn", text: `Amendments of ${a.unsplit.map((u) => `${label(u.start)} (${u.why})`).join(", ")} can't be split between this year's and earlier years' documents: all kept in 4K / 4L. Save the JSON and read again, or change 4K / 4L` });
+  return out;
 }
 
 // 8A as worked out from the GSTR-2Bs (the row's own figure when not from the PDF)
@@ -1028,7 +1151,9 @@ export type BaseOrigin =
   // GSTR-9 tab rows (or last year's GSTR-9): per head, the cells added up
   | { kind: "r9" | "prev"; cells: Partial<Record<keyof Heads, { code: string; col: Col }[]>> }
   // The returns or the books, period by period (the Excel adds them up)
-  | { kind: "returns" | "books"; key: string };
+  | { kind: "returns" | "books"; key: string }
+  // Worked out here, written as it is (no sheet to link to)
+  | { kind: "value" };
 
 export interface BaseSource {
   id: string;
@@ -1068,7 +1193,7 @@ const TABLE14: Record<Exclude<keyof Heads, "taxable">, string> = { igst: "14A", 
 const ITC_USED: Col[] = ["itcCentral", "itcState", "itcIntegrated", "itcCess"];
 
 // The summary and the figures it is made of
-export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, books: BooksYear, state: WorkingState): { sections: BaseSection[]; sources: BaseSource[] } {
+export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, books: BooksYear, state: WorkingState, detail: JobDetail | null = null): { sections: BaseSection[]; sources: BaseSource[] } {
   const hasBooks = books.months > 0;
   const sources: BaseSource[] = [];
   const src = (id: string, label: string, h: Heads | null, origin: BaseOrigin) => {
@@ -1098,6 +1223,8 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
   const g1 = src("ret:g1", "Sales as per GSTR-1 + 1A (net)", y.rows.net_after_1a ?? { ...ZERO }, { kind: "returns", key: "g1" });
   const rev = src("ret:3bReversed", "ITC reversed in GSTR-3B (4B)", y.b3.reversed, { kind: "returns", key: "3bReversed" });
   const rcm3b = src("ret:3bRcm", "RCM tax as per GSTR-3B 3.1(d)", y.b3.rcmInward, { kind: "returns", key: "3bRcm" });
+  const split = amendSplit(y, detail);
+  const earlierAmend = isNil(split.earlier, 0.01) ? null : split.earlier;
   const bSales = src("books:sales", "Sales as per the books", hasBooks ? books.total.sales : null, { kind: "books", key: "sales" });
   const bNotes = src("books:notes", "Credit notes less debit notes (books)", hasBooks ? books.total.notes : null, { kind: "books", key: "notes" });
   const bExempt = src("books:exempt", "Exempt, nil-rated and non-GST (books)", hasBooks ? { ...ZERO, taxable: books.total.exempt } : null, { kind: "books", key: "exempt" });
@@ -1124,6 +1251,9 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
     line("o3b", "Sales as per GSTR-3B (3.1 a, b, c, e)", [[g3, 1]]),
     line("o1", "Sales as per GSTR-1 + 1A, net of credit / debit notes and amendments", [[g1, 1]]),
     line("o3b1", "Difference GSTR-3B – GSTR-1", [[L("o3b"), 1], [L("o1"), -1]], { difference: true }),
+    ...(earlierAmend
+      ? [line("o1Amend", "of which: earlier years' invoices amended in this year's GSTR-1 (in GSTR-1 and 3B, not in table 4; last year's GSTR-9 10 / 11)", [[src("amend:earlier", "Earlier years' amendments (GSTR-1 PDF less this year's)", earlierAmend, { kind: "value" }), 1]])]
+      : []),
     line("oPrev", "Less: last year's supplies declared in this year's returns (last year's GSTR-9 10 – 11)", [[prev("10", "Last year's GSTR-9 table 10"), 1], [prev("11", "Last year's GSTR-9 table 11"), -1]], { sign: -1 }),
     line("oNext", "Add: this year's supplies declared in next year's returns (tables 10 – 11)", [[r9("10", "GSTR-9 table 10"), 1], [r9("11", "GSTR-9 table 11"), -1]]),
     line("oAdj", "Turnover of the year as per the returns", [[L("o1"), 1], [L("oPrev"), -1], [L("oNext"), 1]], { strong: true }),
@@ -1195,4 +1325,4 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
   };
 }
 
-export const baseWorking = (values: Map<string, RowResult>, y: YearReturns, books: BooksYear, state: WorkingState): BaseSection[] => baseWorkingFull(values, y, books, state).sections;
+export const baseWorking = (values: Map<string, RowResult>, y: YearReturns, books: BooksYear, state: WorkingState, detail: JobDetail | null = null): BaseSection[] => baseWorkingFull(values, y, books, state, detail).sections;

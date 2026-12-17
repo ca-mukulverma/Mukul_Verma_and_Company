@@ -493,6 +493,22 @@ it are kept, and the cell is marked). Later a **Portal auto-filled** and a
 | 17 | HSN outward: HSN, description, UQC, quantity, taxable value, concessional rate (Y/N), rate, taxes | GSTR-1 table 12 summed over the year, corrected as in the working's HSN sheet |
 | 18 | HSN inward | Typed (optional) |
 
+**Amendments (4K / 4L) by the year of the document amended.** An amendment
+belongs to the year of the invoice or note it amends. This year's go to 4K (+)
+/ 4L (−), net by head; an earlier year's stay out of table 4, as the portal
+fills it: they are that year's GSTR-9 tables 10 / 11. The GSTR-1 PDF gives only
+a period's net differential (tables 9A, 9C, 10); the JSONs give each document
+amended (B2BA, B2CLA, EXPA, CDNRA, CDNURA, B2CSA) with the original's date, and
+its change where the original's return is read (always so for this year's). So
+4K / 4L take this year's change, and the earlier years' change is the PDF less
+that (`amendSplit`). The GSTR-1 vs 3B working still takes every amendment: the
+tax on an earlier year's invoice is paid through this year's 3B, so table 9 is
+more than table 4 by it; the checks name the invoices and the amount, and the
+GSTR 9 summary shows it under GSTR-1. Without the month's PDF this year's
+change comes from the JSONs and the earlier years' isn't known (a check asks
+for the PDF); without a JSON the period isn't split (all in 4K / 4L, with a
+check). A detail read before this was kept needs "Read everything again".
+
 Checks on screen (the same idea as the tool's *Validate*): 4N and 5N add up;
 6J and 8D explained; table 7 split equals the 3B reversal; CGST = SGST where
 the form needs it; HSN totals = taxable value of tables 4 and 5 (by rate);

@@ -172,8 +172,11 @@ export function PortalPdfs({ files, state, onChange, readOnly }: { files: FileRo
 }
 
 // The portal's figure of a row, under ours (red where different)
-export function PortalLine({ ours, portal, cols }: { ours: Values; portal: Values | null | undefined; cols: Col[] }) {
+// formula: a sub-total. The system-computed PDF leaves those blank (read as
+// nil): not shown then, as they aren't the portal's figure
+export function PortalLine({ ours, portal, cols, formula = false }: { ours: Values; portal: Values | null | undefined; cols: Col[]; formula?: boolean }) {
   if (!portal) return null;
+  if (formula && cols.every((c) => Math.abs(portal[c] ?? 0) < 0.01)) return null;
   const differs = cols.some((c) => Math.abs((portal[c] ?? 0) - (ours[c] ?? 0)) >= 1);
   return (
     <div className={cn("text-[11px]", differs ? "font-medium text-red-700 dark:text-red-400" : "text-muted-foreground")}>
