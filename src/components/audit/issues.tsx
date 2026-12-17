@@ -9,9 +9,12 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { categories, categoryOf } from "@/lib/audit/categories";
 import type { Issue, Visit } from "@/lib/audit/types";
 import { call, day, inr, when } from "./api";
+import { FollowUpCard } from "./followup";
 import type { Overview } from "./overview";
+import { ShareBar, WhatsAppDialog } from "./ui";
 
 type View = "visit" | "open" | "verdict" | "all";
 const STATUS: Record<Issue["status"], string> = { open: "Open", not_done: "Not done", done: "Done – checks confirm", closed: "Closed" };
@@ -23,11 +26,14 @@ export function IssuesTab({ code, o, reload }: { code: string; o: Overview; relo
   const reviewer = role === "admin" || role === "reviewer";
   const [view, setView] = useState<View>(o.counts.awaitingVerdict && reviewer ? "verdict" : "visit");
   const [area, setArea] = useState("");
+  const [kind, setKind] = useState("");
+  const [shownCount, setShownCount] = useState(60);
   const [list, setList] = useState<Issue[] | null>(null);
   const [visit, setVisit] = useState<Visit | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   const [queryText, setQueryText] = useState<string | null>(null);
+  const [wa, setWa] = useState(false);
 
   const load = useCallback(() => {
     call<{ issues: Issue[] }>(code, "issues", "GET", undefined, { view }).then((d) => setList(d?.issues ?? []));
@@ -62,8 +68,15 @@ export function IssuesTab({ code, o, reload }: { code: string; o: Overview; relo
     if (r) { setQueryText(r.text); setPicked([]); load(); }
   }
 
-  const shown = (list ?? []).filter((i) => !area || i.area === area);
+  const inArea = (list ?? []).filter((i) => !area || i.area === area);
+  const kinds = categories(inArea);
+  const shown = inArea.filter((i) => !kind || categoryOf(i) === kind);
   const canWrite = role !== "viewer";
+  const doc = () => ({
+    title: kind ? `Queries: ${kind}` : "Queries to clear",
+    subtitle: `${o.settings.name} · ${shown.length} quer${shown.length === 1 ? "y" : "ies"} · ${day(new Date().toISOString())}`,
+    sections: [{ head: ["#", "Kind", "Query", "Date", "Voucher", "Party", "Amount", "Status"], rows: shown.map((i, n) => [n + 1, categoryOf(i), i.detail ? `${i.title}: ${i.detail}` : i.title, day(i.date), i.voucher ?? "", i.party ?? "", i.amount === undefined ? "" : inr(i.amount), STATUS[i.status] + (i.reason && i.status === "not_done" ? `: ${i.reason}` : "")]) }],
+  });
   return (
     <div className="space-y-4">
       <Card>
@@ -89,28 +102,58 @@ export function IssuesTab({ code, o, reload }: { code: string; o: Overview; relo
         </CardContent>
       </Card>
 
+      <FollowUpCard code={code} o={o} />
+
+      <Card>
+        <CardContent className="space-y-3 pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium">Kinds of queries <span className="font-normal text-muted-foreground">– pick one to clear its queries together</span></p>
+            <ShareBar code={code} doc={doc} contacts={o.settings.contacts} canSend={canWrite} what={kind || "Queries to clear"} />
+          </div>
+          <div className="flex max-h-48 flex-wrap gap-1.5 overflow-auto">
+            <button onClick={() => { setKind(""); setShownCount(60); }} className={`rounded-full border px-3 py-1 text-xs ${!kind ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted"}`}>All kinds <b>{inArea.length}</b></button>
+            {kinds.map((k) => (
+              <button key={k.name} onClick={() => { setKind(k.name === kind ? "" : k.name); setShownCount(60); }} className={`rounded-full border px-3 py-1 text-xs ${kind === k.name ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted"}`}>
+                {k.name} <b>{k.count}</b>{k.high > 0 && <span className={kind === k.name ? "" : "text-rose-600"}> · {k.high} high</span>}
+              </button>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
       {queryText && (
         <Card>
           <CardContent className="space-y-2 pt-6">
-            <p className="text-sm text-muted-foreground">Give this to {o.settings.contacts[0]?.name ?? "the accounts team"} yourself (WhatsApp or print). The app never sends anything to the client. The points are marked as asked.</p>
+            <p className="text-sm text-muted-foreground">Copy it, or send it on WhatsApp to {o.settings.contacts[0]?.name ?? "the accounts team"}. Nothing goes to the client unless you send it. The points are marked as asked.</p>
             <Textarea value={queryText} readOnly rows={10} className="font-mono text-xs" />
             <div className="flex gap-2">
               <Button size="sm" onClick={() => { navigator.clipboard.writeText(queryText); toast.success("Copied"); }}><ClipboardCopy className="mr-1 h-4 w-4" />Copy</Button>
+              <Button size="sm" variant="outline" onClick={() => setWa(true)}>WhatsApp</Button>
               <Button size="sm" variant="ghost" onClick={() => setQueryText(null)}>Close</Button>
             </div>
           </CardContent>
         </Card>
       )}
 
+      {wa && queryText && <WhatsAppDialog code={code} text={queryText} contacts={o.settings.contacts} what="Problem list" close={() => setWa(false)} />}
+
       {adding && <AddIssue code={code} o={o} visitId={visit?.id} done={() => { setAdding(false); load(); reload(); }} />}
 
       {!list ? <Skeleton className="h-48" /> : !shown.length ? <p className="text-sm text-muted-foreground">Nothing here.</p> : (
         <div className="space-y-3">
-          {shown.map((i) => (
+          {kind && canWrite && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 p-2 text-sm">
+              <span><b>{shown.length}</b> quer{shown.length === 1 ? "y" : "ies"} of “{kind}”</span>
+              <Button size="sm" variant="outline" onClick={() => setPicked(shown.filter((i) => i.status !== "closed").map((i) => i.id))}>Pick all for the problem list</Button>
+              {picked.length > 0 && <Button size="sm" variant="ghost" onClick={() => setPicked([])}>Clear picks ({picked.length})</Button>}
+            </div>
+          )}
+          {shown.slice(0, shownCount).map((i) => (
             <IssueCard key={i.id} i={i} o={o} reviewer={reviewer} canWrite={canWrite} marked={!!visit?.checked.includes(i.id)}
               picked={picked.includes(i.id)} pick={(on) => setPicked((p) => (on ? [...p, i.id] : p.filter((x) => x !== i.id)))}
               act={(a) => act([i.id], a).then((ok) => { if (ok && visit && (a.kind === "done" || a.kind === "not_done")) setVisit({ ...visit, checked: [...new Set([...visit.checked, i.id])] }); return ok; })} />
           ))}
+          {shown.length > shownCount && <Button variant="outline" className="w-full" onClick={() => setShownCount((n) => n + 100)}>Show more ({shown.length - shownCount} left)</Button>}
         </div>
       )}
     </div>
@@ -135,7 +178,8 @@ function IssueCard({ i, o, reviewer, canWrite, marked, picked, pick, act }: { i:
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <Badge variant={i.severity === "high" ? "destructive" : "outline"}>{i.severity}</Badge>
-              <span className="text-muted-foreground">{areaName}</span>
+              <span className="font-medium text-foreground/80">{categoryOf(i)}</span>
+              <span className="text-muted-foreground">· {areaName}</span>
               <span className="text-muted-foreground">· {STATUS[i.status]}</span>
               {i.pushed && <Badge>Pushed{i.pushed.due ? ` – by ${day(i.pushed.due)}` : ""}</Badge>}
               {marked && <Badge variant="secondary">Marked this visit</Badge>}

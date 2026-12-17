@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { CashCount } from "@/lib/audit/types";
 import { call, inr, uploadFile, when } from "./api";
+import { drcr, ShareBar, SignNote } from "./ui";
 import type { Overview } from "./overview";
 
 // Physical cash count at the client's office (SOP section 1), compared with Tally's cash as of the last pull.
@@ -67,7 +68,7 @@ export function CashTab({ code, o }: { code: string; o: Overview }) {
             </div>
             <div className="rounded bg-muted p-3 text-sm">
               <p>Counted: <b>{inr(total)}</b></p>
-              <p>Books (last pull {when(data?.lastPull)}): {booksNow === null ? "–" : inr(booksNow)}</p>
+              <p>Books (last pull {when(data?.lastPull)}): {booksNow === null ? "–" : drcr(booksNow)}</p>
               {booksNow !== null && <p className={Math.abs(total - booksNow) > 1 ? "text-destructive" : "text-green-700"}>Difference: {inr(Math.round((total - booksNow) * 100) / 100)}</p>}
               <p className="text-xs text-muted-foreground">Entries made after the last pull are not in the books figure: press Check now on the Overview first (about 3 minutes) if needed.</p>
             </div>
@@ -82,13 +83,19 @@ export function CashTab({ code, o }: { code: string; o: Overview }) {
         </Card>
       )}
       <Card>
-        <CardHeader><CardTitle className="text-base">Earlier counts</CardTitle></CardHeader>
+        <CardHeader className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-base">Earlier counts</CardTitle>
+            {data && <ShareBar code={code} contacts={o.settings.contacts} canSend={o.who.role !== "viewer"} what="Cash counts" doc={() => ({ title: "Physical cash counts", subtitle: o.settings.name, sections: [{ note: "Difference = counted − books.", head: ["When", "Cash ledger", "Counted", "Books", "Difference", "By", "Present", "Note"], rows: data.counts.map((c) => [when(c.at), c.cashLedger, inr(c.total), drcr(c.books), inr(c.difference), c.by, c.present, c.note ?? ""]) }] })} size="xs" />}
+          </div>
+          <SignNote base="Difference = cash counted − cash in the books." plus="more cash in hand than the books show (a receipt not entered, or a payment entered twice)" minus="less cash in hand than the books show (a payment not entered, or cash missing)" />
+        </CardHeader>
         <CardContent>
           {!data ? <Skeleton className="h-24" /> : !data.counts.length ? <p className="text-sm text-muted-foreground">None yet.</p> : (
             <ul className="space-y-2 text-sm">
               {data.counts.map((c) => (
                 <li key={c.id} className="rounded border p-2">
-                  <p>{when(c.at)} · {c.cashLedger} · counted {inr(c.total)} · books {inr(c.books)}</p>
+                  <p>{when(c.at)} · {c.cashLedger} · counted {inr(c.total)} · books {drcr(c.books)}</p>
                   <p className={c.difference && Math.abs(c.difference) > 1 ? "text-destructive" : "text-muted-foreground"}>Difference {inr(c.difference)} · by {c.by}, present {c.present}{c.note ? ` · ${c.note}` : ""}</p>
                 </li>
               ))}

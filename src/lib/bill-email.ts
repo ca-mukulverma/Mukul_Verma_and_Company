@@ -61,8 +61,9 @@ export const BILLING_MAILBOXES: Record<Company, BillingMailbox> = {
 export const BILLING_COMPANIES: Company[] = ["MVC", "BEDGE"];
 
 // What each kind of email shows as "From", all from the same mailbox:
-// "Billing-CA Mukul Verma", "Reminder-CA Mukul Verma", "Document-B Edge"
-export type EmailPurpose = "Billing" | "Reminder" | "Document";
+// "Billing-CA Mukul Verma", "Reminder-CA Mukul Verma", "Document-B Edge",
+// "Audit-CA Mukul Verma" (Internal Audit: sent only when staff press Send)
+export type EmailPurpose = "Billing" | "Reminder" | "Document" | "Audit";
 export const senderName = (mailbox: BillingMailbox, purpose: EmailPurpose) => `${purpose}-${mailbox.brand}`;
 
 // "Billing-CA Mukul Verma <camukulverma.bhopal@gmail.com>"

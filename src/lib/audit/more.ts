@@ -100,7 +100,47 @@ export function ratioFindings(r: ReturnType<typeof purchaseRatio>, today: string
 // ------------------------------------------------------------------ the two group companies, ledger pair by ledger pair
 
 export interface LedgerPair { mine: string; theirs: string }
-export interface PairRow extends LedgerPair { mineBal: number; theirsBal: number; difference: number; missing: { no: string; date: string; amount: number; side: "mine" | "theirs" }[] }
+/** One entry on a ledger: amount as in its own books (debit +, credit -). */
+export interface PairEntry { date: string; type: string; no: string; ref: string; narration: string; amount: number }
+export interface PairEntries {
+  // in the other company's ledger, not in ours: add in ours (or the other company removes it, if wrong)
+  theirsOnly: PairEntry[];
+  // in our ledger, not in the other's: the other company adds it (or we remove it, if wrong)
+  mineOnly: PairEntry[];
+  // the same entry (bill no. / reference) with a different amount on each side: correct the wrong one
+  amountDiff: { mine: PairEntry; theirs: PairEntry }[];
+  mineOpening: number;
+  theirsOpening: number;
+}
+export interface PairRow extends LedgerPair { mineBal: number; theirsBal: number; difference: number; missing: { no: string; date: string; amount: number; side: "mine" | "theirs" }[]; entries?: PairEntries }
+
+/**
+ * Entry by entry, the two sides of a ledger pair for the period: each entry here is matched with an entry there of
+ * the opposite amount (by bill no. / reference, else the amount within 10 days). What is left on each side is what
+ * one of the two companies must enter (or remove).
+ */
+export function pairEntries(a: Books, b: Books, p: LedgerPair, from: string, to: string): PairEntries {
+  const list = (bk: Books, ledger: string): PairEntry[] =>
+    booksFor(bk, from, to).flatMap((v) => {
+      const amt = r2(v.lines.filter((l) => l.ledger === ledger).reduce((t, l) => t + l.amount, 0));
+      return amt ? [{ date: v.date, type: v.type, no: v.number, ref: v.ref || "", narration: (v.narration ?? "").slice(0, 140), amount: amt }] : [];
+    });
+  const A = list(a, p.mine), B = list(b, p.theirs);
+  const usedB = new Set<number>();
+  const mineOnly: PairEntry[] = [], amountDiff: PairEntries["amountDiff"] = [];
+  const keyOf = (e: PairEntry) => [invKey(e.ref), invKey(e.no)].filter((k) => k && k.length >= 2);
+  for (const x of A) {
+    let j = B.findIndex((y, i) => !usedB.has(i) && near(x.amount + y.amount, 0, 1) && keyOf(x).some((k) => keyOf(y).includes(k)));
+    if (j < 0) j = B.findIndex((y, i) => !usedB.has(i) && near(x.amount + y.amount, 0, 1) && Math.abs(Date.parse(x.date) - Date.parse(y.date)) <= 10 * 864e5);
+    if (j >= 0) { usedB.add(j); continue; }
+    const k = B.findIndex((y, i) => !usedB.has(i) && Math.sign(x.amount) === -Math.sign(y.amount) && keyOf(x).some((kk) => keyOf(y).includes(kk)));
+    if (k >= 0) { usedB.add(k); amountDiff.push({ mine: x, theirs: B[k] }); continue; }
+    mineOnly.push(x);
+  }
+  const theirsOnly = B.filter((_, i) => !usedB.has(i));
+  const day = new Date(Date.parse(from + "T00:00:00Z") - 864e5).toISOString().slice(0, 10);
+  return { theirsOnly, mineOnly, amountDiff, mineOpening: balanceOn(a, p.mine, day), theirsOpening: balanceOn(b, p.theirs, day) };
+}
 
 const words = (s: string) => s.toUpperCase().replace(/[\r\n]+/g, " ").replace(/[^A-Z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 1);
 
@@ -145,7 +185,7 @@ export function pairReview(a: Books, b: Books, pairs: LedgerPair[], from: string
     const find = (list: Voucher[], led: string, v: Voucher, vl: string) => list.some((x) => invKey(x.ref || x.number) === invKey(v.ref || v.number) || (near(amt(x, led), amt(v, vl), 1) && Math.abs(Date.parse(x.date) - Date.parse(v.date)) <= 10 * 864e5));
     for (const v of B) if (!find(A, p.mine, v, p.theirs)) missing.push({ no: v.number, date: v.date, amount: r2(amt(v, p.theirs)), side: "mine" });
     for (const v of A) if (!find(B, p.theirs, v, p.mine)) missing.push({ no: v.ref || v.number, date: v.date, amount: r2(amt(v, p.mine)), side: "theirs" });
-    return { ...p, mineBal, theirsBal, difference: r2(mineBal + theirsBal), missing };
+    return { ...p, mineBal, theirsBal, difference: r2(mineBal + theirsBal), missing, entries: Math.abs(mineBal + theirsBal) >= 1 || missing.length ? pairEntries(a, b, p, from, to) : undefined };
   });
 }
 

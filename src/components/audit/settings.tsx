@@ -78,7 +78,7 @@ export function SettingsTab({ code, o, reload }: { code: string; o: Overview; re
             <span className="text-xs text-muted-foreground">Shared documents folder, as the client&apos;s PCs see it (their staff put bank statements, Marg files … here every day)</span>
             <Input disabled={!admin} placeholder={"\\\\ACCOUNTS-PC\\MVC Audit\\" + s.name} value={s.sharedFolder ?? ""} onChange={(e) => set("sharedFolder", e.target.value)} />
           </label>
-          <label className="block space-y-1"><span className="text-xs text-muted-foreground">Client&apos;s accounts team (name | phone | email | for), one per line. Mail from &quot;Audit - Mukul Verma&quot; goes only to those with an email, only when MVC staff press Send.</span><Textarea disabled={!admin} rows={3} value={contacts} onChange={(e) => setContacts(e.target.value)} /></label>
+          <label className="block space-y-1"><span className="text-xs text-muted-foreground">Client&apos;s accounts team (name | phone | email | for), one per line. Mail from &quot;Audit-CA Mukul Verma&quot; goes to those with an email, WhatsApp to those with a phone; only when MVC staff press Send.</span><Textarea disabled={!admin} rows={3} value={contacts} onChange={(e) => setContacts(e.target.value)} /></label>
         </CardContent>
       </Card>
 
@@ -103,7 +103,7 @@ export function SettingsTab({ code, o, reload }: { code: string; o: Overview; re
         <Card>
           <CardHeader><CardTitle className="text-base">Ledger snapshot</CardTitle></CardHeader>
           <CardContent className="flex flex-wrap items-end gap-2 text-sm">
-            <p className="w-full text-muted-foreground">Keep every ledger&apos;s balance on an audit date. The ledger review then shows what changed since.</p>
+            <p className="w-full text-muted-foreground">Keeps every ledger&apos;s name, group and balance on an audit date; the next audit shows what changed since (new ledgers, ledgers moved to another group or deleted, big changes). The checks keep one by themselves when the last is over a month old; keep one here for any other date. New ledgers are also listed, as they come, on the New Ledgers tab.</p>
             <Input type="date" className="w-auto" value={snapDate} onChange={(e) => setSnapDate(e.target.value)} />
             <Button variant="outline" onClick={snapshot}>Keep snapshot</Button>
           </CardContent>

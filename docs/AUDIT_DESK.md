@@ -1,11 +1,12 @@
-# Audit Desk (internal audit of clients)
+# Internal Audit (formerly "Audit Desk")
 
 What was built from `docs/INTERNAL_AUDIT_PLAN.md`, and how to set it up. The first clients are
 **Advantage Marketing** (proprietorship) and **Rudra Herbals Private Limited** (company), as in their SOP. Other
 clients use the same desk through their client settings.
 
-Everything is internal to MVC. The client (and Vijay Deshmukh) sees nothing. The app never messages the client:
-staff copy the problem list and give it to the accounts team themselves.
+The client does not log in and sees nothing in the app. **Nothing is sent to the client by itself**: lists, the daily
+follow-up and the report go to the client's staff (or a party) only when MVC staff, the checker or Admin press Send
+(email from **"Audit-CA Mukul Verma"**, the firm's mailbox, or WhatsApp, which opens with the text ready).
 
 ## 1. The parts
 
@@ -18,7 +19,7 @@ staff copy the problem list and give it to the accounts team themselves.
 | Check engine | `src/lib/audit/*.ts` | Pure functions: cash, bank / BRS / suspense, registers, GSTR-2B, GSTR-1 / HSN / Marg, RCM, TDS, ledgers, the two companies. Tests in `tests/audit/`. |
 | Storage | Cloudflare R2, `audit/<CODE>/…` | Books, files, issues, vouching lists, cash counts, visits, reports, handover sheets. Nothing in Neon (keeps it asleep). Redis keeps the agent heartbeats and the pull lock. |
 | Staff API | `src/app/api/audit/[code]/[section]` | Everything the screens do (list at the top of the file). |
-| Screens | `/dashboard/audit`, `/dashboard/audit/<CODE>` | Menu "Audit Desk" (Accounts group, shortcut g i). |
+| Screens | `/dashboard/audit`, `/dashboard/audit/<CODE>` | Menu "Internal Audit" (Accounts group, shortcut g i). |
 | 15-day report | daily cron step `audit-15-day-reports` | Makes the report for each half-month and sends it to Admin and the reviewer. |
 | Daily catch-up | daily cron step `audit-auto-checks` | Runs the automatic checks for any client whose new data was not checked yet. |
 
@@ -72,15 +73,76 @@ staff copy the problem list and give it to the accounts team themselves.
 Who can do what: Staff mark and add; the reviewer and Admin also judge reasons, push, close, make reports and
 snapshots; Admin changes settings and hands over. Earlier staff after a handover read only.
 
+## 2A. Changes of December 2026 (what the firm asked for)
+
+**Name and look.** "Audit Desk" is now **Internal Audit** everywhere. Each client page has a header with the open
+queries and the last Tally pull, tabs with icons, and at the top of every tab a line saying what the tab is for.
+Every working section carries a short description under its title. Balances are shown **Dr / Cr** as in Tally
+(debit +, credit − inside); wherever a difference is signed, a note says what plus and minus mean.
+
+**Tabs** (old name → new): Overview → **Dashboard**; Visit list → **Queries to Clear**; Cash vouching → **Cash Bill
+Checking**; Cash count → **Physical Cash Count**; GST → **GST Returns & Reconciliation**; Parties → **Debtors &
+Creditors**; Opening → **Opening Balances Check**; Workings → **Bank, Suspense & Other Workings**; new **New
+Ledgers**; Files → **Client Documents**; Reports; Handover → **Staff Handover**; Settings → **Client Setup**. The
+URL hashes (`#issues`, `#gst` …) are unchanged.
+
+**Queries to Clear** (`src/lib/audit/categories.ts`)
+- Queries are grouped by kind ("Cash balance negative – 120", "Bank entry put to Suspense – 35" …): pick a kind to
+  see and clear only those; **Pick all** puts them on the problem list. Each query stays separate and is marked on
+  its own. Long lists show 60 at a time (**Show more**).
+- **Not on this list**: the GST follow-up (2B lists, purchase register vs 2B, filed GSTR-1 / 3B against the books).
+  MVC staff clear those on the GST tab and they come in the 15-day report (`OFF_VISIT_LIST`).
+
+**Daily follow-up** (`followup.ts`, `followup-desk.ts`; card at the top of Queries to Clear)
+- Every morning (daily job step `audit-daily-followups`) the desk lists the open queries of the previous day's
+  entries (dated that day, or found that day) for the client's staff. Staff are notified it is ready.
+- Staff must open it and press **I have read and checked this list**; only then the **Send by email** / **Send on
+  WhatsApp** buttons appear. Nothing goes by itself.
+- Next day, what was sent and is still open comes again under **NOT DONE YET – asked again**, with how many times
+  it was asked and since when; what was corrected is listed as done. No escalation to the owner: the message itself
+  says it is not done again. Sent points are logged on each query as "asked".
+
+**Sending and downloading on every tab** (`ui.tsx` ShareBar, `export.ts`, `share.ts`)
+- Every list has **Excel**, **PDF**, **Email** and **WhatsApp**. Excel and PDF are made on the server
+  (`POST export`). Email goes from the firm's mailbox (the billing Gmail, `BILLING_EMAIL_PASSWORD`) under the name
+  **"Audit-CA Mukul Verma"** with the list in the mail and attached as Excel and PDF, to the client's contacts or any
+  typed address (e.g. a party). WhatsApp opens with the text ready (wa.me / WhatsApp Web, as in Compliance). Every
+  mail and WhatsApp is logged with the client.
+- Debtors & Creditors has Email / WhatsApp on each party row (balance confirmation: opening, closing, dues by age).
+- Contacts in Client Setup: `name | phone | email | for`, one per line.
+
+**New Ledgers** (`newledgers.ts`, register in `audit/<CODE>/ledgers/known.json`)
+- Every masters pull updates a register of all ledgers with when each was first seen. The first time, the ledgers
+  of the last snapshot (or, with none, those in Tally then) are the baseline; anything later is new, under any group.
+- For each new ledger staff mark **GST**, **RCM** and **TDS** (Applies / Does not apply / To check, TDS section) and
+  a note. Hints from the name and group are shown; the decision is staff's.
+- A ledger snapshot is now also kept by itself at a run of the checks when the last one is over a month old.
+
+**Reports** (`clientreport.ts`)
+- **Internal audit report for the client**: a covering letter, a summary by kind of query (found / corrected /
+  pending), then every query with its status on the report date: **Corrected on <date>** (the checks no longer find
+  it), Closed on <date> (closed by the checker with a note), Done – being confirmed, or Pending (with the reason
+  given). PDF, Excel, or mailed with both attached.
+- The 15-day report to Admin and the checker is unchanged.
+
+**Workings**
+- **Purchase register vs GSTR-2B** moved to the GST tab.
+- **The two companies, ledger by ledger**: click a pair that differs to see, entry by entry (all vouchers, not only
+  bills), what to **add in our ledger** (in the other's, not ours), what the other company must **add in its
+  ledger** (in ours, not theirs) and **same entry, different amount**; each can be sent (`more.ts` pairEntries).
+- **"Ledgers that do not agree with Tally"** is now **Data check: app vs Tally balances**, with what it means: an
+  internal check that the app received all of Tally's entries, not a client query.
+- **TDS** is shown as before with a note: the method is being set up again with the firm; not changed.
+
 ## 3. Setting up a client
 
 1. **Control Centre** → add the client with the app **Audit Agent** (code e.g. `ADVANTAGE`, `RUDRA`). Note the key.
-2. **Audit Desk** → **Set up**. The two SOP clients start with their kind, contacts and partner company.
+2. **Internal Audit** → **Set up**. The two SOP clients start with their kind, contacts and partner company.
 3. **Settings** tab: the Tally company name (exactly as in Tally), GSTIN, limits, transport ledgers, and the
    **shared documents folder** as the client's PCs see it, e.g. `\\ACCOUNTS-PC\MVC Audit\Advantage`. The agent
    makes the sub-folders there (Bank Statements\<each bank>, GSTR-2B, Marg Sales, Final Sales, HSN Summary,
    GSTR-1 Sheet, BRS, Vouchers, TDS Declarations, Other).
-4. Allot staff and the reviewer on the Audit Desk page.
+4. Allot staff and the reviewer on the Internal Audit page.
 5. Once, MVC makes `MVCAuditAgent.json` (the website and the keys of the client's companies, see
    `audit-agent/README.md`) and puts it with `MVCAuditAgent.exe` (Control Centre → Updates → Built on GitHub) in
    one folder, e.g. on the client's shared drive.
@@ -182,19 +244,26 @@ client → **Settings** → **Load a Tally export** (Admin). Then **Run checks**
   - A bill entered on the 15th is marked **cleared on the 15th**, with "entered in Tally: voucher … of …" (or
     "appeared in the 2B of …").
   - Cleared bills stay on the list for two months, then drop off.
-  - Open ones stay on the visit list; older than 30 days, they become high.
-- **Mail**: tick bills, tick the client's staff (contacts with an email) and press **Send**.
-  - It goes from the firm's existing Gmail (`EMAIL_USER`) as **"Audit - Mukul Verma"**.
+  - Open ones are queries of the GST tab (not on the visit list); older than 30 days, they become high.
+- **Mail**: tick bills (or **Pick all**), tick the client's staff (contacts with an email) and press **Send**.
+  - It goes from the firm's mailbox as **"Audit-CA Mukul Verma"**, with the list attached as Excel and PDF.
   - Each bill keeps when it was mailed, and the desk keeps who sent what to whom.
   - Nothing goes to the client unless MVC staff press Send.
 
+**Purchase register vs GSTR-2B** (moved here from Workings)
+- The month's purchase bills against the month's 2B, row by row: matched, differs (what), only in the books, only in
+  2B, ITC not available; taxable and tax in the books and in 2B with the difference (2B − books).
+
 **GSTR-3B working**
-- Output tax from Tally's sales less credit notes.
-- Input tax:
-  - the month's 2B for bills that are in the books;
-  - plus earlier 2B bills entered this month (cleared);
-  - bills in 2B but not in the books are **held back**.
+- Outward supplies as per the books: Tally's sales less credit notes (taxable value and tax).
+- Input tax **as per GSTR-2B in full**: every bill of the month's 2B with input tax available is taken, whether or
+  not it is entered in Tally yet. **Nothing is held back.** For information the card shows how many 2B bills are not
+  in Tally yet (get them entered), books' bills not in 2B (not taken) and 2B tax marked not available.
 - RCM is paid in cash and taken back as credit.
+- **Filed 3B against the working**: the figures Compliance read from the 3B PDF saved there (3.1(a), 3.1(d), 4A(5),
+  4A(3), total ITC) head by head; difference = filed − working. A month with a difference needs a written reason
+  (kept in `gst/gstr3b-remarks.json`); differences are also queries (`gst:3b:`), refreshed daily. When the 3B of the
+  month is not in Compliance yet, the card says so with a button to Compliance → Downloads.
 - Set-off in the GST order:
   - IGST credit to IGST, then CGST, then SGST;
   - CGST credit to CGST, then IGST;
@@ -215,9 +284,18 @@ client → **Settings** → **Load a Tally export** (Admin). Then **Run checks**
   "Latest" means a file from today or yesterday.
 - When Marg is not latest, it comes from Tally, with a warning to get today's file. On the 8th a reminder asks for
   it.
-- After filing, the **GSTR-1 JSON kept in Compliance** for the month is used by itself (or one loaded on Files →
-  GSTR-1 filed (JSON)). It is compared with Marg bill by bill (B2B, credit notes) and in total (B2C). Every
-  difference is a point.
+- A bill with items at more than one rate (each sales ledger names its rate) is **split rate by rate**, so B2C small
+  shows only real GST rates (no 5.22% or 10.63%). A bill whose tax is not taxable value x a valid rate is listed
+  under **Wrong GST rates** (bill by bill, with the tax it should carry) to send to the client's staff; Tally's are
+  queries from the main checks, Marg's are added by the daily GST step (`sales:gstrate:`).
+- After filing, the **GSTR-1 JSON kept in Compliance** for the month is used by itself (or one loaded on Client
+  Documents → GSTR-1 filed (JSON)). It is compared with **the books** (Marg when there, else Tally): a summary (B2B,
+  B2C, credit notes, net; difference = filed − books) and bill by bill. When it is not downloaded yet, the card says
+  so with a button to Compliance → Downloads.
+- **Every month with a difference needs a reason**, written on the GST tab (kept in `gst/gstr1-remarks.json`). Staff
+  are warned to write the differences bill by bill (bill no., amount, why); saving without any bill number asks to
+  confirm. **Show the year** lists every month: tax in the books, tax filed, the difference and whether the reason is
+  written.
 - A 2B or filed GSTR-1 in Compliance also counts as "there" in the Overview's list of files still needed.
 
 **Marg's back-dated changes**
@@ -226,7 +304,7 @@ client → **Settings** → **Load a Tally export** (Admin). Then **Run checks**
 - The client's staff then correct Tally, and the GSTR-1 if it is filed.
 - Ways to get Marg's data without the daily export: section 5.
 
-## 3B. Debtors and creditors (Parties tab)
+## 3B. Debtors and creditors (Debtors & Creditors tab)
 
 Runs by itself on the 1st of every month; **Check now** runs it any time. For every party ledger of the year:
 - **only the opening balance**: no billing, no money;
@@ -242,7 +320,7 @@ Runs by itself on the 1st of every month; **Check now** runs it any time. For ev
 The points, except dead ledgers and duplicates, go on the visit list for Admin and the checker. The whole list
 downloads as CSV.
 
-## 3B-2. Opening check (Opening tab)
+## 3B-2. Opening check (Opening Balances Check tab)
 
 Makes the client's closing of last year, which is this year's opening, agree with the books MVC finalised in the
 audit.

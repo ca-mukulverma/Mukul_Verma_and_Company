@@ -3,13 +3,13 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { AlertTriangle, CheckCircle2, Circle, RefreshCw } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { SOP_CHECKLIST, type AgentHealth, type ChecklistState } from "@/lib/audit/report";
 import type { AuditSettings, Visit, CashCount } from "@/lib/audit/types";
 import { call, day, todayIst, when } from "./api";
+import { Stat } from "./ui";
 
 export interface Overview {
   who: { id: string; name: string; role: "admin" | "reviewer" | "staff" | "viewer" };
@@ -80,17 +80,20 @@ export function OverviewTab({ code, o, reload, go }: { code: string; o: Overview
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card>
-        <CardHeader><CardTitle className="text-base">Open points</CardTitle></CardHeader>
+        <CardHeader><CardTitle className="text-base">Open queries</CardTitle></CardHeader>
         <CardContent className="space-y-3">
-          <div className="flex flex-wrap gap-2">
-            <Badge variant="secondary">{o.counts.open} open</Badge>
-            {o.counts.high > 0 && <Badge variant="destructive">{o.counts.high} high</Badge>}
-            <Badge variant="outline">{o.counts.notDone} not done</Badge>
-            {o.counts.awaitingVerdict > 0 && <Badge>{o.counts.awaitingVerdict} reasons to judge</Badge>}
-            {o.counts.pushed > 0 && <Badge variant="outline">{o.counts.pushed} pushed</Badge>}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <Stat label="Open" value={o.counts.open} />
+            <Stat label="High" value={o.counts.high} tone={o.counts.high ? "bad" : "good"} />
+            <Stat label="Not done" value={o.counts.notDone} tone={o.counts.notDone ? "warn" : "default"} />
+            <Stat label="Reasons to judge" value={o.counts.awaitingVerdict} sub={o.counts.pushed ? `${o.counts.pushed} pushed to staff` : undefined} />
           </div>
           <p className="text-sm text-muted-foreground">Last visit: {o.lastVisit ? `${day(o.lastVisit.date)} by ${o.lastVisit.by}` : "none yet"} · last cash count: {o.lastCash ? `${when(o.lastCash.at)}${o.lastCash.difference ? ` (difference ₹${o.lastCash.difference})` : ""}` : "none yet"}</p>
-          <Button onClick={() => go("issues")} className="w-full sm:w-auto">Open the visit list</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => go("issues")}>Open Queries to Clear</Button>
+            <Button variant="outline" onClick={() => go("gst")}>GST</Button>
+            <Button variant="outline" onClick={() => go("reports")}>Report for the client</Button>
+          </div>
         </CardContent>
       </Card>
 
@@ -142,7 +145,7 @@ They install it by themselves within the hour.
             <Button onClick={run} disabled={busy || !canWrite}>{busy ? "Checking…" : "Run checks"}</Button>
           </div>
           <p className="text-muted-foreground">
-            The desk also checks by itself when new documents or Tally entries come in (at most hourly; at once after &quot;Check now&quot;), and tells the visit staff, the reviewer and Admin what is new.
+            The desk also checks by itself when new documents or Tally entries come in (at most hourly; at once after &quot;Check now&quot;), and tells the visit staff, the checker and Admin what is new.
             {o.auto ? ` Last automatic check ${when(o.auto.at)}: ${o.auto.opened} new, ${o.auto.reopened} back, ${o.auto.closed} closed.` : " No automatic check yet."}
             {canWrite && <Button variant="link" size="sm" className="h-auto p-0 pl-1" disabled={busy} onClick={checkNow}>Re-check the data already here</Button>}
           </p>

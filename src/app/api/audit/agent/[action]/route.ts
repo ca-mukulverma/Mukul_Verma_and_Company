@@ -62,7 +62,7 @@ async function handle(request: NextRequest, action: string) {
   if (!r2Configured()) return bad("Storage is not set up on the website", 503);
   const code = who.code;
   const s = await settingsOf(code);
-  if (!s) return bad(`${who.name} is not set up on the Audit Desk yet (Admin: Audit Desk → Set up)`, 409);
+  if (!s) return bad(`${who.name} is not set up on Internal Audit yet (Admin: Internal Audit → Set up)`, 409);
 
   if (action === "hello") {
     const m = await read<Masters | null>(K.masters(code), null);

@@ -92,3 +92,12 @@ Status: collecting points only. Nothing has been built yet.
 - Each day the app checks the **previous day's entries** and lists what needs correcting (suspense entries, other issues).
 - The list goes to the **client's staff** by email or WhatsApp, asking them to fix it.
 - The next day the app checks whether those items were fixed. Anything still open is included again, **escalated**.
+
+---
+## Status (17 Dec 2026)
+Built and pushed: points 1-13 and 15-19 (see docs/AUDIT_DESK.md section 2A).
+Decisions from the user: filed returns come from Compliance (button to Compliance → Downloads when not there);
+email from the app's mailbox as "Audit-CA Mukul Verma"; WhatsApp by the simple method; nothing sent without a
+click; the daily follow-up is read by staff before sending; escalation = "not done again" with the count, not to
+the owner.
+Not done: point 14 (TDS working), waiting for the firm's method.

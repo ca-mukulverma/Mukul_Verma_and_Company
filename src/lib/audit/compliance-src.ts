@@ -6,6 +6,7 @@ import { gunzipSync } from "zlib";
 import { prisma } from "@/lib/prisma";
 import { readObject } from "@/lib/r2";
 import { redis } from "@/lib/redis";
+import type { Gstr3bRead } from "@/lib/gst-read/types";
 
 export interface CDoc { id: string; kind: "2b" | "gstr1"; month: string; at: string; key: string; gzipped: boolean; name: string }
 
@@ -63,4 +64,37 @@ export async function readCDoc(d: CDoc): Promise<unknown> {
 /** After a new file is saved in Compliance the cache is dropped (optional: it runs out in two hours anyway). */
 export async function forgetComplianceDocs(code: string, gstin: string) {
   try { await redis.del(`audit:cdocs:${code}:${(gstin || "").toUpperCase()}`); } catch { /* optional */ }
+}
+
+/**
+ * The filed GSTR-3B of a month, as Compliance read it from the 3B PDF when it was saved there (figures only:
+ * src/lib/gst-read). Null when no 3B of that month is in Compliance yet. A quarterly 3B is under its last month.
+ */
+export async function filed3b(code: string, gstin: string, ym: string): Promise<{ at: string; name: string; read: Gstr3bRead } | null> {
+  const g = (gstin || "").toUpperCase();
+  const desk = await prisma.deskClient.findUnique({ where: { code }, select: { clientId: true } }).catch(() => null);
+  const or: object[] = [];
+  if (desk?.clientId) or.push({ clientId: desk.clientId });
+  if (GSTIN_RE.test(g)) or.push({ gst: { path: ["gstin"], equals: g } });
+  if (!or.length) return null;
+  const rows = await prisma.complianceDocument.findMany({
+    where: { kind: "RETURN_PDF", gst: { path: ["form"], equals: "GSTR3B" }, OR: or },
+    orderBy: { createdAt: "desc" },
+    take: 60,
+    select: { gst: true, gstMonth: true, fileName: true, createdAt: true },
+  }).catch(() => []);
+  for (const r of rows) {
+    const read = r.gst as unknown as Gstr3bRead | null;
+    if (!read || read.form !== "GSTR3B") continue;
+    if (GSTIN_RE.test(g) && read.gstin && read.gstin.toUpperCase() !== g) continue;
+    const month = read.month ?? (r.gstMonth ? r.gstMonth.toISOString().slice(0, 7) : "");
+    if (month === ym) return { at: r.createdAt.toISOString(), name: r.fileName, read };
+  }
+  return null;
+}
+
+/** Whether the deskclient is linked to a Compliance client (for the link to download returns there). */
+export async function complianceClientId(code: string): Promise<string | null> {
+  const desk = await prisma.deskClient.findUnique({ where: { code }, select: { clientId: true } }).catch(() => null);
+  return desk?.clientId ?? null;
 }

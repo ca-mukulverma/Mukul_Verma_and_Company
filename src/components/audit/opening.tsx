@@ -11,6 +11,7 @@ import type { OpeningResult } from "@/lib/audit/opening-desk";
 import type { Entry } from "@/lib/audit/opening";
 import { call, day, inr, sha256Hex, when } from "./api";
 import type { Overview } from "./overview";
+import { drcr, ShareBar, SignNote } from "./ui";
 import { T } from "./workings";
 
 function csv(name: string, head: string[], rows: (string | number)[][]) {
@@ -123,8 +124,12 @@ export function OpeningTab({ code, o }: { code: string; o: Overview }) {
           <Card>
             <CardHeader><CardTitle className="text-base">Ledgers whose closing differs on {day(r.to)}</CardTitle><CardDescription>Balance-sheet ledgers: the closing (these go on the visit list and close by themselves when they agree). Income / expense ledgers: the year&apos;s total.</CardDescription></CardHeader>
             <CardContent className="space-y-2">
-              <Button size="sm" variant="ghost" onClick={() => csv(`${code}-opening-ledgers.csv`, ["Ledger", "Group", "Audited", "Client's Tally", "Difference", "Note"], r.ledgers.map((l) => [l.ledger, l.group, l.audited, l.live, l.difference, (l.yearTotal ? "year total" : "closing") + (l.only ? `; only in ${l.only}` : "")]))}><Download className="mr-2 h-4 w-4" />CSV</Button>
-              <T head={["Ledger", "Group", "Audited", "Client's Tally", "Difference", ""]} rows={r.ledgers.map((l) => [l.ledger, l.group, inr(l.audited), inr(l.live), inr(l.difference), (l.yearTotal ? "year total" : "") + (l.only === "audited" ? " not in client's Tally" : l.only === "live" ? " not in audited" : "")])} />
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="ghost" onClick={() => csv(`${code}-opening-ledgers.csv`, ["Ledger", "Group", "Audited", "Client's Tally", "Difference", "Note"], r.ledgers.map((l) => [l.ledger, l.group, l.audited, l.live, l.difference, (l.yearTotal ? "year total" : "closing") + (l.only ? `; only in ${l.only}` : "")]))}><Download className="mr-2 h-4 w-4" />CSV</Button>
+                <ShareBar code={code} contacts={o.settings.contacts} canSend={o.who.role !== "viewer"} what="Opening differences" size="xs" doc={() => ({ title: "Opening balances: ledgers that differ from the audited closing", subtitle: `${o.settings.name} · ${day(r.to)}`, sections: [{ note: "Difference = client's Tally − audited.", head: ["Ledger", "Group", "Audited", "Client's Tally", "Difference", "Note"], rows: r.ledgers.map((l) => [l.ledger, l.group, drcr(l.audited), drcr(l.live), inr(l.difference), (l.yearTotal ? "year total" : "closing") + (l.only === "audited" ? "; not in client's Tally" : l.only === "live" ? "; not in audited" : "")]) }] })} />
+              </div>
+              <SignNote base="Balances Dr / Cr as in Tally. Difference = client's Tally − audited." plus="the client's Tally shows more debit (or less credit) than the audited figure" minus="the client's Tally shows less debit (or more credit) than the audited figure" />
+              <T head={["Ledger", "Group", "Audited", "Client's Tally", "Difference", ""]} rows={r.ledgers.map((l) => [l.ledger, l.group, drcr(l.audited), drcr(l.live), inr(l.difference), (l.yearTotal ? "year total" : "") + (l.only === "audited" ? " not in client's Tally" : l.only === "live" ? " not in audited" : "")])} />
               {(r.masters.create.length > 0 || r.masters.move.length > 0) && (
                 <div className="text-sm">
                   {r.masters.create.length > 0 && <p><b>Create in the client&apos;s Tally first:</b> {r.masters.create.slice(0, 40).map((x) => `${x.ledger} (under ${x.group})`).join("; ")}{r.masters.create.length > 40 ? " …" : ""}</p>}
@@ -146,6 +151,11 @@ export function OpeningTab({ code, o }: { code: string; o: Overview }) {
                   ...r.remove.map((e) => ["Delete", e.date, e.type, e.number, e.party ?? "", lines(e), "", e.narration ?? ""]),
                   ...r.change.map((c) => ["Change", c.audited.date, c.audited.type, c.audited.number, c.audited.party ?? "", lines(c.audited), c.what.join("; "), c.audited.narration ?? ""]),
                 ])}><Download className="mr-2 h-4 w-4" />All entries (CSV)</Button>
+                <ShareBar code={code} contacts={o.settings.contacts} canSend={o.who.role !== "viewer"} what="Opening entries" size="xs" doc={() => ({ title: "Entries to pass for the opening balances", subtitle: `${o.settings.name} · year ${day(r.from)} – ${day(r.to)}`, sections: [
+                  { title: `To add (${r.add.length})`, head: ["Date", "Type", "No.", "Party", "Lines", "Narration"], rows: r.add.map((e) => [day(e.date), e.type, e.number, e.party ?? "", lines(e), e.narration ?? ""]) },
+                  { title: `To delete (${r.remove.length})`, head: ["Date", "Type", "No.", "Party", "Lines", "Narration"], rows: r.remove.map((e) => [day(e.date), e.type, e.number, e.party ?? "", lines(e), e.narration ?? ""]) },
+                  { title: `To change (${r.change.length})`, head: ["Date", "Type", "No.", "What to change (client's → audited)"], rows: r.change.map((c) => [day(c.audited.date), c.audited.type, c.audited.number, c.what.join("; ")]) },
+                ] })} />
               </div>
               {list === "change"
                 ? <T head={["Date", "Type", "No.", "What to change (client's → audited)"]} rows={r.change.map((c) => [day(c.audited.date), c.audited.type, c.audited.number, c.what.join("; ")])} />
@@ -166,7 +176,8 @@ export function OpeningTab({ code, o }: { code: string; o: Overview }) {
           {r?.tb && (
             <>
               <p>{r.tb.name}: {r.tb.rows} rows, <span className="text-green-700">{r.tb.matched} agree</span>, <span className={r.tb.diffs.length ? "text-destructive" : ""}>{r.tb.diffs.length} differ</span> · {when(r.tb.at)} by {r.tb.by}</p>
-              <T head={["Row", "Is a", "Sheet", "Client's Tally", "Difference"]} rows={r.tb.diffs.map((d) => [d.name, d.kind === "unknown" ? "not found in Tally" : d.kind, inr(d.sheet), inr(d.tally), inr(d.difference)])} />
+              <SignNote base="Difference = client's Tally − sheet." plus="Tally shows more debit (or less credit) than the finalised sheet" minus="Tally shows less debit (or more credit) than the finalised sheet" />
+              <T head={["Row", "Is a", "Sheet", "Client's Tally", "Difference"]} rows={r.tb.diffs.map((d) => [d.name, d.kind === "unknown" ? "not found in Tally" : d.kind, inr(d.sheet), drcr(d.tally), inr(d.difference)])} />
             </>
           )}
         </CardContent>

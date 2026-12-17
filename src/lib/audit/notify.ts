@@ -53,7 +53,7 @@ export async function sendReport(r: Report15, s: AuditSettings, sentById?: strin
   const extra = [r.agent.alert, r.missingFiles.length ? `${r.missingFiles.reduce((t, m) => t + m.files.length, 0)} files missing` : null].filter(Boolean).join(" ");
   for (const id of to) {
     await createNotification({
-      title: `Audit 15-day report: ${s.name}`,
+      title: `Internal Audit 15-day report: ${s.name}`,
       content: `${head}${extra ? " " + extra : ""} Open: /dashboard/audit/${s.code}?tab=reports&r=${r.to}`,
       sentById: from,
       sentToId: id,
@@ -84,7 +84,7 @@ export async function runAuditReports(now = new Date()) {
 export async function notifyPush(s: AuditSettings, titles: string[], byId: string, byName: string, note?: string, due?: string) {
   if (!s.staff?.id || !titles.length) return false;
   await createNotification({
-    title: `Audit: ${titles.length} item(s) pushed to you - ${s.name}`,
+    title: `Internal Audit: ${titles.length} item(s) pushed to you - ${s.name}`,
     content: `${byName}: ${note ? note + " - " : ""}${titles.slice(0, 5).join("; ")}${titles.length > 5 ? ` and ${titles.length - 5} more` : ""}${due ? `. By ${due}.` : ""} They are at the top of your next visit list: /dashboard/audit/${s.code}`,
     sentById: byId,
     sentToId: s.staff.id,
