@@ -196,3 +196,32 @@ test("against the books, GSTR-1 and 3B are taken less earlier years' amendments"
   assert.deepEqual(round(out.oPrevAmend.h), earlier);
   assert.deepEqual(round(out.oDiff.h), Z);
 });
+
+test("books taken from the returns: they match GSTR-1 and 3B, less earlier years' amendments", () => {
+  const { periods, y } = returns();
+  const { detail: g1 } = D.buildGstr1Detail(2025, [jsonFile("2025-04"), jsonFile("2025-05")]);
+  const detail = { gstr1: g1, gstr2b: D.buildGstr2bDetail(2025, []).detail };
+  const earlierBy = W.amendSplit(y, detail).earlierByPeriod;
+  const books = W.booksFromReturns(periods, earlierBy);
+  // April: as filed; May: the year's sales with this year's amendment only
+  assert.deepEqual(round(books["2025-04"].sales), h(10000, 900));
+  assert.deepEqual(round(books["2025-05"].sales), round(add(h(373096.42, 31429.78), mine)));
+  const state = W.readState({ books });
+  const [sales] = W.comparisons(periods, state, earlierBy);
+  const byKey = Object.fromEntries(sales.lines.map((l) => [l.key, l]));
+  assert.deepEqual(round(byKey.g1_books.total), Z);
+  assert.deepEqual(round(byKey.g3_books.total), Z);
+});
+
+test("a nil GSTR-1 (its PDF shows nil) asks for no GSTR-1 JSON", () => {
+  const nilPdf = pdf("2025-06", Z, Z);
+  const docs = [doc(nilPdf), doc(r3b("2025-06", Z))];
+  const periods = W.buildPartyPeriods(docs, "2025-06", "2025-06");
+  const y = W.yearReturns(periods, docs);
+  assert.deepEqual(y.nilGstr1, ["2025-06"]);
+  const { detail: g1 } = D.buildGstr1Detail(2025, []);
+  const detail = { gstr1: g1, gstr2b: D.buildGstr2bDetail(2025, []).detail };
+  const values = W.gstr9Values(y, Z, W.readState({}), detail);
+  const checks = W.gstr9Checks(values, y, null, { detail, rates: [], periods: W.workPeriods([{ start: "2025-06", months: ["2025-06"], quarterly: false }]), state: W.readState({}) });
+  assert.ok(!checks.some((c) => /GSTR-1 JSON not saved/.test(c.text)), checks.map((c) => c.text).join("\n"));
+});

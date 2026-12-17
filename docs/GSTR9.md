@@ -222,6 +222,17 @@ everything else, and an outside party's returns, to the job. A GSTR-1 / 1A
 JSON in parts keeps every part. Files it doesn't recognise go under the slots
 below, with their kind.
 
+A **nil GSTR-1** (its PDF shows nil, or the period is marked nil) has no JSON
+on the portal: its month is not asked for, on the Returns tab, the checks or
+the Rate-wise tab.
+
+**Take the books from the returns** (Books tab): where the books match the
+returns, one click fills them (every period, or the year's total when typed
+for the year): sales, notes and exempt from GSTR-1 + 1A (earlier years'
+amendments left out), ITC (4A less 4B), ITC reversed (4B) and RCM (3.1(d))
+from GSTR-3B. The books typed before are replaced (asked first); the books
+are marked as taken from the returns.
+
 Upload slots on the job, each optional:
 
 - portal **GSTR-9 JSON** (Prepare Offline → Download) and system-computed

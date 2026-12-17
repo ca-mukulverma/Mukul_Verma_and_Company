@@ -53,7 +53,7 @@ const schema = z.object({
       booksYear: month.optional(),
       bookRates: z.record(z.string().regex(/^(\d{4}-\d{2}|year)$/), z.object({ same: z.boolean().optional(), rates: rateTable.optional() })).optional(),
       booksSource: z
-        .object({ kind: z.literal("tally"), at: z.string().max(40), by: z.string().max(100), companies: z.array(z.string().max(150)).max(20) })
+        .object({ kind: z.enum(["tally", "returns"]), at: z.string().max(40), by: z.string().max(100), companies: z.array(z.string().max(150)).max(20) })
         .nullable()
         .optional(),
       hsn: z.array(hsnLine).max(5000).nullable().optional(),

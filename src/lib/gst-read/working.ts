@@ -136,6 +136,8 @@ export interface FileCheck {
   kind: PortalFile;
   // The return period on the portal ("2026-06"); a quarterly 3B/2B: the quarter's last month
   month: string;
+  // GSTR-1 JSON of a nil return: the portal has none, so it isn't asked for
+  nilReturn?: boolean;
 }
 
 export interface PeriodResult {
@@ -236,11 +238,12 @@ export function buildPeriod(input: PeriodInput): PeriodResult {
   });
   const newestFirst = (list: DocRead[]) => [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   // all: every saved document of the file (default: the one found)
-  const file = (label: string, kind: PortalFile, month: string, found: { doc: DocRead } | null, optional = false, all?: DocRead[]) =>
+  const file = (label: string, kind: PortalFile, month: string, found: { doc: DocRead } | null, optional = false, all?: DocRead[], nilReturn = false) =>
     files.push({
       label,
       kind,
       month,
+      ...(nilReturn && { nilReturn: true }),
       state: found ? "ok" : optional ? "optional" : "missing",
       docId: found?.doc.id ?? null,
       docs: found ? newestFirst(all ?? [found.doc]).map(toFileDoc) : [],
@@ -264,7 +267,8 @@ export function buildPeriod(input: PeriodInput): PeriodResult {
       month,
       json,
       iff || nilReturn,
-      docs.filter((d) => isSales(["GSTR1", "IFF"], "JSON", month)(d.read))
+      docs.filter((d) => isSales(["GSTR1", "IFF"], "JSON", month)(d.read)),
+      nilReturn
     );
     file(`${name} PDF${quarterly || months.length > 1 ? ` ${short(month)}` : ""}`, "GSTR1_PDF", month, pdf, iff);
     if (!json && !pdf) {

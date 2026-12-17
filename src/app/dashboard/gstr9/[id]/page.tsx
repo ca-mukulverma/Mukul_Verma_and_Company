@@ -22,7 +22,7 @@ import { ChecksList, TablesTab } from "@/components/gstr9/tables-tab";
 import { STAGE_STYLE } from "@/components/gstr9/stage";
 import { monthLabel } from "@/lib/gst-read/working";
 import { R9C_LABELS, STAGE_LABELS, fyLabel, fyText } from "@/lib/gstr9";
-import { ALL_ROWS, amendSplit, baseWorking, baseWorkingFull, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
+import { ALL_ROWS, amendSplit, baseWorking, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { addHeads } from "@/lib/gst-read/types";
 import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
@@ -476,7 +476,7 @@ function JobPage() {
       done: !!detail && (state.hsn ?? detail.gstr1.hsn ?? []).length > 0,
       hint: !detail ? "Waiting for the JSONs to be read" : (state.hsn ?? detail.gstr1.hsn ?? []).length ? "Rates and HSN for table 17 / 18 in" : "No HSN summary yet: read the GSTR-1 HSN or type it",
     },
-    { tab: "tally", no: 4, title: "Books", done: books.months > 0, hint: books.months > 0 ? `Books in (${state.booksSource?.kind === "tally" ? "from Tally" : "typed"})` : "Read the books from Tally (or type them)" },
+    { tab: "tally", no: 4, title: "Books", done: books.months > 0, hint: books.months > 0 ? `Books in (${state.booksSource?.kind === "tally" ? "from Tally" : state.booksSource?.kind === "returns" ? "taken from the returns" : "typed"})` : "Read the books from Tally (or type them)" },
     {
       tab: "differences",
       no: 5,
@@ -575,7 +575,17 @@ function JobPage() {
           <ReturnsTab job={job} onChanged={() => load(true)} label={monthLabel} />
         </TabsContent>
         <TabsContent value="books">
-          <BooksTab periods={periods} state={state} onChange={change} books={books} readOnly={readOnly} rates={rates} hasDetail={!!detail} />
+          <BooksTab
+            periods={periods}
+            state={state}
+            onChange={change}
+            books={books}
+            readOnly={readOnly}
+            rates={rates}
+            hasDetail={!!detail}
+            fromReturns={booksFromReturns(job.periods, amendSplit(job.year, detail).earlierByPeriod)}
+            userName={session?.user?.name ?? ""}
+          />
         </TabsContent>
         <TabsContent value="tally">
           <TallyTab
@@ -592,6 +602,7 @@ function JobPage() {
         </TabsContent>
         <TabsContent value="rates">
           <RatesTab
+            nilMonths={job.year.nilGstr1 ?? []}
             detail={detail}
             periods={periods}
             periodRates={rates}
