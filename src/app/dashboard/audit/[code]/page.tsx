@@ -81,6 +81,7 @@ export default function AuditClientPage({ params }: { params: Promise<{ code: st
             <button onClick={() => go("issues")} className="rounded-lg bg-white/15 px-3 py-2 text-left hover:bg-white/25"><span className="block text-lg font-semibold leading-none">{o.counts.open}</span>open queries</button>
             <button onClick={() => go("issues")} className="rounded-lg bg-white/15 px-3 py-2 text-left hover:bg-white/25"><span className="block text-lg font-semibold leading-none text-rose-200">{o.counts.high}</span>high</button>
             <div className="rounded-lg bg-white/15 px-3 py-2"><span className={`block text-sm font-semibold leading-tight ${stale ? "text-amber-200" : ""}`}>{when(o.state.lastPull)}</span>last Tally pull</div>
+            <button onClick={() => go("overview")} className={`rounded-lg px-3 py-2 text-left ${o.state.today?.pulls ? "bg-emerald-400/25 hover:bg-emerald-400/35" : "bg-rose-400/30 hover:bg-rose-400/40"}`}><span className="block text-lg font-semibold leading-none">{(o.state.today?.vouchers ?? 0).toLocaleString("en-IN")}</span>{o.state.today?.pulls ? "vouchers pulled today" : "nothing pulled today"}</button>
           </div>
         </div>
       </div>

@@ -8,6 +8,7 @@ import { lastSeen } from "@/lib/desk";
 import { defaultSettings, SOP_CLIENTS, withDefaults } from "@/lib/audit/settings";
 import { accessKey, auditClients, bad, issuesOf, K, settingsOf, syncState, update } from "@/lib/audit/server";
 import { onVisitList } from "@/lib/audit/categories";
+import { istDay, pulledOn } from "@/lib/audit/sync";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +32,7 @@ export async function GET() {
       return {
         code: c.code, name: s?.name ?? c.name, kind: s?.kind, staff: s?.staff?.name ?? null, level: admin ? "admin" : desks[accessKey(c.code)],
         open: open.length, high: open.filter((i) => i.severity === "high").length, awaiting: open.filter((i) => i.status === "not_done" && !i.reasonVerdict).length,
-        lastPull: st.lastPull, agentSeen: seen[c.code] ?? null,
+        lastPull: st.lastPull, agentSeen: seen[c.code] ?? null, today: pulledOn(st, istDay(new Date().toISOString())),
       };
     }),
   );

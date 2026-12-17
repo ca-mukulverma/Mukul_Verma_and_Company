@@ -14,7 +14,7 @@ import { followUps, makeFollowUp, markRead, sendFollowUp, yesterday } from "@/li
 import { followUpText } from "@/lib/audit/followup";
 import { newLedgerRows, type LedgerRegister } from "@/lib/audit/newledgers";
 import { logSent, mailDoc } from "@/lib/audit/share";
-import { validVoucher } from "@/lib/audit/sync";
+import { pulledOn, validVoucher } from "@/lib/audit/sync";
 import { allBalances, balanceOn, monthsBetween, normName, r2, Tree } from "@/lib/audit/books";
 import { cashCountDifference, cashLedgers } from "@/lib/audit/cash";
 import { LEDGER_PROMPT, ledgerAnswer, ledgerRequest, queryList } from "@/lib/audit/claude";
@@ -101,7 +101,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         const vouch = vl.length ? await vouchingOf(code, vl[0].from, vl[0].to) : null;
         const open = issues.filter((i) => i.status !== "closed" && onVisitList(i));
         return NextResponse.json({
-          who, settings: s, state: { lastPull: st.lastPull, lastPullPc: st.lastPullPc, fullDone: st.fullDone, months: st.months, log: st.log.slice(0, 20) },
+          who, settings: s, state: { lastPull: st.lastPull, lastPullPc: st.lastPullPc, fullDone: st.fullDone, months: st.months, log: st.log.slice(0, 20), today: pulledOn(st, today()), days: st.days ?? {} },
           agent: await health(code, st.lastPull, st.lastPullPc),
           company: m?.company ?? null, banks, ledgerCount: m?.ledgers.length ?? 0, mastersAt: m?.at ?? null, cashLedgers: m ? cashLedgers({ masters: m, vouchers: [] }) : [],
           counts: { open: open.length, high: open.filter((i) => i.severity === "high").length, notDone: open.filter((i) => i.status === "not_done").length, awaitingVerdict: awaitingVerdict(issues).length, pushed: open.filter((i) => i.pushed).length },

@@ -22,6 +22,7 @@ interface Row {
   awaiting: number;
   lastPull: string | null;
   agentSeen: string | null;
+  today?: { vouchers: number; pulls: number; last: string | null };
 }
 
 // Internal Audit: internal-audit clients (docs/AUDIT_DESK.md). Only MVC staff see it; the client sees nothing here.
@@ -75,6 +76,7 @@ export default function AuditPage() {
                     {c.high > 0 && <Badge variant="destructive">{c.high} high</Badge>}
                     {c.awaiting > 0 && <Badge>{c.awaiting} reasons to judge</Badge>}
                   </div>
+                  <TodayPull t={c.today} />
                   <p className={`text-xs ${stale ? "text-destructive" : "text-muted-foreground"}`}>
                     {stale && <AlertTriangle className="mr-1 inline h-3 w-3" />}
                     Agent last seen {when(c.agentSeen)} · last pull {when(c.lastPull)}
@@ -104,6 +106,16 @@ export default function AuditPage() {
         </Card>
       )}
       {data?.admin && <AuditAllotment />}
+    </div>
+  );
+}
+
+// Whether today's data has come in from the client's Tally: vouchers pulled today (IST)
+function TodayPull({ t }: { t?: { vouchers: number; pulls: number; last: string | null } }) {
+  const none = !t || t.pulls === 0;
+  return (
+    <div className={`rounded-md border px-3 py-2 text-sm ${none ? "border-rose-200 bg-rose-50 text-rose-700 dark:bg-rose-950/30" : "border-emerald-200 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200"}`}>
+      {none ? "No data pulled today" : <><b>{t!.vouchers.toLocaleString("en-IN")}</b> voucher(s) pulled today · {t!.pulls} pull(s), last {when(t!.last)}</>}
     </div>
   );
 }
