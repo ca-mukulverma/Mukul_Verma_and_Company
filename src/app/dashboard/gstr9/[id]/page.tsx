@@ -22,7 +22,7 @@ import { ChecksList, TablesTab } from "@/components/gstr9/tables-tab";
 import { STAGE_STYLE } from "@/components/gstr9/stage";
 import { monthLabel } from "@/lib/gst-read/working";
 import { R9C_LABELS, STAGE_LABELS, fyLabel, fyText } from "@/lib/gstr9";
-import { ALL_ROWS, baseWorking, baseWorkingFull, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
+import { ALL_ROWS, amendSplit, baseWorking, baseWorkingFull, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { addHeads } from "@/lib/gst-read/types";
 import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
@@ -275,7 +275,7 @@ function JobPage() {
   const rates = useMemo(() => periodRates(state, periods, detail), [state, periods, detail]);
   const booksRates = useMemo(() => booksRatesYear(rates), [rates]);
   const checks = useMemo(() => (job && values ? gstr9Checks(values, job.year, books, { detail, rates, periods, state }) : []), [job, values, books, detail, rates, periods, state]);
-  const cmp = useMemo(() => (job ? comparisons(job.periods, state) : []), [job, state]);
+  const cmp = useMemo(() => (job ? comparisons(job.periods, state, amendSplit(job.year, detail).earlierByPeriod) : []), [job, state, detail]);
   const base = useMemo(() => (job && values ? baseWorking(values, job.year, books, state, detail) : []), [job, values, books, state, detail]);
   // GSTR-1A read from its PDF (no rates) for the periods without a 1A JSON
   const oneA = useMemo(() => {

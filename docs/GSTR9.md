@@ -507,7 +507,12 @@ more than table 4 by it; the checks name the invoices and the amount, and the
 GSTR 9 summary shows it under GSTR-1. Without the month's PDF this year's
 change comes from the JSONs and the earlier years' isn't known (a check asks
 for the PDF); without a JSON the period isn't split (all in 4K / 4L, with a
-check). A detail read before this was kept needs "Read everything again".
+check). A detail read before this was kept needs "Read everything again". Against the books
+(Differences tab and the GSTR 9 working) GSTR-1 and GSTR-3B are taken less the
+earlier years' amendments, as those are not in this year's books; GSTR-1 vs
+GSTR-3B stays as filed. The GSTR 9 working takes them out on their own line,
+besides last year's tables 10 – 11 (a check warns if both have figures, as last
+year's 10 / 11 may hold the same invoices).
 
 Checks on screen (the same idea as the tool's *Validate*): 4N and 5N add up;
 6J and 8D explained; table 7 split equals the 3B reversal; CGST = SGST where
