@@ -14,7 +14,7 @@ import { Stat } from "./ui";
 export interface Overview {
   who: { id: string; name: string; role: "admin" | "reviewer" | "staff" | "viewer" };
   settings: AuditSettings;
-  state: { lastPull: string | null; lastPullPc?: string; fullDone: boolean; months: Record<string, unknown>; log: { at: string; pc: string; kind: string; count: number; note?: string }[] };
+  state: { lastPull: string | null; lastPullPc?: string; fullDone: boolean; months: Record<string, unknown>; log: { at: string; pc: string; kind: string; count: number; note?: string }[]; today?: { vouchers: number; pulls: number; last: string | null }; days?: Record<string, { vouchers: number; pulls: number; last: string }> };
   agent: AgentHealth & { folderWarning?: string | null };
   company: { name: string } | string | null;
   ledgerCount?: number;
@@ -197,6 +197,15 @@ function DataReceived({ o }: { o: Overview }) {
           <b>{total.toLocaleString("en-IN")}</b> vouchers in {months.length} month(s) · {o.ledgerCount ?? 0} ledgers{o.mastersAt ? ` (ledgers last read ${when(o.mastersAt)})` : ""} ·{" "}
           {o.state.fullDone ? <span className="text-green-700">first full pull done</span> : total ? <span className="text-amber-600">first full pull going on</span> : <span className="text-muted-foreground">nothing yet</span>}
         </p>
+        <div className={`rounded-lg border p-3 ${o.state.today?.pulls ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200" : "border-rose-200 bg-rose-50 text-rose-700 dark:bg-rose-950/30"}`}>
+          <p className="text-xs font-medium uppercase tracking-wide opacity-80">Pulled today</p>
+          {o.state.today?.pulls
+            ? <p><b className="text-xl">{o.state.today.vouchers.toLocaleString("en-IN")}</b> voucher(s) in {o.state.today.pulls} pull(s), last at {when(o.state.today.last)}</p>
+            : <p className="font-medium">No data pulled from Tally today yet.</p>}
+          {o.state.days && Object.keys(o.state.days).length > 1 && (
+            <p className="mt-1 text-xs opacity-80">Earlier days: {Object.entries(o.state.days).filter(([d]) => d !== todayIst()).slice(0, 6).map(([d, x]) => `${day(d)}: ${x.vouchers.toLocaleString("en-IN")}`).join(" · ")}</p>
+          )}
+        </div>
         {anyTally && !pcsWithCompany.length && (
           <p className="text-destructive"><AlertTriangle className="mr-1 inline h-4 w-4" />Tally is open, but no PC has &quot;{o.settings.tallyCompany}&quot; loaded. Open that company in Tally, or correct the name in Settings to match one below exactly.</p>
         )}

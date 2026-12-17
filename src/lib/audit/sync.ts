@@ -17,6 +17,8 @@ export interface SyncState {
   lastPullPc?: string;
   months: Record<string, number>; // yyyy-mm -> vouchers stored
   log: { at: string; pc: string; kind: string; count: number; note?: string }[]; // last 100
+  // vouchers pulled per day (IST), the last 14 days: shows whether today's data has come in
+  days?: Record<string, { vouchers: number; pulls: number; last: string }>;
 }
 
 export const emptyState = (): SyncState => ({ lastAlterId: 0, fullDone: false, lastPull: null, months: {}, log: [] });
@@ -53,8 +55,24 @@ export function sweepMonth(existing: Voucher[], guids: string[]) {
   return { kept: existing.filter((v) => keep.has(v.guid)), dropped: existing.filter((v) => !keep.has(v.guid)) };
 }
 
+export const istDay = (iso: string) => new Date(Date.parse(iso) + 330 * 60000).toISOString().slice(0, 10);
+
 export function logPull(st: SyncState, e: SyncState["log"][number]): SyncState {
-  return { ...st, log: [e, ...st.log].slice(0, 100) };
+  let days = st.days;
+  if (e.kind === "full" || e.kind === "changes") {
+    const d = istDay(e.at);
+    const cur = st.days?.[d] ?? { vouchers: 0, pulls: 0, last: e.at };
+    days = Object.fromEntries(Object.entries({ ...(st.days ?? {}), [d]: { vouchers: cur.vouchers + e.count, pulls: cur.pulls + 1, last: e.at } }).sort(([a], [b]) => b.localeCompare(a)).slice(0, 14));
+  }
+  return { ...st, log: [e, ...st.log].slice(0, 100), ...(days ? { days } : {}) };
+}
+
+/** Vouchers pulled on a day (IST): from the day counts, else (older state) from the pull log. */
+export function pulledOn(st: Pick<SyncState, "days" | "log">, day: string): { vouchers: number; pulls: number; last: string | null } {
+  const d = st.days?.[day];
+  if (d) return d;
+  const xs = (st.log ?? []).filter((e) => (e.kind === "full" || e.kind === "changes") && istDay(e.at) === day);
+  return { vouchers: xs.reduce((t, e) => t + e.count, 0), pulls: xs.length, last: xs[0]?.at ?? null };
 }
 
 /** Light checks on an upload before it is stored. */

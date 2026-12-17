@@ -128,3 +128,15 @@ test("WhatsApp text of a table: first rows and a count of the rest", () => {
   const t = TXT.shareText({ title: "T", sections: [{ head: ["a"], rows: Array.from({ length: 30 }, (_, i) => [i]) }] }, 25);
   assert.match(t, /and 5 more/);
 });
+
+test("vouchers pulled today: counted per day (IST) from the pulls, not from masters or sweeps", async () => {
+  const SY = await jiti.import(path.join(root, "src/lib/audit/sync.ts"));
+  let st = SY.emptyState();
+  st = SY.logPull(st, { at: "2026-12-16T20:00:00Z", pc: "PC", kind: "changes", count: 40 }); // 17 Dec 01:30 IST
+  st = SY.logPull(st, { at: "2026-12-17T05:00:00Z", pc: "PC", kind: "changes", count: 12 });
+  st = SY.logPull(st, { at: "2026-12-17T06:00:00Z", pc: "PC", kind: "masters", count: 800 });
+  st = SY.logPull(st, { at: "2026-12-15T06:00:00Z", pc: "PC", kind: "changes", count: 5 });
+  assert.deepEqual(SY.pulledOn(st, "2026-12-17"), { vouchers: 52, pulls: 2, last: "2026-12-17T05:00:00Z" });
+  assert.equal(SY.pulledOn(st, "2026-12-16").pulls, 0);
+  assert.equal(SY.pulledOn({ log: [{ at: "2026-12-17T05:00:00Z", pc: "PC", kind: "full", count: 9 }] }, "2026-12-17").vouchers, 9, "older state without day counts");
+});
