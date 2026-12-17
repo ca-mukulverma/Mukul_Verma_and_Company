@@ -120,7 +120,7 @@ export function TablesTab({
                       <td className="px-2 py-1 align-top">
                         <div>{r.label}</div>
                         {r.hint && <div className="text-[11px] text-muted-foreground">{r.hint}</div>}
-                        <PortalLine ours={result?.value ?? {}} portal={state.portal?.system?.rows[r.code]} cols={r.cols} />
+                        <PortalLine ours={result?.value ?? {}} portal={state.portal?.system?.rows[r.code]} cols={r.cols} formula={formula} />
                         {r.kind === "auto" && !!result?.changed.length && !readOnly && (
                           <button className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-sky-700 hover:underline dark:text-sky-400" onClick={() => reset(r.code)}>
                             <RotateCcw className="h-3 w-3" /> Back to the returns&apos; figures

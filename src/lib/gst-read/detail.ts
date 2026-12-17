@@ -64,7 +64,32 @@ export interface ChangeLine {
   filed: string;
   was: Heads | null;
   now: Heads | null;
-  change: Heads;
+  // null: an amendment of a document whose return isn't read (its change is
+  // only in the GSTR-1 PDF)
+  change: Heads | null;
+  // Came in through an amendment (B2BA, CDNRA…)
+  amended?: boolean;
+}
+
+// One amendment (B2BA, B2CLA, EXPA, CDNRA, CDNURA, B2CSA) in a return read.
+// It belongs to the year of the document it amends: an earlier year's goes
+// to that year's GSTR-9 (tables 10 / 11), not this year's 4K / 4L
+export interface AmendLine {
+  sec: Sec;
+  gstin?: string;
+  // The amended document's number now, and the original's
+  num?: string;
+  orig?: string;
+  // ISO date of the original document (B2CS: the 1st of the month amended)
+  date: string;
+  // The return that amended it
+  filed: string;
+  // As filed before (null: its return isn't read, as for an earlier year's)
+  was: Heads | null;
+  now: Heads;
+  // now – was; null when the original isn't read (the difference is then
+  // only in the GSTR-1 PDF's table 9A / 9C / 10)
+  change: Heads | null;
 }
 
 export interface HsnLine {
@@ -100,6 +125,9 @@ export interface Gstr1Detail {
   prevYear: { lines: ChangeLine[]; total: Heads };
   // Documents dated after the year in the year's returns (wrong dates)
   later: ChangeLine[];
+  // Every amendment in the year's returns (April – March), with the year of
+  // the document amended. Missing in a detail read before it was kept
+  amendments?: AmendLine[];
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -167,56 +195,76 @@ function isGstr1A(f: ReturnFile) {
   return /r1a|gstr-?1a/i.test(f.fileName);
 }
 
-// Reads every invoice and note of one return file into the register
-function readReturn(f: ReturnFile, docs: Map<string, Doc>, hsnByReturn: Map<string, HsnLine[]>) {
+// Reads every invoice and note of one return file into the register.
+// amends: the amendments read (by return and original document); alias: an
+// original document's key → the key an amendment gave it (a later amendment
+// still names the original number)
+function readReturn(f: ReturnFile, docs: Map<string, Doc>, hsnByReturn: Map<string, HsnLine[]>, amends: Map<string, AmendLine>, alias: Map<string, string>) {
   const data = f.data;
   const filed = monthOfFp(String(data.fp));
   const firstOf = (m: string) => `${m}-01`;
   const put = (d: Doc) => docs.set(d.key, d);
   const drop = (key: string) => docs.delete(key);
 
+  // An amendment: the document it amends comes out of the register, the
+  // amended one goes in, and the change is kept with the original's date.
+  // A file read again (a re-download) keeps the first reading
+  const amended = (origKey: string, orig: string | undefined, origDate: string | null, d: Doc | null) => {
+    const at = docs.has(origKey) ? origKey : alias.get(origKey);
+    const before = at ? docs.get(at) : undefined;
+    if (at) drop(at);
+    if (!d) return;
+    if (d.key !== origKey) alias.set(origKey, d.key);
+    put(d);
+    const id = `${filed}|${isGstr1A(f) ? "1A" : "1"}|${origKey}`;
+    if (amends.has(id)) return;
+    const now = signed(d, docTotal(d));
+    const was = before ? signed(before, docTotal(before)) : null;
+    amends.set(id, { sec: d.sec, gstin: d.gstin, num: d.num, orig, date: origDate ?? before?.date ?? d.date, filed, was, now, change: was ? subHeads(now, was) : null });
+  };
+
   for (const amend of [false, true]) {
     for (const p of (amend ? data.b2ba : data.b2b) ?? []) {
       const gstin = String(p.ctin ?? "").toUpperCase();
       for (const inv of p.inv ?? []) {
-        if (amend) drop(`inv|${gstin}|${docNo(inv.oinum)}`);
         const date = isoOf(inv.idt) ?? isoOf(inv.oidt);
-        if (!date) continue;
         const zero = inv.inv_typ === "SEWOP" ? "zero" : "nil";
-        put({ key: `inv|${gstin}|${docNo(inv.inum)}`, sec: "b2b", gstin, num: String(inv.inum), date, filed, type: inv.inv_typ, rcm: inv.rchrg === "Y", items: itemsOf(inv.itms, zero) });
+        const d: Doc | null = date ? { key: `inv|${gstin}|${docNo(inv.inum)}`, sec: "b2b", gstin, num: String(inv.inum), date, filed, type: inv.inv_typ, rcm: inv.rchrg === "Y", items: itemsOf(inv.itms, zero) } : null;
+        if (amend) amended(`inv|${gstin}|${docNo(inv.oinum)}`, inv.oinum != null ? String(inv.oinum) : undefined, isoOf(inv.oidt), d);
+        else if (d) put(d);
       }
     }
     for (const p of (amend ? data.b2cla : data.b2cl) ?? []) {
       for (const inv of p.inv ?? []) {
-        if (amend) drop(`inv|B2CL|${docNo(inv.oinum)}`);
         const date = isoOf(inv.idt) ?? isoOf(inv.oidt);
-        if (!date) continue;
-        put({ key: `inv|B2CL|${docNo(inv.inum)}`, sec: "b2cl", num: String(inv.inum), date, filed, items: itemsOf(inv.itms, "nil") });
+        const d: Doc | null = date ? { key: `inv|B2CL|${docNo(inv.inum)}`, sec: "b2cl", num: String(inv.inum), date, filed, items: itemsOf(inv.itms, "nil") } : null;
+        if (amend) amended(`inv|B2CL|${docNo(inv.oinum)}`, inv.oinum != null ? String(inv.oinum) : undefined, isoOf(inv.oidt), d);
+        else if (d) put(d);
       }
     }
     for (const p of (amend ? data.expa : data.exp) ?? []) {
       for (const inv of p.inv ?? []) {
-        if (amend) drop(`inv|EXP|${docNo(inv.oinum)}`);
         const date = isoOf(inv.idt) ?? isoOf(inv.oidt);
-        if (!date) continue;
-        put({ key: `inv|EXP|${docNo(inv.inum)}`, sec: "exp", num: String(inv.inum), date, filed, type: p.exp_typ, items: itemsOf(inv.itms, "zero") });
+        const d: Doc | null = date ? { key: `inv|EXP|${docNo(inv.inum)}`, sec: "exp", num: String(inv.inum), date, filed, type: p.exp_typ, items: itemsOf(inv.itms, "zero") } : null;
+        if (amend) amended(`inv|EXP|${docNo(inv.oinum)}`, inv.oinum != null ? String(inv.oinum) : undefined, isoOf(inv.oidt), d);
+        else if (d) put(d);
       }
     }
     for (const p of (amend ? data.cdnra : data.cdnr) ?? []) {
       const gstin = String(p.ctin ?? "").toUpperCase();
       for (const nt of p.nt ?? []) {
-        if (amend) drop(`note|${gstin}|${docNo(nt.ont_num)}`);
         const date = isoOf(nt.nt_dt) ?? isoOf(nt.ont_dt);
-        if (!date) continue;
         const zero = nt.inv_typ === "SEWOP" ? "zero" : "nil";
-        put({ key: `note|${gstin}|${docNo(nt.nt_num)}`, sec: "cdnr", gstin, num: String(nt.nt_num), date, filed, note: nt.ntty === "D" ? "D" : "C", type: nt.inv_typ, rcm: nt.rchrg === "Y", items: itemsOf(nt.itms, zero) });
+        const d: Doc | null = date ? { key: `note|${gstin}|${docNo(nt.nt_num)}`, sec: "cdnr", gstin, num: String(nt.nt_num), date, filed, note: nt.ntty === "D" ? "D" : "C", type: nt.inv_typ, rcm: nt.rchrg === "Y", items: itemsOf(nt.itms, zero) } : null;
+        if (amend) amended(`note|${gstin}|${docNo(nt.ont_num)}`, nt.ont_num != null ? String(nt.ont_num) : undefined, isoOf(nt.ont_dt), d);
+        else if (d) put(d);
       }
     }
     for (const nt of (amend ? data.cdnura : data.cdnur) ?? []) {
-      if (amend) drop(`note|UR|${docNo(nt.ont_num)}`);
       const date = isoOf(nt.nt_dt) ?? isoOf(nt.ont_dt);
-      if (!date) continue;
-      put({ key: `note|UR|${docNo(nt.nt_num)}`, sec: "cdnur", num: String(nt.nt_num), date, filed, note: nt.ntty === "D" ? "D" : "C", type: nt.typ, items: itemsOf(nt.itms, /^EXPWOP/.test(nt.typ ?? "") ? "zero" : "nil") });
+      const d: Doc | null = date ? { key: `note|UR|${docNo(nt.nt_num)}`, sec: "cdnur", num: String(nt.nt_num), date, filed, note: nt.ntty === "D" ? "D" : "C", type: nt.typ, items: itemsOf(nt.itms, /^EXPWOP/.test(nt.typ ?? "") ? "zero" : "nil") } : null;
+      if (amend) amended(`note|UR|${docNo(nt.ont_num)}`, nt.ont_num != null ? String(nt.ont_num) : undefined, isoOf(nt.ont_dt), d);
+      else if (d) put(d);
     }
   }
 
@@ -233,12 +281,18 @@ function readReturn(f: ReturnFile, docs: Map<string, Doc>, hsnByReturn: Map<stri
     }
     for (const d of byPos.values()) put(d);
   }
+  // The rows of one month and place amended together (one row per type of
+  // supply) replace it as one
+  const b2csa = new Map<string, Doc>();
   for (const row of data.b2csa ?? []) {
     const month = /^\d{6}$/.test(String(row.omon ?? "")) ? monthOfFp(String(row.omon)) : null;
     if (!month) continue;
     const key = `b2cs|${month}|${row.pos ?? ""}`;
-    put({ key, sec: "b2cs", date: firstOf(month), filed, items: itemsOf(row.itms, "nil") });
+    const d = b2csa.get(key) ?? { key, sec: "b2cs" as const, date: firstOf(month), filed, items: [] };
+    d.items.push(...itemsOf(row.itms, "nil"));
+    b2csa.set(key, d);
   }
+  for (const d of b2csa.values()) amended(d.key, undefined, d.date, d);
 
   // Nil, exempt and non-GST (table 8): the month's figures
   const nil = data.nil?.inv;
@@ -307,11 +361,18 @@ export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gst
 
   const docs = new Map<string, Doc>();
   const hsnByReturn = new Map<string, HsnLine[]>();
+  const amends = new Map<string, AmendLine>();
+  const alias = new Map<string, string>();
   let asFiled: Map<string, Doc> | null = null;
   for (const { f, month } of ordered) {
     if (month > yearEnd && !asFiled) asFiled = new Map(docs);
-    readReturn(f, docs, hsnByReturn);
+    readReturn(f, docs, hsnByReturn, amends, alias);
   }
+  // The amendments in the year's own returns
+  const amendments = [...amends.values()].filter((a) => a.filed >= `${fy}-04` && a.filed <= yearEnd).sort((a, b) => a.filed.localeCompare(b.filed) || a.date.localeCompare(b.date));
+  // An earlier year's document amended in the year's returns: its line on
+  // the Next year tab shows the change where known, not the whole value
+  const amendOf = new Map(amendments.filter((a) => fyOf(a.date) < fy).map((a) => [`${a.filed}|${a.sec}|${a.gstin ?? ""}|${a.num ?? a.date}`, a]));
   if (!asFiled) asFiled = new Map(docs);
 
   const inYear = (d: Doc) => fyOf(d.date) === fy;
@@ -349,8 +410,8 @@ export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gst
   }
   const pos = (h: Heads): Heads => ({ taxable: Math.max(h.taxable, 0), igst: Math.max(h.igst, 0), cgst: Math.max(h.cgst, 0), sgst: Math.max(h.sgst, 0), cess: Math.max(h.cess, 0) });
   const negPart = (h: Heads): Heads => pos(neg(h));
-  const added = addHeads(...nextLines.map((l) => pos(l.change)));
-  const reduced = addHeads(...nextLines.map((l) => negPart(l.change)));
+  const added = addHeads(...nextLines.map((l) => pos(l.change ?? ZERO)));
+  const reduced = addHeads(...nextLines.map((l) => negPart(l.change ?? ZERO)));
 
   // Documents of other years in the year's own returns
   const prevLines: ChangeLine[] = [];
@@ -358,7 +419,8 @@ export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gst
   for (const d of asFiled.values()) {
     if (d.filed > yearEnd || d.filed < `${fy}-04`) continue;
     const h = signed(d, docTotal(d));
-    const line = { sec: d.sec, gstin: d.gstin, num: d.num, date: d.date, filed: d.filed, was: null, now: h, change: h };
+    const a = amendOf.get(`${d.filed}|${d.sec}|${d.gstin ?? ""}|${d.num ?? d.date}`);
+    const line: ChangeLine = a ? { sec: d.sec, gstin: d.gstin, num: d.num, date: d.date, filed: d.filed, was: a.was, now: h, change: a.change, amended: true } : { sec: d.sec, gstin: d.gstin, num: d.num, date: d.date, filed: d.filed, was: null, now: h, change: h };
     if (fyOf(d.date) < fy) prevLines.push(line);
     else if (fyOf(d.date) > fy) later.push(line);
   }
@@ -385,8 +447,11 @@ export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gst
       ratesAsFiled,
       hsn,
       nextYear: { lines: nextLines.sort((a, b) => a.date.localeCompare(b.date)), added, reduced },
+      // Amended ones count only where their change is known (the rest is in
+      // the GSTR-1 PDF: see the GSTR-9 tab's earlier years' amendments)
       prevYear: { lines: prevLines.sort((a, b) => a.date.localeCompare(b.date)), total: addHeads(...prevLines.map((l) => l.change)) },
       later,
+      amendments,
     },
     docs: salesDocs,
   };

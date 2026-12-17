@@ -276,7 +276,7 @@ function JobPage() {
   const booksRates = useMemo(() => booksRatesYear(rates), [rates]);
   const checks = useMemo(() => (job && values ? gstr9Checks(values, job.year, books, { detail, rates, periods, state }) : []), [job, values, books, detail, rates, periods, state]);
   const cmp = useMemo(() => (job ? comparisons(job.periods, state) : []), [job, state]);
-  const base = useMemo(() => (job && values ? baseWorking(values, job.year, books, state) : []), [job, values, books, state]);
+  const base = useMemo(() => (job && values ? baseWorking(values, job.year, books, state, detail) : []), [job, values, books, state, detail]);
   // GSTR-1A read from its PDF (no rates) for the periods without a 1A JSON
   const oneA = useMemo(() => {
     if (!job) return null;
@@ -310,7 +310,7 @@ function JobPage() {
         import("@/lib/gstr9-linked-excel"),
         import("exceljs").then((m) => m.default),
       ]);
-      const full = baseWorkingFull(values, job.year, books, state);
+      const full = baseWorkingFull(values, job.year, books, state, detail);
       // The documents bill by bill, and the books against them (Tally)
       let docs: Awaited<ReturnType<typeof import("@/components/gstr9/tally-pull").loadDetailDocs>> | null = null;
       let match: { sales: MatchLine[]; purchases: MatchLine[] } | null = null;
