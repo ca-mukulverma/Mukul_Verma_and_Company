@@ -10,11 +10,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { apiError } from "@/components/compliance/types";
 import { gstr9PartyTarget, useGstDownloads } from "@/components/compliance/gst-download-queue";
 import type { PeriodResult } from "@/lib/gst-read/working";
-import { ANNUAL_KINDS, FILE_KIND_LABELS, type Gstr9FileKind } from "@/lib/gstr9";
+import { ANNUAL_KINDS, FILE_KIND_LABELS, isMonthlyKind, type Gstr9FileKind } from "@/lib/gstr9";
+import type { ClientRef } from "@/components/compliance/return-save";
 import type { Gstr9JobDetail } from "@/lib/gstr9-server";
 import { cn } from "@/lib/utils";
 import { HeadsTd, HeadsTh } from "./cells";
 import { uploadGstr9File } from "./upload";
+import { identifyFiles, type Identified } from "./identify";
 import { YearDownloads } from "./year-downloads";
 
 // The year's returns, period by period (docs/GSTR9.md §6): which files are
@@ -53,21 +55,52 @@ export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onC
     });
   };
 
-  const uploadReturns = async (list: FileList | null) => {
+  // Any files: each is read for what it is, checked against this GSTR-9's
+  // GSTIN and year, and kept where it is read from (a client's monthly
+  // returns: its Compliance documents; the rest: this GSTR-9)
+  const [report, setReport] = useState<{ name: string; ok: boolean; message: string }[]>([]);
+  const uploadAny = async (list: FileList | null) => {
     if (!list?.length) return;
     setUploading("returns");
-    let ok = 0;
-    for (const file of Array.from(list)) {
-      try {
-        await uploadGstr9File(job.id, file);
-        ok++;
-      } catch (e) {
-        toast.error(e instanceof Error && !axios.isAxiosError(e) ? e.message : `${file.name}: ${apiError(e, "couldn't be saved")}`);
+    setReport([]);
+    const out: { name: string; ok: boolean; message: string }[] = [];
+    try {
+      const found = await identifyFiles(Array.from(list), { gstin: job.gstin, financialYear: job.financialYear });
+      for (const f of found) if (!f.ok) out.push({ name: f.file.name, ok: false, message: f.why });
+      const good = found.filter((f): f is Extract<Identified, { ok: true }> => f.ok);
+      const toCompliance = good.filter((f) => !party && isMonthlyKind(f.kind));
+      for (const f of good.filter((x) => !toCompliance.includes(x))) {
+        try {
+          const r = await uploadGstr9File(job.id, f.file, isMonthlyKind(f.kind) ? undefined : { kind: f.kind });
+          out.push({ name: f.file.name, ok: true, message: `${f.what}${r.duplicate ? ": already saved" : ": saved"}` });
+        } catch (e) {
+          out.push({ name: f.file.name, ok: false, message: e instanceof Error && !axios.isAxiosError(e) ? e.message : `${f.what}: ${apiError(e, "couldn't be saved")}` });
+        }
       }
+      if (toCompliance.length) {
+        if (!queue) {
+          for (const f of toCompliance) out.push({ name: f.file.name, ok: false, message: `${f.what}: upload it from the client's page (Compliance → Upload documents)` });
+        } else {
+          try {
+            const { data: refs } = await axios.get<ClientRef[]>(`/api/gstr9/jobs/${job.id}/party`);
+            const saved = await queue.saveClientFiles(refs, toCompliance.map((f) => f.file));
+            saved.forEach((x, i) => {
+              const what = toCompliance[i]?.what ?? x.name;
+              out.push({ name: x.name, ok: x.ok, message: x.ok ? `${what}: saved to the client's Compliance documents${x.message ? ` (${x.message})` : ""}` : `${what}: ${x.message ?? "not saved"}` });
+            });
+          } catch (e) {
+            for (const f of toCompliance) out.push({ name: f.file.name, ok: false, message: `${f.what}: ${apiError(e, "couldn't be saved")}` });
+          }
+        }
+      }
+    } finally {
+      setUploading(null);
+      setReport(out);
+      const ok = out.filter((x) => x.ok).length;
+      if (ok) toast.success(`${ok} file${ok > 1 ? "s" : ""} saved`);
+      if (out.length > ok) toast.error(`${out.length - ok} file${out.length - ok > 1 ? "s" : ""} not saved: see the list under the buttons`);
+      onChanged();
     }
-    setUploading(null);
-    if (ok) toast.success(`${ok} file${ok > 1 ? "s" : ""} saved`);
-    onChanged();
   };
 
   const uploadAnnual = async (list: FileList | null) => {
@@ -115,26 +148,45 @@ export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onC
                 : `Download ${missing.length} missing file${missing.length > 1 ? "s" : ""} from the GST portal`}
           </Button>
         )}
+        <Button variant="outline" onClick={() => fileInput.current?.click()} disabled={!!uploading}>
+          {uploading === "returns" ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Upload className="mr-1 h-4 w-4" />}
+          Upload files
+        </Button>
+        <input ref={fileInput} type="file" multiple hidden accept=".pdf,.json,.zip,.xlsx" onChange={(e) => (uploadAny(e.target.files), (e.target.value = ""))} />
         {party ? (
-          <>
-            <Button variant="outline" onClick={() => fileInput.current?.click()} disabled={!!uploading}>
-              {uploading === "returns" ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Upload className="mr-1 h-4 w-4" />}
-              Upload returns
-            </Button>
-            <input ref={fileInput} type="file" multiple hidden accept=".pdf,.json,.zip" onChange={(e) => (uploadReturns(e.target.files), (e.target.value = ""))} />
-            <span className="text-xs text-muted-foreground">
-              GSTR-1 JSON, GSTR-1 / 1A / 3B PDF and GSTR-2B JSON: each is read and placed in its month. A GSTR-1 JSON asked for on the portal takes about 20 minutes: collect it from the download bar.
-            </span>
-          </>
+          <span className="text-xs text-muted-foreground">
+            Any return files, several at once, ZIPs too: GSTR-1 / IFF / 1A JSON or PDF, GSTR-3B PDF, GSTR-2B JSON, the GSTR-9 PDFs and Table 8A. Each is read for its GSTIN and month, and placed. A GSTR-1 JSON asked for on the portal takes about 20 minutes: collect it from the download bar.
+          </span>
         ) : (
           <span className="text-xs text-muted-foreground">
-            A regular client&apos;s returns are its Compliance files (nothing is saved twice).{" "}
+            Any return files, several at once, ZIPs too: each is read for its GSTIN and month. A regular client&apos;s monthly returns are saved to its Compliance files (nothing is saved twice); the GSTR-9 PDFs and Table 8A here.{" "}
             <Link href={`/dashboard/clients/${job.clientId}`} className="inline-flex items-center gap-0.5 text-sky-700 hover:underline dark:text-sky-400">
               Open the client <ExternalLink className="h-3 w-3" />
             </Link>
           </span>
         )}
       </div>
+
+      {report.length > 0 && (
+        <div className="rounded-md border p-2 text-xs">
+          <div className="mb-1 flex items-center justify-between">
+            <span className="font-medium">Files uploaded</span>
+            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setReport([])} aria-label="Close">
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+          <ul className="space-y-0.5">
+            {report.map((r, i) => (
+              <li key={i} className="flex items-start gap-1.5">
+                {r.ok ? <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" /> : <X className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />}
+                <span>
+                  <span className="font-medium">{r.name}</span> · {r.message.startsWith(`${r.name}: `) ? r.message.slice(r.name.length + 2) : r.message}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="overflow-x-auto rounded-md border">
         <table className="w-full text-xs">

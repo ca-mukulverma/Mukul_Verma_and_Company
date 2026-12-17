@@ -31,8 +31,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     // The same file again: nothing new
     const same = await tx.gstr9File.findFirst({ where: { jobId: id, kind: f.kind, sha256: f.sha256 }, select: { id: true } });
     if (same) return { id: same.id, duplicate: true };
-    // One copy of a monthly return per month (a 2B in parts keeps every part)
-    if (month && f.kind !== "GSTR2B_JSON" && f.kind !== "GSTR2B_OTHER") {
+    // One copy of a monthly return per month. A 2B or GSTR-1 / 1A JSON in
+    // parts keeps every part (the JSONs are read in order, a later copy of a
+    // document replacing the earlier one)
+    if (month && !["GSTR2B_JSON", "GSTR2B_OTHER", "GSTR1_JSON", "GSTR1A_JSON"].includes(f.kind)) {
       await tx.gstr9File.deleteMany({ where: { jobId: id, kind: f.kind, month } });
     }
     const file = await tx.gstr9File.create({

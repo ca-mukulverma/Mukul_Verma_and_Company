@@ -209,6 +209,30 @@ or *not filed / not available*.
 
 ### 6.5 Annual and other files (upload now, automate later)
 
+**Upload files** (Returns tab, every job): any files, several at once, ZIPs
+opened (each return file in them taken on its own). Each is read in the
+browser for what it is (`src/components/gstr9/identify.ts`): a month's return
+(GSTR-1 / IFF / 1A JSON or PDF, GSTR-3B PDF, GSTR-2B JSON) by its GSTIN and
+month; the portal's GSTR-9 PDFs (system-computed; filed GSTR-9 / 9C, this
+year's or last year's by its financial year); the Table 8A Excel. A file of
+another GSTIN, or a month outside the year and April – October next year, is
+refused with the reason. A regular client's monthly returns go to its
+Compliance documents (by GSTIN and period, as the GST download saves them);
+everything else, and an outside party's returns, to the job. A GSTR-1 / 1A
+JSON in parts keeps every part. Files it doesn't recognise go under the slots
+below, with their kind.
+
+A **nil GSTR-1** (its PDF shows nil, or the period is marked nil) has no JSON
+on the portal: its month is not asked for, on the Returns tab, the checks or
+the Rate-wise tab.
+
+**Take the books from the returns** (Books tab): where the books match the
+returns, one click fills them (every period, or the year's total when typed
+for the year): sales, notes and exempt from GSTR-1 + 1A (earlier years'
+amendments left out), ITC (4A less 4B), ITC reversed (4B) and RCM (3.1(d))
+from GSTR-3B. The books typed before are replaced (asked first); the books
+are marked as taken from the returns.
+
 Upload slots on the job, each optional:
 
 - portal **GSTR-9 JSON** (Prepare Offline → Download) and system-computed
@@ -354,8 +378,8 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
 - **Next year** tab: tables 10 / 11 from the changes in Apr–Oct GSTR-1;
   2B documents of the year in next year's 2B, ticked when claimed (8C / 13);
   earlier years' documents in this year's 2B, ticked (6A1); later-dated
-  documents listed. Missing Apr–Oct files are shown with a download (2B;
-  parties' GSTR-1 JSON is uploaded by hand).
+  documents listed. Missing Apr–Oct files are shown with a download (2B
+  and GSTR-1 JSON, a party's too: collected with the party's login).
 
 **Books from Tally** tab (`src/lib/gstr9-books.ts`, `src/components/gstr9/tally-*.tsx`):
 

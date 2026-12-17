@@ -43,7 +43,12 @@ export function BooksTab({
   readOnly,
   rates,
   hasDetail,
+  fromReturns = {},
+  userName = "",
 }: {
+  // The books as the returns give them, by period (booksFromReturns)
+  fromReturns?: Record<string, BookMonth>;
+  userName?: string;
   periods: WorkPeriod[];
   state: WorkingState;
   onChange: (next: WorkingState) => void;
@@ -79,6 +84,30 @@ export function BooksTab({
     else delete b.exempt;
     setBook(p, b);
   };
+  // The returns' figures as the books, when they match: every period (or the
+  // year's total, books typed for the year) replaced
+  const fillFromReturns = () => {
+    const keys = Object.keys(fromReturns);
+    if (!keys.length) return;
+    const typed = yearly ? (state.booksYear && Object.keys(state.booksYear).length ? 1 : 0) : rows.filter((r) => bookOf(r.key)).length;
+    const ask = `Take the books from the returns${yearly ? " (the year's total)" : ""}?\n\nSales, notes and exempt from GSTR-1 + 1A; ITC, ITC reversed and RCM from GSTR-3B. Use this only where the books match the returns.${
+      typed ? `\n\nThe books typed${state.booksSource?.kind === "tally" ? " or filled from Tally" : ""} for ${yearly ? "the year" : `${typed} period(s)`} are replaced.` : ""
+    }`;
+    if (!confirm(ask)) return;
+    const source = { kind: "returns" as const, at: new Date().toISOString(), by: userName, companies: [] };
+    if (yearly) {
+      onChange({ ...state, booksYear: sumBooks(Object.values(fromReturns)) ?? {}, booksSource: source });
+      return;
+    }
+    const next = { ...state.books };
+    for (const r of rows) {
+      const b = fromReturns[r.key];
+      if (!b) continue;
+      for (const m of r.months) delete next[m];
+      next[r.key] = b;
+    }
+    onChange({ ...state, books: next, booksSource: source });
+  };
   const setMode = (mode: "monthly" | "yearly") => {
     if (mode === state.booksMode) return;
     const other = mode === "yearly" ? "month by month" : "for the year";
@@ -102,6 +131,17 @@ export function BooksTab({
             </button>
           ))}
         </div>
+        {!readOnly && (
+          <Button size="sm" variant="outline" onClick={fillFromReturns} disabled={!Object.keys(fromReturns).length} title="Sales from GSTR-1 + 1A; ITC and RCM from GSTR-3B">
+            <Copy className="mr-1 h-3.5 w-3.5" /> Take the books from the returns
+          </Button>
+        )}
+        {state.booksSource?.kind === "returns" && (
+          <span className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+            Taken from the returns on {new Date(state.booksSource.at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
+            {state.booksSource.by ? ` by ${state.booksSource.by}` : ""} (sales, notes, exempt, ITC and RCM; advances are not taken); changes typed since are yours
+          </span>
+        )}
         {state.booksSource?.kind === "tally" && (
           <span className="rounded border border-sky-300 bg-sky-50 px-2 py-0.5 text-xs text-sky-800 dark:bg-sky-950/30 dark:text-sky-300">
             Filled from Tally ({state.booksSource.companies.join(", ")}) on {new Date(state.booksSource.at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} by {state.booksSource.by}; changes typed since are yours

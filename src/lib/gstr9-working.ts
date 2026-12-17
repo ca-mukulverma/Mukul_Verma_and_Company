@@ -127,7 +127,9 @@ export interface WorkingState {
   // Books by rate, by month (or "year"): the same as GSTR-1, or typed
   bookRates?: Record<string, BookRates>;
   // Where the books came from: typed, or filled from Tally
-  booksSource?: { kind: "tally"; at: string; by: string; companies: string[] } | null;
+  // Where the books came from: Tally, or the returns themselves (when the
+  // books match them); companies: Tally's
+  booksSource?: { kind: "tally" | "returns"; at: string; by: string; companies: string[] } | null;
   // Table 17 as corrected by staff (left out: GSTR-1's HSN summary)
   hsn?: Hsn17Line[] | null;
   // 2B documents ticked as claimed: of the year in next year's 3B (8C / 13),
@@ -343,6 +345,9 @@ export interface YearReturns {
   // and the months whose GSTR-1 PDF is saved: split by the year of the
   // documents amended in amendSplit
   amendments?: { start: string; months: string[]; pdf: Heads; pdfMonths: string[] }[];
+  // Months whose GSTR-1 is a nil return (its PDF shows nil, or marked so):
+  // no GSTR-1 JSON exists on the portal for them
+  nilGstr1?: string[];
 }
 
 export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearReturns {
@@ -382,6 +387,7 @@ export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearRetur
     missingPaid: withPeriod.filter((x) => !paymentUsable(x.read)).map((x) => x.start),
     missing3b: periods.filter((p) => !p.files.some((f) => f.kind === "GSTR3B_PDF" && f.docId)).map((p) => p.start),
     missing2b: periods.filter((p) => p.files.some((f) => f.kind === "GSTR2B_JSON" && !f.docId)).map((p) => p.start),
+    nilGstr1: periods.flatMap((p) => p.files.filter((f) => f.kind === "GSTR1_JSON" && f.nilReturn).map((f) => f.month)),
     amendments: periods.map((p) => ({
       start: p.start,
       months: p.months,
@@ -836,7 +842,9 @@ export function gstr9Checks(
       // A quarterly filer's GSTR-1 is the quarter's last month (IFF in the
       // other months is optional)
       const needed = periods.length ? periods.map((p) => (p.quarterly ? { key: p.key, month: p.months[p.months.length - 1] } : { key: p.key, month: p.key })) : d.gstr1.missing.map((m) => ({ key: m, month: m }));
-      const missing = needed.filter((n) => d.gstr1.missing.includes(n.month));
+      // A nil GSTR-1 has no JSON on the portal: not asked for
+      const nil = new Set(y.nilGstr1 ?? []);
+      const missing = needed.filter((n) => d.gstr1.missing.includes(n.month) && !nil.has(n.month));
       if (missing.length) checks.push({ level: "warn", text: `GSTR-1 JSON not saved for ${missing.map((n) => label(n.key)).join(", ")}: rate-wise and HSN are incomplete` });
       if (d.gstr1.later.length) checks.push({ level: "warn", text: `${d.gstr1.later.length} document(s) in this year's GSTR-1 are dated after the year: check their dates` });
     }
@@ -978,6 +986,41 @@ const y2bOf = (values: Map<string, RowResult>): Heads => {
 export interface BooksYear {
   months: number;
   total: { sales: Heads; notes: Heads; exempt: number; itc: Heads; rcm: Heads; itcReversed: Heads };
+}
+
+// The books taken from the returns, period by period (start → its books),
+// for when the books match them: sales from GSTR-1 + 1A (B2B, B2C, exports
+// and this year's amendments; earlier years' amendments left out, as they
+// are not in this year's books), credit less debit notes, exempt; ITC other
+// than RCM as GSTR-3B 4A less 4B (4B as the ITC reversed), RCM as 3.1(d).
+// A period without its GSTR-1 or GSTR-3B read has none of those figures.
+export function booksFromReturns(periods: PeriodResult[], earlier: Record<string, Heads> = {}): Record<string, BookMonth> {
+  const out: Record<string, BookMonth> = {};
+  const some = (h: Heads | undefined) => (h && !isNil(h, 0.01) ? h : undefined);
+  for (const p of periods) {
+    const r = p.rows;
+    const b: BookMonth = {};
+    if (r.g1_net || r.a_net) {
+      const amend = subHeads(addHeads(r.g1_amend, r.a_amend), earlier[p.start] ?? ZERO);
+      const sales = some(addHeads(r.g1_b2b, r.g1_b2c, r.g1_exp, r.a_b2b, r.a_b2c, r.a_exp, amend));
+      const notes = some(subHeads(addHeads(r.g1_cn, r.a_cn), addHeads(r.g1_dn, r.a_dn)));
+      const exempt = round2(addHeads(r.g1_free, r.a_free).taxable);
+      if (sales) b.sales = sales;
+      if (notes) b.notes = notes;
+      if (Math.abs(exempt) >= 0.01) b.exempt = exempt;
+    }
+    if (r.itc_net) {
+      const tax = (h: Heads | undefined) => (h ? some({ ...h, taxable: 0 }) : undefined);
+      const itc = tax(r.itc_net);
+      const rcm = tax(r.rcm_out);
+      const reversed = tax(r.itc_rev);
+      if (itc) b.itc = itc;
+      if (rcm) b.rcm = rcm;
+      if (reversed) b.itcReversed = reversed;
+    }
+    if (Object.keys(b).length) out[p.start] = b;
+  }
+  return out;
 }
 
 export function booksYear(state: WorkingState, months: string[]): BooksYear {

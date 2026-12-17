@@ -63,7 +63,10 @@ export function RatesTab({
   aato,
   readOnly,
   reading,
+  nilMonths = [],
 }: {
+  // Months whose GSTR-1 is nil: no JSON exists for them
+  nilMonths?: string[];
   detail: JobDetail | null;
   periods: WorkPeriod[];
   periodRates: PeriodRates[];
@@ -124,7 +127,7 @@ export function RatesTab({
                 Read {new Date(detail.builtAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} by {detail.builtBy}: {detail.files.sales} GSTR-1 / 1A and {detail.files.twoB} GSTR-2B JSON files (the year and April – October next year).
               </div>
               {(() => {
-                const miss = periods.filter((p) => detail.gstr1.missing.includes(p.months[p.months.length - 1])).map((p) => p.label);
+                const miss = periods.filter((p) => detail.gstr1.missing.includes(p.months[p.months.length - 1]) && !nilMonths.includes(p.months[p.months.length - 1])).map((p) => p.label);
                 return miss.length > 0 && <div className="text-amber-700 dark:text-amber-400">No GSTR-1 JSON for {miss.join(", ")}: download them (Returns tab): they are read by themselves once saved.</div>;
               })()}
               {detail.errors.map((e) => (
