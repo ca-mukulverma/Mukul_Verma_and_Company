@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useGstDownloads } from "@/components/compliance/gst-download-queue";
+import { gstr9PartyTarget, useGstDownloads } from "@/components/compliance/gst-download-queue";
 import { addHeads, Heads } from "@/lib/gst-read/types";
 import { amendSplit, periodLabel } from "@/lib/gstr9-working";
 import { purchaseKey, type ChangeLine, type PurchaseDoc } from "@/lib/gst-read/detail";
@@ -201,18 +201,13 @@ export function NextYearTab({
 
   const download = () => {
     if (!queue) return;
-    const files = [...(party ? [] : missing.g1.map((month) => ({ kind: "GSTR1_JSON" as const, month }))), ...missing.b2.map((month) => ({ kind: "GSTR2B_JSON" as const, month }))];
+    const files = [...missing.g1.map((month) => ({ kind: "GSTR1_JSON" as const, month })), ...missing.b2.map((month) => ({ kind: "GSTR2B_JSON" as const, month }))];
     queue.enqueue({
       clientId: party ? `gstr9-${job.partyId}` : job.clientId!,
       clientName: job.name,
       gstin: job.gstin,
       files,
-      ...(party && {
-        target: {
-          loginUrl: `/api/gstr9/parties/${job.partyId}/login`,
-          save: async (fetched: File[]) => (await import("./upload")).savePortalFiles(job.id, fetched),
-        },
-      }),
+      ...(party && job.partyId && { target: gstr9PartyTarget({ jobId: job.id, partyId: job.partyId }) }),
     });
   };
 
@@ -253,12 +248,12 @@ export function NextYearTab({
           </div>
           <p className="text-muted-foreground">
             {party
-              ? "An outside party's GSTR-1 JSON is uploaded on the Returns tab (Upload returns); the 2B can be downloaded here."
+              ? "An outside party's files are saved on this job. The GSTR-1 JSON is asked for on the portal and collected in about 20 minutes (the bar at the bottom), with the party's login."
               : "The client's files are saved in Compliance. The GSTR-1 JSON is asked for on the portal and collected in about 20 minutes (the bar at the bottom)."}{" "}
             Once saved they are read by themselves.
           </p>
         </div>
-        {queue && (missing.b2.length > 0 || (!party && missing.g1.length > 0)) && (
+        {queue && (missing.b2.length > 0 || missing.g1.length > 0) && (
           <Button onClick={download}>
             <Download className="mr-1 h-4 w-4" /> Download the missing files
           </Button>

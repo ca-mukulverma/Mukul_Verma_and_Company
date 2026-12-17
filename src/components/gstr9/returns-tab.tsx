@@ -8,23 +8,19 @@ import { Check, Download, ExternalLink, Loader2, Trash2, Upload, X } from "lucid
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiError } from "@/components/compliance/types";
-import { useGstDownloads } from "@/components/compliance/gst-download-queue";
+import { gstr9PartyTarget, useGstDownloads } from "@/components/compliance/gst-download-queue";
 import type { PeriodResult } from "@/lib/gst-read/working";
-import type { PortalFile } from "@/lib/gst-portal";
 import { ANNUAL_KINDS, FILE_KIND_LABELS, type Gstr9FileKind } from "@/lib/gstr9";
 import type { Gstr9JobDetail } from "@/lib/gstr9-server";
 import { cn } from "@/lib/utils";
 import { HeadsTd, HeadsTh } from "./cells";
-import { savePortalFiles, uploadGstr9File } from "./upload";
+import { uploadGstr9File } from "./upload";
 import { YearDownloads } from "./year-downloads";
 
 // The year's returns, period by period (docs/GSTR9.md §6): which files are
 // there, the main figures, and how to get what is missing. A regular
 // client's files are its Compliance files; an outside party's are kept here.
 
-// The GSTR-1 JSON is asked for on the portal and collected later; the
-// collect bar works for clients only, so for outside parties the PDF is used
-const PARTY_FETCH: PortalFile[] = ["GSTR1_PDF", "GSTR1A_PDF", "GSTR3B_PDF", "GSTR2B_JSON"];
 
 export const periodName = (p: Pick<PeriodResult, "start" | "months" | "quarterly">, label: (m: string) => string) =>
   p.quarterly ? `${label(p.months[0])} – ${label(p.months[p.months.length - 1])}` : label(p.start);
@@ -37,7 +33,10 @@ export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onC
   const [annualKind, setAnnualKind] = useState<Gstr9FileKind>("R9_SYSTEM_PDF");
   const party = !job.regular;
 
-  const missing = job.periods.flatMap((p) => p.files.filter((f) => f.state === "missing" && (!party || PARTY_FETCH.includes(f.kind))).map((f) => ({ kind: f.kind, month: f.month })));
+  // Every missing file, an outside party's too: its GSTR-1 JSON is asked for
+  // on the portal and collected later from the download bar, with its login
+  const missing = job.periods.flatMap((p) => p.files.filter((f) => f.state === "missing").map((f) => ({ kind: f.kind, month: f.month })));
+  const jsons = missing.filter((f) => f.kind === "GSTR1_JSON").length;
 
   const download = async () => {
     if (!queue) return;
@@ -50,7 +49,7 @@ export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onC
       clientName: job.name,
       gstin: job.gstin,
       files,
-      ...(party && { target: { loginUrl: `/api/gstr9/parties/${job.partyId}/login`, save: (fetched: File[]) => savePortalFiles(job.id, fetched) } }),
+      ...(party && job.partyId && { target: gstr9PartyTarget({ jobId: job.id, partyId: job.partyId }) }),
     });
   };
 
@@ -109,7 +108,11 @@ export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onC
         {queue && (
           <Button onClick={download} variant="default">
             <Download className="mr-1 h-4 w-4" />
-            {missing.length ? `Download ${missing.length} missing file${missing.length > 1 ? "s" : ""} from the GST portal` : "Open the GST portal"}
+            {!missing.length
+              ? "Open the GST portal"
+              : jsons === missing.length
+                ? `Ask the GST portal for ${jsons} GSTR-1 JSON`
+                : `Download ${missing.length} missing file${missing.length > 1 ? "s" : ""} from the GST portal`}
           </Button>
         )}
         {party ? (
@@ -119,7 +122,9 @@ export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onC
               Upload returns
             </Button>
             <input ref={fileInput} type="file" multiple hidden accept=".pdf,.json,.zip" onChange={(e) => (uploadReturns(e.target.files), (e.target.value = ""))} />
-            <span className="text-xs text-muted-foreground">GSTR-1 / 1A / 3B PDF and GSTR-2B JSON: each is read and placed in its month.</span>
+            <span className="text-xs text-muted-foreground">
+              GSTR-1 JSON, GSTR-1 / 1A / 3B PDF and GSTR-2B JSON: each is read and placed in its month. A GSTR-1 JSON asked for on the portal takes about 20 minutes: collect it from the download bar.
+            </span>
           </>
         ) : (
           <span className="text-xs text-muted-foreground">

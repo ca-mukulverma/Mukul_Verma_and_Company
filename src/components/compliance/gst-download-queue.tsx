@@ -123,7 +123,23 @@ export interface ToCollect {
   gstin: string;
   month: string;
   at: number;
+  // Asked for an outside party's GSTR-9 job: collected with its login, into it
+  gstr9?: Gstr9Party;
 }
+
+// A GSTR 9 & 9C job of an outside party (not a client): kept with a GSTR-1
+// JSON asked for, so that Collect logs in as the party and saves to the job
+export interface Gstr9Party {
+  jobId: string;
+  partyId: string;
+}
+
+export const gstr9PartyTarget = (p: Gstr9Party): DownloadTarget => ({
+  key: `gstr9-${p.jobId}`,
+  loginUrl: `/api/gstr9/parties/${p.partyId}/login`,
+  save: async (files) => (await import("@/components/gstr9/upload")).savePortalFiles(p.jobId, files),
+  gstr9: p,
+});
 
 function readCollect(): ToCollect[] {
   try {
@@ -183,6 +199,8 @@ export interface DownloadTarget {
   save: (files: File[], asked: { kind: AnyPortalFile; month: string }) => Promise<PortalSaved[] | null>;
   // Jobs of a client are merged only with the same key (or none)
   key?: string;
+  // An outside party's GSTR-9 job: a GSTR-1 JSON asked for is collected the same way
+  gstr9?: Gstr9Party;
 }
 
 export const jobActive = (j: DownloadJob) => j.state !== "done" && j.state !== "failed";
@@ -416,7 +434,7 @@ export function GstDownloadProvider({ workTypes, children }: { workTypes: WorkTy
           break;
         }
         case "requested":
-          if (!asked) updateCollect((list) => [...list, { clientId: job.clientId, clientName: job.clientName, gstin: job.gstin, month: f.month, at: Date.now() }]);
+          if (!asked) updateCollect((list) => [...list, { clientId: job.clientId, clientName: job.clientName, gstin: job.gstin, month: f.month, at: Date.now(), ...(job.target?.gstr9 && { gstr9: job.target.gstr9 }) }]);
           patchRow(runId, key, {
             state: asked ? "pending" : "requested",
             message: [
@@ -428,7 +446,7 @@ export function GstDownloadProvider({ workTypes, children }: { workTypes: WorkTy
           });
           break;
         case "pending":
-          if (!asked) updateCollect((list) => [...list, { clientId: job.clientId, clientName: job.clientName, gstin: job.gstin, month: f.month, at: Date.now() }]);
+          if (!asked) updateCollect((list) => [...list, { clientId: job.clientId, clientName: job.clientName, gstin: job.gstin, month: f.month, at: Date.now(), ...(job.target?.gstr9 && { gstr9: job.target.gstr9 }) }]);
           patchRow(runId, key, { state: "pending", message: asked ? `Asked for at ${timeText(asked)}; try again in a few minutes.` : message });
           break;
         case "session-expired":
@@ -561,7 +579,13 @@ export function GstDownloadProvider({ workTypes, children }: { workTypes: WorkTy
         onClear={() => updateJobs((list) => list.filter(jobActive))}
         onCollect={(items) => {
           const first = items[0];
-          enqueue({ clientId: first.clientId, clientName: first.clientName, gstin: first.gstin, files: items.map((c) => ({ kind: "GSTR1_JSON", month: c.month })) });
+          enqueue({
+            clientId: first.clientId,
+            clientName: first.clientName,
+            gstin: first.gstin,
+            files: items.map((c) => ({ kind: "GSTR1_JSON", month: c.month })),
+            ...(first.gstr9 && { target: gstr9PartyTarget(first.gstr9) }),
+          });
         }}
         onDismissCollect={(item) => updateCollect((list) => list.filter((c) => !(c.clientId === item.clientId && c.month === item.month)))}
       />
@@ -631,7 +655,9 @@ function DownloadBar({
           : "GST downloads finished";
 
   // Grouped by client, oldest asked first
-  const collectGroups = [...new Set(toCollect.map((c) => c.clientId))].map((id) => toCollect.filter((c) => c.clientId === id).sort((a, b) => a.at - b.at));
+  // By client (an outside party: by its GSTR-9 job)
+  const groupOf = (c: ToCollect) => `${c.clientId}|${c.gstr9?.jobId ?? ""}`;
+  const collectGroups = [...new Set(toCollect.map(groupOf))].map((id) => toCollect.filter((c) => groupOf(c) === id).sort((a, b) => a.at - b.at));
 
   return (
     <div className="fixed bottom-3 right-3 z-50 w-[min(30rem,calc(100vw-1.5rem))] rounded-lg border bg-background text-sm shadow-xl">
@@ -755,7 +781,7 @@ function DownloadBar({
                 const readyAt = Math.max(...items.map((c) => c.at)) + READY_AFTER_MS;
                 const ready = now >= readyAt;
                 return (
-                  <div key={items[0].clientId} className="flex flex-wrap items-center gap-2">
+                  <div key={groupOf(items[0])} className="flex flex-wrap items-center gap-2">
                     <span className="min-w-0 flex-1">
                       <span className="font-medium">{items[0].clientName}</span> · {items.map((c) => monthText(c.month)).join(", ")}
                       <span className={cn("ml-1 text-xs", ready ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground")}>
