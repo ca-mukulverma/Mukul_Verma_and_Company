@@ -40,7 +40,8 @@ interface ReadBase {
 
 export interface SalesRead extends ReadBase {
   form: "GSTR1" | "IFF" | "GSTR1A";
-  source: "JSON" | "PDF";
+  // IMS: the portal's IMS outward supplies file (B2B documents only)
+  source: "JSON" | "PDF" | "IMS";
   rows: SalesRows;
   // PDF: credit and debit notes come netted off, all in creditNotes
   notesNetted: boolean;
@@ -48,6 +49,8 @@ export interface SalesRead extends ReadBase {
   hasAmendments: boolean;
   // PDF: the rows didn't add up to the PDF's own total liability
   unbalanced: boolean;
+  // IMS file: its documents, and those the recipients rejected (the first 20)
+  ims?: { documents: number; rejected: { gstin: string; num: string; date: string | null; taxable: number }[]; rejectedCount: number };
 }
 
 export interface Gstr3bRead extends ReadBase {

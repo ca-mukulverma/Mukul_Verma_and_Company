@@ -224,7 +224,7 @@ export function ReturnUpload({ party, workTypes, onChanged, onAddGstin }: Props)
           read(files.length ? files : plain);
         }}
       >
-        <input ref={inputRef} type="file" multiple accept=".pdf,.json,.zip,.rar" className="hidden" onChange={(e) => fromInput(e.target.files)} />
+        <input ref={inputRef} type="file" multiple accept=".pdf,.json,.zip,.rar,.xlsx" className="hidden" onChange={(e) => fromInput(e.target.files)} />
         <input
           ref={folderRef}
           type="file"
@@ -241,7 +241,7 @@ export function ReturnUpload({ party, workTypes, onChanged, onAddGstin }: Props)
         </Button>
         <span className="text-xs text-muted-foreground">
           {reading ??
-            `or drop them here, all together: return PDFs and JSONs (GSTR-1, IFF, 1A, 3B, 2B, TDS), challans, ZIPs, RARs or a whole folder. Each file goes to the period in it${party.length > 1 ? " and to the GSTIN in it" : ""} and is uploaded straight away; returns mark their periods filed and fill the GST working.`}
+            `or drop them here, all together: return PDFs and JSONs (GSTR-1, IFF, 1A, 3B, 2B, TDS), the IMS outward Excel (GSTR-1A), challans, ZIPs, RARs or a whole folder. Each file goes to the period in it${party.length > 1 ? " and to the GSTIN in it" : ""} and is uploaded straight away; returns mark their periods filed and fill the GST working.`}
         </span>
       </div>
 

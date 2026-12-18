@@ -179,6 +179,7 @@ returns; the grid shows them on the quarter's last month, as Compliance does.
 | GSTR-1 JSON | Sales (B2B, B2CL, B2CS, exports, SEZ, exempt), CDNR/CDNUR, amendments, advances, HSN | Existing extension download |
 | GSTR-1 PDF | Check figures; fallback when JSON is not there | Existing extension download |
 | GSTR-1A PDF | Amendments through 1A | Existing extension download |
+| IMS outward file (GSTR-1A) | The 1A's B2B documents one by one: read into the GSTR-9 register after their month's GSTR-1 (rate from tax ÷ value); the rest of the 1A PDF (B2C, exempt) goes at the 1A rate chosen | Uploaded (Upload files) |
 | GSTR-1A JSON | Same, in detail | **Upload** (not in the extension yet) |
 | GSTR-3B PDF | Output, RCM, ITC (4A), reversals (4B), tax paid (6.1), interest and late fee | Existing extension download |
 | GSTR-3B JSON | Same, if wanted | **Upload** |

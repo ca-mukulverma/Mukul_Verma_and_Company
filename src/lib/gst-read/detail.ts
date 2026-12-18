@@ -112,6 +112,10 @@ export interface Gstr1Detail {
   missing: string[];
   // Months with a GSTR-1A JSON read (else GSTR-1A comes from its PDF)
   oneAMonths?: string[];
+  // Months whose GSTR-1A documents came from the IMS outward file (B2B only),
+  // with their net (invoices and debit notes less credit notes): the rest of
+  // that month's GSTR-1A PDF (B2C, exempt…) still comes from the PDF
+  oneAIms?: Record<string, Heads>;
   // As corrected (with next year's returns), by the month of the document
   ratesByMonth: Record<string, RateTable>;
   // The same by the type of supply (b2b, b2c, exp, sez, de), for the year
@@ -193,6 +197,21 @@ function addDoc(table: RateTable, d: Doc) {
 
 function isGstr1A(f: ReturnFile) {
   return /r1a|gstr-?1a/i.test(f.fileName);
+}
+
+// The IMS outward file's GSTR-1A documents, read as a JSON (gstr9-detail-server)
+const isIms = (f: ReturnFile) => /^IMS_R1A_/i.test(f.fileName);
+
+function imsNet(list: { f: ReturnFile; month: string }[]): Record<string, Heads> {
+  const out: Record<string, Heads> = {};
+  const sum = (items: any[] | undefined) => addHeads(...(items ?? []).map((i) => heads(i.itm_det ?? i)));
+  for (const { f, month } of list) {
+    const d = f.data;
+    let h = addHeads(...(d.b2b ?? []).flatMap((p: any) => (p.inv ?? []).map((i: any) => sum(i.itms))));
+    for (const p of d.cdnr ?? []) for (const n of p.nt ?? []) h = n.ntty === "D" ? addHeads(h, sum(n.itms)) : subHeads(h, sum(n.itms));
+    out[month] = addHeads(out[month], h);
+  }
+  return out;
 }
 
 // Reads every invoice and note of one return file into the register.
@@ -441,7 +460,8 @@ export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gst
     detail: {
       monthsRead,
       missing: yearMonthsList.filter((m) => !monthsRead.includes(m)),
-      oneAMonths: [...new Set(ordered.filter((o) => isGstr1A(o.f)).map((o) => o.month))],
+      oneAMonths: [...new Set(ordered.filter((o) => isGstr1A(o.f) && !isIms(o.f)).map((o) => o.month))],
+      oneAIms: imsNet(ordered.filter((o) => isIms(o.f))),
       ratesByMonth,
       ratesByType,
       ratesAsFiled,

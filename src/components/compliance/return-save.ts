@@ -67,7 +67,8 @@ const WORK_KIND: Record<ReturnFound, string> = {
 export function docKind(d: Detected) {
   if (d.gst) {
     if (d.gst.form === "GSTR2B") return "GSTR2B_JSON";
-    if (d.gst.form === "GSTR1A") return d.format === "JSON" ? "GSTR1A_JSON" : "GSTR1A_PDF";
+    // The IMS outward Excel is the GSTR-1A's document detail, as a JSON would be
+    if (d.gst.form === "GSTR1A") return d.format === "JSON" || d.gst.source === "IMS" ? "GSTR1A_JSON" : "GSTR1A_PDF";
     return d.format === "JSON" ? "RETURN_JSON" : "RETURN_PDF";
   }
   if (d.found === "TDS_CERTIFICATE") return "CERTIFICATE";

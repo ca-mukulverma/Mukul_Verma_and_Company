@@ -242,6 +242,15 @@ function nilFromPeriod(period: PeriodResult | null, returnFor: "GSTR1" | "GSTR3B
 // missing ARN / date. A GSTR-1A PDF marks the GSTR-1A filed. Returns what
 // was done, for the person uploading.
 export async function fileFromUpload(itemId: string, read: GstRead, access: ComplianceAccess): Promise<string | null> {
+  // The IMS outward file with GSTR-1A documents: a GSTR-1A was filed (it
+  // has no ARN or date: those come with the 1A PDF)
+  if (read.form === "GSTR1A" && read.source === "IMS") {
+    const item = await prisma.complianceItem.findUnique({ where: { id: itemId }, select: { gstr1aFiled: true, workType: { select: { kind: true } } } });
+    if (!item || item.workType.kind !== "GSTR1" || item.gstr1aFiled) return null;
+    await prisma.complianceItem.update({ where: { id: itemId }, data: { gstr1aFiled: true, updatedById: access.userId } });
+    await logEvent(prisma, itemId, "gstr1a_filed", access.userId, "From the IMS outward file (GSTR-1A documents)");
+    return "GSTR-1A marked filed (from the IMS file: upload the 1A PDF for its ARN and date)";
+  }
   if (read.source !== "PDF" || !read.arn || !read.filedAt) return null;
   const item = await prisma.complianceItem.findUnique({ where: { id: itemId }, select: { ...itemSelect, completedById: true } });
   if (!item) return null;

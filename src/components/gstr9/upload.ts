@@ -14,7 +14,8 @@ import { FILE_KIND_LABELS, isMonthlyKind, type Gstr9FileKind } from "@/lib/gstr9
 export function kindOfRead(read: GstRead): Gstr9FileKind {
   if (read.form === "GSTR2B") return "GSTR2B_JSON";
   if (read.form === "GSTR3B") return "GSTR3B_PDF";
-  if (read.form === "GSTR1A") return read.source === "JSON" ? "GSTR1A_JSON" : "GSTR1A_PDF";
+  // The IMS outward Excel is the GSTR-1A's document detail, kept as its JSON
+  if (read.form === "GSTR1A") return read.source === "PDF" ? "GSTR1A_PDF" : "GSTR1A_JSON";
   return read.source === "JSON" ? "GSTR1_JSON" : "GSTR1_PDF";
 }
 
