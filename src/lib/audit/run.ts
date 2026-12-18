@@ -110,13 +110,19 @@ export function runChecks(i: RunInput): RunResult {
 
   if (on("gst")) {
     const tally = fromRegister(bills);
-    const books = i.marg?.length ? i.marg : tally;
+    // Marg's register covers the year so far: only its bills of the period
+    const margP = (i.marg ?? []).filter((d) => d.date >= i.from && d.date <= i.to);
+    const books = margP.length ? margP : tally;
     const period = i.from.slice(0, 7) === i.to.slice(0, 7) ? i.from.slice(0, 7) : `${i.from}..${i.to}`;
-    if (i.marg?.length && i.finalSales?.length) {
-      findings.push(...compareTotals(i.finalSales, i.marg, "Final sales", "Marg sales book", period, "final_marg"));
-      findings.push(...compareDocs(i.finalSales, i.marg, "Final sales", "Marg sales book", "gst", "final_marg"));
+    if (margP.length && i.finalSales?.length) {
+      findings.push(...compareTotals(i.finalSales, margP, "Final sales", "Marg sales book", period, "final_marg"));
+      findings.push(...compareDocs(i.finalSales, margP, "Final sales", "Marg sales book", "gst", "final_marg"));
     }
-    if (i.marg?.length && s.software === "tally+marg") findings.push(...compareTotals(i.marg, tally, "Marg sales book", "Tally sales", period, "marg_tally"));
+    if (margP.length && s.software === "tally+marg") {
+      // Tally only up to Marg's last day (bill by bill, and back-dated changes until Tally agrees: marg.ts, GST tab)
+      const last = margP.map((d) => d.date).sort().pop() ?? "";
+      findings.push(...compareTotals(margP, tally.filter((d) => d.date <= last), "Marg sales book", "Tally sales", period, "marg_tally"));
+    }
     if (i.hsn?.length) findings.push(...compareHsn(i.hsn, books, period));
     if (i.gstr1?.length) findings.push(...compareGstr1(i.gstr1, books, period));
     if (!i.marg?.length && s.software === "tally+marg") skipped.push({ area: "gst", why: "Marg sales book not uploaded" });

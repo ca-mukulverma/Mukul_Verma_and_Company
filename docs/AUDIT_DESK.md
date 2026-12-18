@@ -99,6 +99,15 @@ URL hashes (`#issues`, `#gst` …) are unchanged.
   changed in Tally on the 16th whatever their date (back-dated entries, edits of old vouchers). Which vouchers were
   entered or changed on a day comes from that day's pulls (`SyncState.touched`, last 14 days; Tally's AlterID). For
   days before that list was kept, queries found that day stand in. Staff are notified it is ready.
+- Two sections of their own:
+  - **Entries put to Suspense on <day>**: every voucher of that day (dated, entered or changed that day) still in a
+    Suspense ledger. Each entry left in Suspense is a query from its own day (`suspense_entry`, low), and the same
+    query becomes "Suspense entry N days old" after the limit in Client Setup; it closes when the entry is passed
+    to its ledger.
+  - **Marg vs Tally sales – correct Tally as per Marg**: **every** bill where Tally does not agree with Marg yet,
+    whatever its date (section 3A "Marg vs Tally"), back-dated ones first and marked **BACK-DATED**, with the day
+    each was first found. They come in every day's follow-up until Tally is corrected (with how many times asked);
+    corrected ones are listed as done.
 - Staff must open it and press **I have read and checked this list**; only then the **Send by email** / **Send on
   WhatsApp** buttons appear. Nothing goes by itself.
 - Next day, what was sent and is still open comes again under **NOT DONE YET – asked again**, with how many times
@@ -304,8 +313,35 @@ client → **Settings** → **Load a Tally export** (Admin). Then **Run checks**
 **Marg's back-dated changes**
 - Every Marg sales book that comes in is compared with the one before. Bills of earlier dates **added, changed or
   removed** become high points, and the visit staff, reviewer and Admin are told.
-- The client's staff then correct Tally, and the GSTR-1 if it is filed.
+- The client's staff then correct Tally, and the GSTR-1 if it is filed. The point **closes by itself** once Tally
+  agrees with Marg for that bill (Marg vs Tally below).
 - Ways to get Marg's data without the daily export: section 5.
+
+**Marg vs Tally, bill by bill** (`marg.ts`, `margtally-desk.ts`; GST tab → **Marg vs Tally**)
+- The client bills in Marg; the next day the accounts team enters Marg's bills in Tally. Their staff save Marg's
+  **Sales-Tax Account Register** (Marg → Excel, the `.xls` Marg makes, the year so far) in **Marg Sales** every day.
+- The desk reads that file as Marg writes it: the old `.xls` (no need to re-save as `.xlsx`, `xls.ts`), the day
+  headings, the rate columns (CS-GST = inter-state IGST; LS-GST 5 / 12 / 18 % = CGST + SGST), page breaks, credit
+  notes (negative bill value), bill numbers Marg prints as numbers, and the cells where Marg runs two amounts
+  together (`-207392.13-5184.80`, `419012.9610475`). The register's own period sets the file's month.
+- The **whole register** is compared with Tally's sales and credit notes of those days every time, so a bill Marg
+  changed or made later with an old date is caught as well as yesterday's:
+  - **not in Tally**: once its day for entry has passed (Client Setup → "Marg bill to be in Tally within", default
+    1 day after the bill: on the 18th, bills up to the 16th). Yesterday's and today's are only "waiting";
+  - **in Tally, not in Marg** (removed in Marg, never made there, or **entered twice** in Tally);
+  - **differs**: bill value, taxable value, GST, GSTIN or date; a bill whose number differs is matched by its date
+    and value and shown with both numbers.
+  - A day Tally has in one or two entries for many Marg bills is compared as the **day's total**.
+- Each difference is kept from the day it was first found (`gst/marg-tally.json`) until Tally agrees; then it is
+  **corrected on <day>** and stays a month. **Back-dated** = Marg changed / added / removed the bill after its day
+  (from the file before), or the difference turned up 7+ days after the bill's date. The first comparison is the
+  baseline (nothing in it is called back-dated).
+- Open differences are queries (`marg:tally:…`, area Sales register) on Queries to Clear and in the daily follow-up
+  every day until corrected.
+- **Automatic**: when a Marg file comes in, after every Tally pull that runs the checks, and every morning before
+  the follow-up is made. **Check Marg vs Tally now** on the GST tab runs it on one click (with the Tally data as last
+  pulled: press Check now on the Dashboard first for this minute's entries).
+- Lists: To correct, Back-dated, Waiting, Day totals, Corrected; each with Excel / PDF / Email / WhatsApp.
 
 ## 3B. Debtors and creditors (Debtors & Creditors tab)
 
@@ -427,7 +463,8 @@ Each needs the client's Marg version and one copy of the data folder or backup.
 
 
 - The agent waits when Tally answers slowly, but does not detect someone typing in Tally.
-- PDF bank statements and old `.xls` files are not read (save as `.xlsx` / CSV).
+- PDF bank statements are not read (save as `.xlsx` / CSV). Old `.xls` files are read (Excel 97-2003, as Marg saves
+  them); a password-protected or older (Excel 5) `.xls` is not.
 - Logs stay on the PC (`%ProgramData%\MVC Audit Agent\agent.log`).
 - Voucher scans and transporter declarations are stored, not read.
 - The problem list is a template in Hinglish, not written by Claude.
@@ -451,7 +488,7 @@ contacts). Pressing Check now often costs a few website calls each time, nothing
 ## 7. Tests
 
 ```bash
-node --test tests/audit/engine.test.mjs tests/audit/issues.test.mjs tests/audit/auto.test.mjs
+node --test tests/audit/engine.test.mjs tests/audit/issues.test.mjs tests/audit/auto.test.mjs tests/audit/marg.test.mjs
 ```
 
 ```bash

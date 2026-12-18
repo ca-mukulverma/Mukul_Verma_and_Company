@@ -3,13 +3,16 @@
 import { createNotification } from "@/lib/notifications";
 import { r2Configured } from "@/lib/r2";
 import { recipients } from "./auto";
-import { followUpDoc, keepFollowUp, prepareFollowUp, type FollowUp } from "./followup";
+import { followUpDoc, keepFollowUp, prepareFollowUp, type FollowItem, type FollowUp } from "./followup";
 import { actOn, auditClients, issuesOf, K, read, settingsOf, syncState, update } from "./server";
 import { logSent, mailDoc } from "./share";
 import type { Actor } from "./issues";
 
 const istDay = (now = new Date()) => new Date(now.getTime() + 330 * 60000).toISOString().slice(0, 10);
 export const yesterday = (now = new Date()) => new Date(Date.parse(istDay(now) + "T00:00:00Z") - 864e5).toISOString().slice(0, 10);
+
+/** Every point a follow-up asks about. */
+const ids = (f: FollowUp) => ([...f.items, ...(f.suspense ?? []), ...(f.marg ?? []), ...f.pending] as FollowItem[]).map((x) => x.id);
 
 export async function followUps(code: string) {
   return read<FollowUp[]>(K.followups(code), []);
@@ -42,17 +45,17 @@ export async function sendFollowUp(code: string, id: string, who: Actor, via: "e
   let failed: string[] = [];
   if (via === "email") {
     const r = await mailDoc(code, who, {
-      doc: followUpDoc(f, s), to, ids: [...f.items, ...f.pending].map((x) => x.id), what: "Daily follow-up", greeting: s.contacts.find((c) => c.email && to.includes(c.email))?.name,
-      intro: `Internal audit follow-up of the entries dated or changed on ${f.day}. Points still not done from our earlier messages are listed as NOT DONE YET.`,
+      doc: followUpDoc(f, s), to, ids: ids(f), what: "Daily follow-up", greeting: s.contacts.find((c) => c.email && to.includes(c.email))?.name,
+      intro: `Internal audit follow-up of the entries dated or changed on ${f.day}, the entries put to Suspense that day, and every Marg bill not yet agreeing with Tally (back-dated ones marked). Points still not done from our earlier messages are listed as NOT DONE YET.`,
     });
     if (!r.sent) throw new Error(r.failed[0] ?? "Not sent");
     failed = r.failed;
-  } else await logSent(code, { at: new Date().toISOString(), by: who.name, to, subject: `Daily follow-up of ${f.day}`, ids: [...f.items, ...f.pending].map((x) => x.id), what: "Daily follow-up", via: "whatsapp" });
+  } else await logSent(code, { at: new Date().toISOString(), by: who.name, to, subject: `Daily follow-up of ${f.day}`, ids: ids(f), what: "Daily follow-up", via: "whatsapp" });
   const at = new Date().toISOString();
   await update<FollowUp[]>(K.followups(code), () => [], (list) => list.map((x) => (x.id === id ? { ...x, status: "sent", sent: [...(x.sent ?? []), { by: who.name, at, via: [via], to }] } : x)));
   // the points are logged as asked (whom and when), as on the problem list
-  const ids = [...f.items, ...f.pending].map((x) => x.id);
-  if (ids.length) await actOn(code, ids, { kind: "ask", whom: to.join(", "), note: `Daily follow-up of ${f.day} (${via})` }, who);
+  const asked = ids(f);
+  if (asked.length) await actOn(code, asked, { kind: "ask", whom: to.join(", "), note: `Daily follow-up of ${f.day} (${via})` }, who);
   return { failed };
 }
 
@@ -67,11 +70,13 @@ export async function runFollowUps(now = new Date()) {
       if (!s) continue;
       if ((await followUps(c.code)).some((f) => f.day === day && f.status === "sent")) continue;
       const f = await makeFollowUp(c.code, day);
-      out.push(`${c.code}: ${f.items.length} new, ${f.pending.length} pending`);
-      if (f.items.length || f.pending.length) {
+      const susp = f.suspense?.length ?? 0, marg = f.marg?.length ?? 0, bd = f.marg?.filter((x) => x.backdated).length ?? 0;
+      out.push(`${c.code}: ${f.items.length} new, ${susp} suspense, ${marg} Marg vs Tally, ${f.pending.length} pending`);
+      if (f.items.length || f.pending.length || susp || marg) {
         const { to, from } = await recipients(s);
         const people = s.staff?.id ? [s.staff.id, ...(s.reviewer?.id ? [s.reviewer.id] : [])] : to;
-        if (from) for (const id of people) await createNotification({ title: `${s.name}: daily follow-up ready to read`, content: `${f.items.length} new point(s) from the entries dated or changed on ${day}, ${f.pending.length} still not done. Read it, then send it to the client's staff: Internal Audit → Queries to Clear → Daily follow-up.`, sentById: from, sentToId: id });
+        const parts = [`${f.items.length} new point(s) from the entries dated or changed on ${day}`, susp && `${susp} entr${susp === 1 ? "y" : "ies"} put to Suspense`, marg && `${marg} Marg bill(s) not agreeing with Tally${bd ? ` (${bd} back-dated)` : ""}`, `${f.pending.length} still not done`].filter(Boolean);
+        if (from) for (const id of people) await createNotification({ title: `${s.name}: daily follow-up ready to read`, content: `${parts.join(", ")}. Read it, then send it to the client's staff: Internal Audit → Queries to Clear → Daily follow-up.`, sentById: from, sentToId: id });
       }
     } catch (e) { out.push(`${c.code}: ${(e as Error).message}`); }
   }

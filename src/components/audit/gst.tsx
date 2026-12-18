@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import type { Compare3bRow, G1Totals, Gstr1Working, MargChange, RcmLedger, RcmLine, TrackItem, Working3b } from "@/lib/audit/gst";
 import type { Finding } from "@/lib/audit/types";
+import type { MargTallyState } from "@/lib/audit/margtally-desk";
 import { call, day, inr, todayIst, when } from "./api";
 import type { Overview } from "./overview";
 import { Hint, ShareBar, SignNote, Stat } from "./ui";
@@ -40,6 +41,8 @@ interface Gst {
   links: { downloads: string; gst: string };
   mails: { at: string; by: string; to: string[]; subject: string; ids: string[] }[];
   contacts: { name: string; email?: string; phone?: string }[];
+  margTally: MargTallyState | null;
+  software: "tally" | "tally+marg";
 }
 
 const prevYm = (d: string) => { const [y, m] = d.slice(0, 7).split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; };
@@ -51,6 +54,7 @@ const SECTIONS = [
   { id: "1", name: "GSTR-1" },
   { id: "rates", name: "Wrong GST rates" },
   { id: "rcm", name: "RCM" },
+  { id: "margtally", name: "Marg vs Tally" },
   { id: "marg", name: "Marg changes" },
 ] as const;
 type Section = (typeof SECTIONS)[number]["id"];
@@ -82,6 +86,7 @@ export function GstTab({ code, o }: { code: string; o: Overview }) {
     : id === "1" ? g.filed?.findings.length ?? 0
     : id === "rates" ? g.gstr1.rateIssues.length
     : id === "rcm" ? g.rcm.lines.filter((l) => l.rcm > 0).length
+    : id === "margtally" ? g.margTally?.summary.open ?? 0
     : g.marg.changes.reduce((t, c) => t + c.changes.length, 0);
 
   return (
@@ -109,6 +114,7 @@ export function GstTab({ code, o }: { code: string; o: Overview }) {
           {sec === "1" && <Gstr1 g={g} code={code} o={o} canWrite={canWrite} reload={load} />}
           {sec === "rates" && <Rates g={g} code={code} o={o} />}
           {sec === "rcm" && <Rcm g={g} code={code} senior={senior} admin={o.who.role === "admin"} reload={load} />}
+          {sec === "margtally" && <MargTally g={g} code={code} o={o} canWrite={canWrite} reload={load} />}
           {sec === "marg" && <Marg g={g} />}
         </>
       )}
@@ -471,6 +477,105 @@ function Rcm({ g, code, senior, admin, reload }: { g: Gst; code: string; senior:
             {senior && !r.taken && r.lines.length > 0 && <Button size="sm" variant="outline" onClick={close}>3B filed: close {g.month}</Button>}
           </>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// Marg's sales book against Tally bill by bill (marg.ts): every difference from the day it is first seen until Tally
+// agrees with Marg; back-dated ones marked. Runs by itself (Marg file, Tally pull, daily); the button runs it now.
+function MargTally({ g, code, o, canWrite, reload }: { g: Gst; code: string; o: Overview; canWrite: boolean; reload: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<"open" | "backdated" | "waiting" | "days" | "cleared">("open");
+  const m = g.margTally;
+  async function check() {
+    setBusy(true);
+    const r = await call<{ state: MargTallyState }>(code, "gst", "POST", { action: "marg-tally" });
+    setBusy(false);
+    if (!r) return;
+    const x = r.state;
+    if (x.problem) toast.warning(x.problem);
+    else toast.success(`Marg vs Tally: ${x.summary.matched} of ${x.summary.margBills} Marg bills agree or match; ${x.summary.open} to correct (${x.summary.backdated} back-dated), ${x.summary.cleared} cleared today`);
+    reload();
+  }
+  if (g.software !== "tally+marg") return <Card><CardContent className="p-4 text-sm text-muted-foreground">This client bills in Tally only (Client Setup → software). Marg vs Tally is for clients who bill in Marg.</CardContent></Card>;
+  const items = m?.items ?? [];
+  const open = items.filter((i) => i.status === "open");
+  const list = view === "open" ? open : view === "backdated" ? open.filter((i) => i.backdated) : view === "cleared" ? items.filter((i) => i.status === "cleared") : [];
+  const TYPE: Record<string, string> = { not_in_tally: "Not in Tally", not_in_marg: "In Tally, not in Marg", differs: "Differs", day: "Day total differs" };
+  const doc = () => ({
+    title: view === "cleared" ? "Marg vs Tally: corrected" : view === "waiting" ? "Marg bills waiting to be entered in Tally" : view === "days" ? "Marg vs Tally: day totals that differ" : `Marg vs Tally sales: correct Tally as per Marg${view === "backdated" ? " (back-dated)" : ""}`,
+    subtitle: `${o.settings.name} · Marg file ${m?.file?.name ?? "–"} (${m?.period ? `${day(m.period.from)} to ${day(m.period.to)}` : "–"}) · compared ${when(m?.at)}`,
+    sections: view === "waiting"
+      ? [{ head: ["Bill", "Date", "Party", "Bill value"], rows: (m?.waiting ?? []).map((r) => [r.no, day(r.date), r.party, inr(r.marg?.value)]) }]
+      : view === "days"
+        ? [{ head: ["Date", "Marg bills", "Marg value", "Marg GST", "Tally entries", "Tally value", "Tally GST", "Difference (Marg − Tally)"], rows: (m?.days ?? []).map((d) => [day(d.date), d.margBills, inr(d.marg.value), inr(d.marg.tax), d.tallyBills, inr(d.tally.value), inr(d.tally.tax), inr(Math.round((d.marg.value - d.tally.value) * 100) / 100)]) }]
+        : [{ head: ["Back-dated", "What", "Bill", "Date", "Party", "Marg value", "Tally value", "Difference", view === "cleared" ? "Cleared" : "Open since"], rows: list.map((i) => [i.backdated ? (i.change ? `Yes: Marg ${i.change.what} (${day(i.change.seen)})` : "Yes") : "", `${TYPE[i.type]}: ${i.what.join("; ")}`, i.no, day(i.date), i.party, inr(i.marg?.value), inr(i.tally?.value), i.marg && i.tally ? inr(Math.round((i.marg.value - i.tally.value) * 100) / 100) : "", day(view === "cleared" ? i.clearedOn : i.since)]) }],
+  });
+  return (
+    <Card>
+      <CardHeader className="space-y-2">
+        <CardTitle className="text-base">Marg vs Tally sales, bill by bill</CardTitle>
+        <Hint>The newest Marg sales book (Marg&apos;s Sales-Tax Account Register, the whole year so far, as the client&apos;s staff save it every day) against Tally&apos;s sales and credit notes, bill by bill: bills not in Tally, bills in Tally not in Marg, and bills whose value, taxable value, GST, GSTIN or date differ. Because the whole year is compared every time, a bill Marg changed or made later with an old date (back-dated) is caught too. Each difference stays open until Tally agrees with Marg, and is in the daily follow-up for the client&apos;s staff every day till then. It runs by itself when a Marg file comes in, after every Tally pull and every morning. A bill of yesterday or today not in Tally yet is only &quot;waiting&quot; ({m?.graceDays ?? 1} day(s) to enter it).</Hint>
+        <div className="flex flex-wrap items-center gap-2">
+          {canWrite && <Button size="sm" disabled={busy} onClick={check}><RefreshCw className={`mr-2 h-4 w-4 ${busy ? "animate-spin" : ""}`} />{busy ? "Checking…" : "Check Marg vs Tally now"}</Button>}
+          <span className="text-xs text-muted-foreground">Last compared {when(m?.at)}{m?.by ? ` by ${m.by}` : ""} · Marg file {m?.file ? `${m.file.name} (${when(m.file.at)})` : "none yet"} · Tally pulled {when(m?.lastPull)}</span>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {m?.problem && <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"><AlertTriangle className="mr-1.5 inline h-4 w-4" />{m.problem}</p>}
+        {m && (
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+            <Stat label="Marg bills" value={m.summary.margBills} sub={m.period ? `${day(m.period.from)} – ${day(m.period.to)}` : undefined} />
+            <Stat label="Tally bills" value={m.summary.tallyBills} sub="sales + credit notes" />
+            <Stat label="Matched" value={m.summary.matched} tone="good" />
+            <Stat label="To correct" value={m.summary.open} tone={m.summary.open ? "bad" : "good"} />
+            <Stat label="Back-dated" value={m.summary.backdated} tone={m.summary.backdated ? "warn" : "default"} />
+            <Stat label="Waiting" value={m.summary.waiting} sub="still in time" />
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant={view === "open" ? "default" : "outline"} onClick={() => setView("open")}>To correct ({open.length})</Button>
+          <Button size="sm" variant={view === "backdated" ? "default" : "outline"} onClick={() => setView("backdated")}>Back-dated ({open.filter((i) => i.backdated).length})</Button>
+          <Button size="sm" variant={view === "waiting" ? "default" : "outline"} onClick={() => setView("waiting")}>Waiting ({m?.waiting.length ?? 0})</Button>
+          <Button size="sm" variant={view === "days" ? "default" : "outline"} onClick={() => setView("days")}>Day totals ({m?.days.length ?? 0})</Button>
+          <Button size="sm" variant={view === "cleared" ? "default" : "outline"} onClick={() => setView("cleared")}>Corrected ({items.filter((i) => i.status === "cleared").length})</Button>
+          <div className="ml-auto"><ShareBar code={code} doc={doc} contacts={o.settings.contacts} canSend={canWrite} what="Marg vs Tally" /></div>
+        </div>
+        {view === "waiting" ? (
+          <T head={["Bill", "Date", "Party", "Bill value"]} rows={(m?.waiting ?? []).map((r) => [r.no, day(r.date), r.party, inr(r.marg?.value)])} />
+        ) : view === "days" ? (
+          <>
+            <SignNote plus="Marg is more than Tally" minus="Tally is more than Marg" base="Difference = Marg − Tally (sales less credit notes of the day)." />
+            <T head={["Date", "Marg bills", "Marg value", "Marg GST", "Tally entries", "Tally value", "Tally GST", "Difference"]} rows={(m?.days ?? []).map((d) => [day(d.date), d.margBills, inr(d.marg.value), inr(d.marg.tax), d.tallyBills, inr(d.tally.value), inr(d.tally.tax), inr(Math.round((d.marg.value - d.tally.value) * 100) / 100)])} />
+          </>
+        ) : (
+          <div className="max-h-[28rem] overflow-auto rounded border">
+            <table className="w-full text-xs">
+              <thead className="sticky top-0 bg-muted/90"><tr className="text-left"><th className="p-1.5">Bill</th><th className="p-1.5">Date</th><th className="p-1.5">Party</th><th className="p-1.5">Difference</th><th className="p-1.5 text-right">Marg</th><th className="p-1.5 text-right">Tally</th><th className="p-1.5">{view === "cleared" ? "Cleared" : "Open since"}</th></tr></thead>
+              <tbody>
+                {list.map((i) => (
+                  <tr key={i.id} className="border-t align-top">
+                    <td className="p-1.5 whitespace-nowrap">{i.no || "–"}{i.kind === "CN" && <Badge variant="outline" className="ml-1">CN</Badge>}</td>
+                    <td className="p-1.5 whitespace-nowrap">{day(i.date)}</td>
+                    <td className="p-1.5">{i.party}</td>
+                    <td className="p-1.5">
+                      {i.backdated && <Badge variant="destructive" className="mr-1">Back-dated</Badge>}
+                      <b>{TYPE[i.type]}</b>: {i.what.join("; ")}
+                      {i.change && <span className="block text-muted-foreground">Marg {i.change.what} this bill after its day ({i.change.note}), seen {day(i.change.seen)}</span>}
+                      {view === "cleared" && i.how && <span className="block text-emerald-700">{i.how}</span>}
+                    </td>
+                    <td className="p-1.5 text-right tabular-nums">{inr(i.marg?.value)}</td>
+                    <td className="p-1.5 text-right tabular-nums">{inr(i.tally?.value)}</td>
+                    <td className="p-1.5 whitespace-nowrap">{day(view === "cleared" ? i.clearedOn : i.since)}</td>
+                  </tr>
+                ))}
+                {!list.length && <tr><td colSpan={7} className="p-2 text-muted-foreground">{m ? (view === "cleared" ? "Nothing corrected in the last 30 days." : "Nothing: Tally agrees with Marg.") : "Not compared yet: press Check Marg vs Tally now."}</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="text-xs text-muted-foreground">To correct = queries for the client&apos;s staff (Queries to Clear, and the daily follow-up every day until Tally is corrected). Corrected ones stay here 30 days.</p>
       </CardContent>
     </Card>
   );

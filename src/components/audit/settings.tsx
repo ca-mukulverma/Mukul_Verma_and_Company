@@ -22,6 +22,7 @@ const NUMBERS: [keyof AuditSettings, string][] = [
   ["stuckDays", "Not done this long → 15-day report (days)"],
   ["bigChange", "Ledger change worth showing (₹)"],
   ["rcmRate", "RCM rate on transport (%)"],
+  ["margGraceDays", "Marg bill to be in Tally within (days after the bill)"],
 ];
 
 // Client settings (Admin edits; others read) and the Claude ledger review (file exchange, no API: plan section G).

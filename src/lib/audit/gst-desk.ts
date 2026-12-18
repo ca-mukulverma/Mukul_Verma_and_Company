@@ -6,6 +6,7 @@ import { readObject, writeJson } from "@/lib/r2";
 import { fyOf, inr, r2 } from "./books";
 import { compare3b, compare3bFindings, compareFiled, g1Totals, gstr1Working, margChangeFindings, margChanges, margFresh, parseGstr1, rateIssueFindings, rcmLines, rcmMonth, suggestRcmLedgers, track2b, trackFindings, working3b, type Filed3b, type G1Totals, type MargChange, type TrackItem } from "./gst";
 import { readSales, type SaleDoc } from "./gst-returns";
+import { readSalesSheet } from "./marg";
 import { match2b, parse2b, type B2bDoc } from "./gstr2b";
 import { syncFindings, type Actor } from "./issues";
 import { materiality, matUsed } from "./materiality";
@@ -201,14 +202,21 @@ async function newestMarg(files: FileEntry[], ym: string): Promise<{ file: FileE
 }
 
 async function readMargFile(f: FileEntry): Promise<SaleDoc[] | null> {
+  return (await readMargBook(f))?.docs ?? null;
+}
+
+/** A Marg file: Marg's own Sales-Tax Account Register (.xls as Marg saves it), or a sales sheet in another layout. */
+async function readMargBook(f: FileEntry): Promise<{ docs: SaleDoc[]; period: { from: string; to: string } | null } | null> {
   const r = await readSheets(await readObject(f.key), f.name);
   if (r.problem) return null;
   const out: SaleDoc[] = [];
+  let period: { from: string; to: string } | null = null;
   for (const sh of r.sheets) {
-    const x = readSales(sh.rows, /cdn|credit/i.test(sh.name) ? "CN" : "auto");
+    const x = readSalesSheet(sh.rows, sh.name, readSales);
     if (!x.problem) out.push(...x.docs);
+    period ??= x.book?.period ?? null;
   }
-  return out;
+  return { docs: out, period };
 }
 
 /** RCM of a month is done (3B filed): its lines are taken; anything of it entered later comes in the next month. */
@@ -222,11 +230,28 @@ export async function closeRcm(code: string, ym: string, guids: string[]) {
 export async function onMargFile(code: string, f: FileEntry) {
   const s = await settingsOf(code);
   if (!s) return;
-  const docs = await readMargFile(f);
+  const book = await readMargBook(f);
+  const docs = book?.docs;
   if (!docs?.length) return;
-  const last = await read<{ at: string; docs: SaleDoc[] } | null>(K.margLast(code), null);
-  await writeJson(K.margLast(code), { at: f.at, docs }, undefined);
-  if (!last) return;
+  // the register says which days it covers: the file is for its last month (not a month guessed from its name)
+  const ym = book?.period?.to.slice(0, 7);
+  if (ym && ym !== f.month) await update<FileEntry[]>(K.files(code), () => [], (list) => list.map((x) => (x.key === f.key ? { ...x, month: ym } : x))).catch(() => null);
+  try {
+    await margChangesSince(code, s, f, docs);
+  } finally {
+    // Marg against Tally, bill by bill: back-dated changes stay queries until Tally agrees
+    await import("./margtally-desk").then((m) => m.refreshMargTally(code)).catch(() => null);
+  }
+}
+
+/** Marg's bills of earlier days added, changed or removed since the last Marg file: points, and staff are told. */
+async function margChangesSince(code: string, s: AuditSettings, f: FileEntry, docs: SaleDoc[]) {
+  // v2: read with Marg's register layout; a file kept before that was read differently and is not compared with
+  const last = await read<{ at: string; docs: SaleDoc[]; v?: number } | null>(K.margLast(code), null);
+  const lastOf = (ds: SaleDoc[]) => ds.reduce((m, d) => (d.date > m ? d.date : m), "");
+  if (last?.v === 2 && lastOf(docs) < lastOf(last.docs)) return; // an older register sent late: the newer stays the base
+  await writeJson(K.margLast(code), { at: f.at, docs, v: 2 }, undefined);
+  if (!last || last.v !== 2) return;
   // only bills dated before the new file's first new day: new days' bills are just new sales
   const lastDay = last.docs.map((d) => d.date).sort().pop() ?? "";
   const ch = margChanges(last.docs.filter((d) => d.date >= docs.map((x) => x.date).sort()[0]), docs, lastDay ? new Date(Date.parse(lastDay) + 864e5).toISOString().slice(0, 10) : "");
@@ -319,6 +344,9 @@ export async function dailyGst(code: string, today = istToday()) {
   }
   const op = await import("./opening-desk").then((m) => m.dailyOpening(code)).catch(() => "");
   if (op) out.push(op);
+  // Marg vs Tally bill by bill (before the morning's follow-up is made)
+  const mt = await import("./margtally-desk").then((m) => m.refreshMargTally(code, { name: "Desk (daily)" }, today)).catch(() => null);
+  if (mt && !mt.problem) out.push(`Marg vs Tally: ${mt.summary.open} open (${mt.summary.backdated} back-dated), ${mt.summary.cleared} cleared`);
   const rem = remindersFor(today);
   if (rem.length) {
     const { to, from } = await recipients(s);

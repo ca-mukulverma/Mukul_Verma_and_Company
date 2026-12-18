@@ -23,6 +23,7 @@ export function defaultSettings(code: string, name: string): AuditSettings {
     stuckDays: 14,
     bigChange: 100000,
     rcmRate: 5,
+    margGraceDays: 1,
     transportLedgers: [],
     declarations: [],
     tds: DEFAULT_TDS.map((t) => ({ ...t, ledgers: [] })),
