@@ -1,6 +1,7 @@
-// Reading the client's files on the server: Excel (.xlsx) and CSV into rows, and the GSTR-2B JSON.
-// Old .xls files cannot be read: staff save them as .xlsx or .csv from Excel first (the desk says so).
+// Reading the client's files on the server: Excel (.xlsx, and old .xls as Marg saves its reports) and CSV into rows,
+// and the GSTR-2B JSON.
 import ExcelJS from "exceljs";
+import { readHtmlTable, readXls } from "./xls";
 
 export type Rows = unknown[][];
 
@@ -40,7 +41,20 @@ const cellValue = (v: ExcelJS.CellValue): unknown => {
 export async function readSheets(buf: Buffer, name: string): Promise<{ sheets: { name: string; rows: Rows }[]; problem?: string }> {
   const lower = name.toLowerCase();
   if (lower.endsWith(".csv") || lower.endsWith(".txt")) return { sheets: [{ name, rows: csvRows(buf.toString("utf-8").replace(/^﻿/, "")) }] };
-  if (lower.endsWith(".xls")) return { sheets: [], problem: `${name} is an old Excel file (.xls). Open it in Excel and save it as .xlsx, then upload again.` };
+  if (lower.endsWith(".xls")) {
+    // a real .xls (BIFF8, as Marg writes it); some programs save an HTML table or plain text under that name
+    if (buf.length >= 8 && buf.readUInt32LE(0) === 0xe011cfd0) {
+      try {
+        return { sheets: readXls(buf) };
+      } catch (e) {
+        return { sheets: [], problem: `${name}: ${(e as Error).message}. Open it in Excel and save it as .xlsx, then upload again.` };
+      }
+    }
+    const text = buf.toString("utf-8").replace(/^\uFEFF/, "");
+    if (/<table/i.test(text)) return { sheets: [{ name, rows: readHtmlTable(text) }] };
+    if (!text.includes("\0")) return { sheets: [{ name, rows: csvRows(text) }] };
+    return { sheets: [], problem: `${name} could not be read. Open it in Excel and save it as .xlsx, then upload again.` };
+  }
   if (!lower.endsWith(".xlsx") && !lower.endsWith(".xlsm")) return { sheets: [], problem: `${name}: only .xlsx, .csv or .json files can be read.` };
   const wb = new ExcelJS.Workbook();
   try {

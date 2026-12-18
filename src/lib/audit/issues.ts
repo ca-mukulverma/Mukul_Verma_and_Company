@@ -52,7 +52,7 @@ export function syncFindings(
       continue;
     }
     const cur = out[index.get(f.key)!];
-    Object.assign(cur, { title: f.title, detail: f.detail, amount: f.amount, severity: f.severity, lastFound: at });
+    Object.assign(cur, { check: f.check, title: f.title, detail: f.detail, amount: f.amount, severity: f.severity, lastFound: at });
     if (cur.status === "done" || cur.status === "closed") {
       cur.events.push(ev("Desk", "reopened", cur.status === "done" ? "Marked done, but the checks still find it" : "Found again by the checks", at));
       cur.status = "open";

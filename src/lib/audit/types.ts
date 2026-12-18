@@ -102,6 +102,9 @@ export interface AuditSettings {
   rcmLedgers?: { ledger: string; kind: "transport" | "rent" | "advocate" | "security" | "other"; rate: number }[];
   // this company's ledger = the partner company's ledger (src/lib/audit/more.ts); empty = found by name and opening
   pairs?: { mine: string; theirs: string }[];
+  // Marg vs Tally (src/lib/audit/marg.ts): a Marg bill may be entered in Tally up to this many days after its date
+  // before it is a query (default 1: the accounts team enters the day's bills the next day)
+  margGraceDays?: number;
 }
 
 // ------------------------------------------------------------------ findings and issues

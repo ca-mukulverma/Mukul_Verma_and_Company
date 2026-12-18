@@ -27,6 +27,7 @@ import { readStatement, type StatementLine, type SuspenseTrend } from "./bank";
 import { allBalances, fyOf, monthsBetween, normName } from "./books";
 import { mergeVouching, vouchingList } from "./cash";
 import { readHsn, readSales, type HsnRow, type SaleDoc } from "./gst-returns";
+import { readSalesSheet } from "./marg";
 import { parse2b, type B2bDoc } from "./gstr2b";
 import { act, isOpen, manualIssue, syncFindings, type Action, type Actor, type HandoverSheet } from "./issues";
 import { snapshot, type Snapshot } from "./ledgers";
@@ -74,10 +75,11 @@ export const K = {
   g3Remarks: (c: string) => P(c) + "gst/gstr3b-remarks.json", // month -> the reason for GSTR-3B (working vs filed) differences
   ledgerReg: (c: string) => P(c) + "ledgers/known.json", // every ledger seen, when first seen, and staff's GST / RCM / TDS marks
   followups: (c: string) => P(c) + "followups.json", // the daily follow-up messages (prepared, read, sent)
+  margTally: (c: string) => P(c) + "gst/marg-tally.json", // Marg vs Tally bill by bill, tracked until Tally agrees (marg.ts)
 };
 
 /** Points kept by their own checks (gst-desk.ts), not closed by the main run. */
-export const SEPARATE = ["purchase:track:", "gst:filed:", "gst:marg:", "gst:3b:", "sales:gstrate:", "parties:", "ledgers:opening:"];
+export const SEPARATE = ["purchase:track:", "gst:filed:", "gst:marg:", "marg:tally:", "gst:3b:", "sales:gstrate:", "parties:", "ledgers:opening:"];
 
 export const CODE_RE = /^[A-Z0-9_-]{2,30}$/;
 export class Refused extends Error {}
@@ -320,13 +322,18 @@ export async function loadInputs(code: string, from: string, to: string): Promis
     out.statements[f.bank] = [...(out.statements[f.bank] ?? []), ...st.lines];
   }
   const sales = async (kind: string, into: SaleDoc[]) => {
-    for (const f of newest(kind)) {
+    // newest first: Marg's register covers the year so far, so a day already in a newer file is not taken again
+    const covered: { from: string; to: string }[] = [];
+    for (const f of newest(kind).sort((a, b) => b.at.localeCompare(a.at))) {
       const r = await readSheets(await readFileBuf(f), f.name);
       if (r.problem) { out.problems.push(r.problem); continue; }
       let any = false;
       for (const sh of r.sheets) {
-        const x = readSales(sh.rows, /cdn|credit/i.test(sh.name) ? "CN" : "auto");
-        if (!x.problem) { into.push(...x.docs); any = true; }
+        const x = readSalesSheet(sh.rows, sh.name, readSales); // Marg's register (.xls as Marg saves it) or any layout
+        if (x.problem) continue;
+        any = true;
+        into.push(...x.docs.filter((d) => !covered.some((c) => d.date >= c.from && d.date <= c.to)));
+        if (x.book?.period) covered.push(x.book.period);
       }
       if (!any) out.problems.push(`${f.name}: no sheet with invoice no. / date and taxable value columns`);
     }

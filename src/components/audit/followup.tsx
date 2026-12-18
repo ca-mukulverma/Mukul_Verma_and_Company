@@ -14,7 +14,8 @@ import { Hint, WhatsAppDialog } from "./ui";
 
 // Daily follow-up (docs/AUDIT_DESK.md): the previous day's entries' points for the client's staff. Staff read the
 // list first (the Send buttons open only after "I have read it"), then send it by email or WhatsApp. Points sent
-// before and still not done come again as NOT DONE YET with how many times they were asked.
+// before and still not done come again as NOT DONE YET with how many times they were asked. Two sections of their
+// own: the entries put to Suspense that day, and every Marg bill Tally does not agree with yet (until corrected).
 export function FollowUpCard({ code, o }: { code: string; o: Overview }) {
   const [list, setList] = useState<FollowUp[] | null>(null);
   const [texts, setTexts] = useState<Record<string, string>>({});
@@ -36,7 +37,7 @@ export function FollowUpCard({ code, o }: { code: string; o: Overview }) {
     setBusy(true);
     const r = await call<{ followup: FollowUp }>(code, "followup", "POST", { action: "make", day: yesterday || undefined });
     setBusy(false);
-    if (r) { toast.success(`Prepared: ${r.followup.items.length} new, ${r.followup.pending.length} not done yet`); setOpen(true); load(); }
+    if (r) { toast.success(`Prepared: ${r.followup.items.length} new, ${r.followup.suspense?.length ?? 0} suspense, ${r.followup.marg?.length ?? 0} Marg vs Tally, ${r.followup.pending.length} not done yet`); setOpen(true); load(); }
   }
   async function read() {
     if (!f) return;
@@ -58,7 +59,8 @@ export function FollowUpCard({ code, o }: { code: string; o: Overview }) {
     if (r) { toast.success("Noted as sent on WhatsApp"); load(); }
   }
 
-  const total = f ? f.items.length + f.pending.length : 0;
+  const susp = f?.suspense ?? [], marg = f?.marg ?? [];
+  const total = f ? f.items.length + f.pending.length + susp.length + marg.length : 0;
   return (
     <Card className="border-sky-200/70">
       <CardHeader className="space-y-1 pb-3">
@@ -70,12 +72,14 @@ export function FollowUpCard({ code, o }: { code: string; o: Overview }) {
           </div>
         </div>
         <Hint>
-          Every morning the app checks the previous day&apos;s entries (today the 17th: vouchers dated the 16th, or entered or changed in Tally on the 16th, even if dated earlier) and lists what needs correcting (suspense, cash, bank, tax on bills …). Read it first; then send it by email or WhatsApp. The next day, what is still not done is sent again marked <b>NOT DONE YET</b>, with how many times it was asked. Nothing is sent by itself.
+          Every morning the app checks the previous day&apos;s entries (today the 17th: vouchers dated the 16th, or entered or changed in Tally on the 16th, even if dated earlier) and lists what needs correcting (cash, bank, tax on bills …), the <b>entries put to Suspense</b> that day, and <b>every Marg bill that Tally does not agree with</b> (not entered, different, or in Tally but not in Marg; back-dated ones marked), which comes every day until Tally is corrected. Read it first; then send it by email or WhatsApp. The next day, what is still not done is sent again marked <b>NOT DONE YET</b>, with how many times it was asked. Nothing is sent by itself.
         </Hint>
         {f && (
           <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
             <Badge variant="outline">Entries dated or changed on {day(f.day)}</Badge>
             <Badge variant="secondary">{f.items.length} new</Badge>
+            {susp.length > 0 && <Badge variant="outline" className="border-amber-400 text-amber-800">{susp.length} to Suspense</Badge>}
+            {marg.length > 0 && <Badge variant="outline" className="border-rose-300 text-rose-700">{marg.length} Marg vs Tally{marg.some((x) => x.backdated) ? ` (${marg.filter((x) => x.backdated).length} back-dated)` : ""}</Badge>}
             {f.pending.length > 0 && <Badge variant="destructive">{f.pending.length} not done yet</Badge>}
             {f.done.length > 0 && <Badge className="bg-emerald-600">{f.done.length} done since last</Badge>}
             <span className="text-muted-foreground">
@@ -88,6 +92,8 @@ export function FollowUpCard({ code, o }: { code: string; o: Overview }) {
         <CardContent className="space-y-4 text-sm">
           {!total && <p className="text-emerald-700"><CheckCircle2 className="mr-1 inline h-4 w-4" />Nothing to correct from these entries.</p>}
           {f.items.length > 0 && <Items title={`Points to correct (${f.items.length})`} items={f.items} />}
+          {susp.length > 0 && <Items title={`Entries put to Suspense on ${day(f.day)} (${susp.length})`} items={susp} />}
+          {marg.length > 0 && <Items title={`Marg vs Tally sales – correct Tally as per Marg (${marg.length})`} items={marg} marg />}
           {f.pending.length > 0 && <Items title={`NOT DONE YET – asked again (${f.pending.length})`} items={f.pending} pending />}
           {f.done.length > 0 && (
             <div>
@@ -119,7 +125,7 @@ export function FollowUpCard({ code, o }: { code: string; o: Overview }) {
           {(list?.length ?? 0) > 1 && (
             <details className="text-xs text-muted-foreground">
               <summary className="cursor-pointer">Earlier follow-ups ({list!.length - 1})</summary>
-              <ul className="mt-1 space-y-0.5">{list!.slice(1).map((x) => <li key={x.id}>{day(x.day)}: {x.items.length} new, {x.pending.length} not done · {x.status === "sent" ? `sent by ${x.sent?.[0]?.by}` : x.status}</li>)}</ul>
+              <ul className="mt-1 space-y-0.5">{list!.slice(1).map((x) => <li key={x.id}>{day(x.day)}: {x.items.length} new, {x.suspense?.length ?? 0} suspense, {x.marg?.length ?? 0} Marg vs Tally, {x.pending.length} not done · {x.status === "sent" ? `sent by ${x.sent?.[0]?.by}` : x.status}</li>)}</ul>
             </details>
           )}
         </CardContent>
@@ -128,7 +134,7 @@ export function FollowUpCard({ code, o }: { code: string; o: Overview }) {
   );
 }
 
-function Items({ title, items, pending }: { title: string; items: FollowItem[]; pending?: boolean }) {
+function Items({ title, items, pending, marg }: { title: string; items: FollowItem[]; pending?: boolean; marg?: boolean }) {
   return (
     <div>
       <p className={`mb-1 font-medium ${pending ? "text-rose-700" : ""}`}>{pending && <AlertTriangle className="mr-1 inline h-4 w-4" />}{title}</p>
@@ -136,10 +142,12 @@ function Items({ title, items, pending }: { title: string; items: FollowItem[]; 
         {items.map((x, n) => (
           <li key={x.id} className={`rounded border p-2 ${pending ? "border-rose-200 bg-rose-50/60 dark:bg-rose-950/20" : ""}`}>
             <span className="text-xs text-muted-foreground">{n + 1}. {x.kind}</span>
+            {marg && x.backdated && <Badge variant="destructive" className="ml-2">Back-dated</Badge>}
             <p className="font-medium">{x.title}</p>
             {x.detail && <p className="text-xs text-muted-foreground">{x.detail}</p>}
             <p className="text-xs text-muted-foreground">{[x.date && day(x.date), x.voucher && `Vch ${x.voucher}`, x.party, x.amount !== undefined && inr(x.amount)].filter(Boolean).join(" · ")}</p>
             {pending && <p className="text-xs font-medium text-rose-700">Not done again: asked {x.times} time(s) since {day(x.firstSent)}</p>}
+            {marg && <p className={`text-xs ${x.times ? "font-medium text-rose-700" : "text-muted-foreground"}`}>Open since {day(x.since)}{x.times ? ` · not done again: asked ${x.times} time(s) since ${day(x.firstSent)}` : ""}</p>}
           </li>
         ))}
       </ol>

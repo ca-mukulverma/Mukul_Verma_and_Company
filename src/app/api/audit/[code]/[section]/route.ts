@@ -11,6 +11,7 @@ import { onVisitList } from "@/lib/audit/categories";
 import { clientReport, clientReportDoc } from "@/lib/audit/clientreport";
 import { safeFile, shareExcel, sharePdf, type ShareDoc } from "@/lib/audit/export";
 import { followUps, makeFollowUp, markRead, sendFollowUp, yesterday } from "@/lib/audit/followup-desk";
+import { margTallyOf, refreshMargTally } from "@/lib/audit/margtally-desk";
 import { followUpText } from "@/lib/audit/followup";
 import { newLedgerRows, type LedgerRegister } from "@/lib/audit/newledgers";
 import { logSent, mailDoc } from "@/lib/audit/share";
@@ -51,7 +52,8 @@ export const maxDuration = 60;
 //   query     POST           the problem list text for the client's accounts team (staff send it)
 //   update    POST           approve the newest agent version (clients on "ask"): every PC installs it
 //   import    POST           Admin: load a Tally export made with `MVCAuditAgent.exe export` (testing on a copy)
-//   gst       GET ?month     the GST tab: 2B lists, RCM, 3B and GSTR-1 workings, filed GSTR-1 vs Marg, Marg changes
+//   gst       GET ?month     the GST tab: 2B lists, RCM, 3B and GSTR-1 workings, filed GSTR-1 vs Marg, Marg changes,
+//                            Marg vs Tally bill by bill (POST action "marg-tally" compares now)
 //             POST           refresh the 2B lists / close a month's RCM / mail 2B bills to the client's staff
 //   parties   GET / POST     the debtors / creditors review (POST runs it now)
 //   opening   GET / POST     last year's finalised (audited) books against the client's Tally: entries to add / delete /
@@ -127,8 +129,8 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       case "gst": {
         const month = q.get("month") ?? prevYm(today());
         if (!/^\d{4}-\d{2}$/.test(month)) return bad("Bad month");
-        const [g, mails] = await Promise.all([gstMonth(code, s, month), read<SentMail[]>(K.mails(code), [])]);
-        return NextResponse.json({ ...g, mails: mails.slice(0, 30), contacts: s.contacts.filter((c) => c.email) });
+        const [g, mails, margTally] = await Promise.all([gstMonth(code, s, month), read<SentMail[]>(K.mails(code), []), margTallyOf(code)]);
+        return NextResponse.json({ ...g, margTally, software: s.software, mails: mails.slice(0, 30), contacts: s.contacts.filter((c) => c.email) });
       }
       case "parties":
         return NextResponse.json({ run: await read<PartyRun | null>(K.parties(code), null) });
@@ -321,8 +323,14 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         return NextResponse.json({ sheet });
       }
       case "gst": {
-        const p = z.object({ action: z.enum(["refresh", "rcm-close", "mail", "remark"]), month: z.string().regex(/^\d{4}-\d{2}$/).optional(), guids: z.array(z.string().max(80)).max(5000).optional(), ids: z.array(z.string().max(200)).max(2000).optional(), to: z.array(z.string().email()).max(10).optional(), note: z.string().max(1000).optional(), which: z.enum(["gstr1", "gstr3b"]).optional(), text: z.string().max(8000).optional() }).safeParse(b);
+        const p = z.object({ action: z.enum(["refresh", "rcm-close", "mail", "remark", "marg-tally"]), month: z.string().regex(/^\d{4}-\d{2}$/).optional(), guids: z.array(z.string().max(80)).max(5000).optional(), ids: z.array(z.string().max(200)).max(2000).optional(), to: z.array(z.string().email()).max(10).optional(), note: z.string().max(1000).optional(), which: z.enum(["gstr1", "gstr3b"]).optional(), text: z.string().max(8000).optional() }).safeParse(b);
         if (!p.success) return bad("Bad request");
+        if (p.data.action === "marg-tally") {
+          // one click: the newest Marg sales book against Tally as pulled now, bill by bill
+          const r = await refreshMargTally(code, who);
+          if (!r) return bad("This client has no Marg (Client Setup → software)");
+          return NextResponse.json({ ok: true, state: r });
+        }
         if (p.data.action === "refresh") {
           const r = await refresh2b(code);
           if (p.data.month) await syncGstPoints(code, s, p.data.month).catch(() => null);
@@ -535,6 +543,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
         if (!pairs.success) return bad("Ledger pairs: this company's ledger and the other's");
         next.pairs = pairs.data;
         if (next.contacts.some((c) => c.email && !z.string().email().safeParse(c.email).success)) return bad("A contact's email is not valid");
+        if (!Number.isInteger(next.margGraceDays ?? 1) || (next.margGraceDays ?? 1) < 0 || (next.margGraceDays ?? 1) > 15) return bad("Marg bill to be in Tally within: 0 to 15 days");
         await writeJson(K.settings(code), next, undefined);
         await update<{ code: string; name: string }[]>(K.clients, () => [], (list) => list.map((c) => (c.code === code ? { code, name: next.name } : c)));
         return NextResponse.json({ settings: next });

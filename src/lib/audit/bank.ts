@@ -237,8 +237,19 @@ export function suspenseFindings(trends: SuspenseTrend[], s: AuditSettings): Fin
       const m = t.months.slice(-3);
       out.push({ key: `bank:suspense_rising:${normName(t.ledger)}:${m[m.length - 1].month}`, area: "bank", check: "suspense_rising", severity: "high", title: "Suspense is going up, not being cleared", detail: `${t.ledger}: ${m.map((x) => `${x.month} ${inr(x.closing)}`).join(" → ")}. Report to MV.`, amount: m[m.length - 1].closing, period: m[m.length - 1].month });
     }
-    for (const o of t.open.filter((o) => o.age > s.suspenseAgeDays))
-      out.push({ key: `bank:suspense_old:${normName(t.ledger)}:${o.date}:${o.number}`, area: "bank", check: "suspense_old", severity: o.age > 3 * s.suspenseAgeDays ? "high" : "medium", title: `Suspense entry ${o.age} days old`, detail: `${t.ledger}: ${o.type} ${o.number} ${o.date} ${inr(o.amount)} - ${o.narration}`, date: o.date, voucher: o.number, amount: o.amount, period: month(o.date) });
+    // every entry still in Suspense is a query from its day (the daily follow-up asks for it the next morning); once
+    // older than the limit it is an old Suspense entry (the same query: its key does not change as it ages)
+    for (const o of t.open) {
+      const old = o.age > s.suspenseAgeDays;
+      out.push({
+        key: `bank:suspense_old:${normName(t.ledger)}:${o.date}:${o.number}`, area: "bank",
+        check: old ? "suspense_old" : "suspense_entry",
+        severity: !old ? "low" : o.age > 3 * s.suspenseAgeDays ? "high" : "medium",
+        title: old ? `Suspense entry ${o.age} days old` : "Entry put to Suspense",
+        detail: `${t.ledger}: ${o.type} ${o.number} ${o.date} ${inr(o.amount)} - ${o.narration}${old ? "" : ". Ask the accounts team whose it is and pass it to the right ledger."}`,
+        date: o.date, voucher: o.number, amount: o.amount, period: month(o.date),
+      });
+    }
   }
   return out;
 }

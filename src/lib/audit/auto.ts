@@ -36,6 +36,8 @@ export async function autoCheck(code: string, opts: { force?: boolean; now?: Dat
   const r = await runFor(code, s, from, to, DESK);
   // the 2B follow-up lists: a bill entered today clears today
   await import("./gst-desk").then((g) => g.refresh2b(code, to)).catch(() => null);
+  // Marg vs Tally: a bill entered or corrected in Tally clears today; new differences become points
+  await import("./margtally-desk").then((m) => m.refreshMargTally(code, DESK, to)).catch(() => null);
   const run: AutoRun = { at: start, from, to, ...r.sync, problems: r.run.problems };
   await writeJson(K.auto(code), run, undefined);
   const points = newPoints(await issuesOf(code), start);
