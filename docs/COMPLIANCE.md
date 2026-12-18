@@ -285,6 +285,18 @@ working. It can also be ticked by hand inside the GSTR-1 item. The sheet shows
 it in the **1A** column, the reconciliation adds it to GSTR-1, and there is no
 separate fee.
 
+The portal's **IMS outward supplies** Excel (Invoice Management System →
+Outward supplies → download, filtered to GSTR-1A: `IMS_OS_all_R1A_<GSTIN>_…`,
+as the ZIP or the Excel) can be uploaded the same way. It is read for its
+GSTIN and return period: its GSTR-1A documents (B2B invoices, SEZ / deemed
+exports, credit / debit notes) mark the GSTR-1A filed (without ARN and date)
+and go into the GST working's GSTR 1A rows when there is no 1A PDF. It has no
+B2C, exempt, export or advance figures and amended documents without their
+difference, so the working asks for the 1A PDF when it is the only source
+(always, if it has amendments). Documents a recipient **rejected** on the IMS
+are listed in the period's checks. When GSTR-3B is more than GSTR-1 and no
+GSTR-1A is recorded, the working asks whether one was filed.
+
 ## Files
 
 - Attach files from the cell window: **Return PDF**, **Return JSON** (GST

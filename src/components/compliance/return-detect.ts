@@ -174,7 +174,8 @@ export async function detectReturn(file: File): Promise<Detected> {
   const lower = file.name.toLowerCase();
   const format = lower.endsWith(".pdf") ? "PDF" : lower.endsWith(".json") ? "JSON" : "OTHER";
   // A GST return from the portal: everything comes from the file itself
-  const gst = format === "OTHER" ? null : await readGstBytes(file.name, await file.arrayBuffer());
+  // (an Excel: the IMS outward supplies file, a GSTR-1A's B2B documents)
+  const gst = format === "OTHER" && !lower.endsWith(".xlsx") ? null : await readGstBytes(file.name, await file.arrayBuffer());
   if (gst) {
     return { found: GST_FOUND[gst.form], format, month: gst.month, monthGuessed: false, gstin: gst.gstin, tan: null, formNo: null, arn: gst.arn, filedAt: gst.filedAt, gst };
   }

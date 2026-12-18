@@ -55,16 +55,8 @@ async function expand(file: File): Promise<File[]> {
 }
 
 async function sheetsOf(bytes: ArrayBuffer): Promise<SheetCells[]> {
-  const ExcelJS = (await import("exceljs")).default;
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(bytes);
-  return wb.worksheets.map((ws) => {
-    const rows: unknown[][] = [];
-    ws.eachRow({ includeEmpty: true }, (r, n) => {
-      rows[n - 1] = (r.values as unknown[]).slice(1);
-    });
-    return { name: ws.name, rows: Array.from(rows, (r) => r ?? []) };
-  });
+  const { xlsxSheets } = await import("@/components/compliance/gst-file");
+  return xlsxSheets(bytes);
 }
 
 async function identifyOne(file: File, job: JobRef): Promise<Identified> {
@@ -73,8 +65,8 @@ async function identifyOne(file: File, job: JobRef): Promise<Identified> {
   const fy = job.financialYear;
   const bytes = await file.arrayBuffer();
 
-  // A month's return
-  if (/\.(json|pdf)$/i.test(file.name)) {
+  // A month's return (an Excel: the IMS outward file, a GSTR-1A's B2B documents)
+  if (/\.(json|pdf|xlsx)$/i.test(file.name)) {
     const { readGstBytes } = await import("@/components/compliance/gst-file");
     const gst = await readGstBytes(file.name, bytes);
     if (gst) {

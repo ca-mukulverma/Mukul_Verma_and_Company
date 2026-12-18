@@ -307,12 +307,32 @@ export function buildPeriod(input: PeriodInput): PeriodResult {
   }
 
   // ── GSTR-1A (from its PDF; a quarterly filer's 1A is for the quarter) ──
+  // The PDF has every row; the portal's IMS outward file (GSTR-1A) only the
+  // B2B documents, so it is used when there is no PDF
   let oneA: SalesRows | null = null;
   for (const month of months) {
-    const read = latest(docs, (r): r is SalesRead => r.form === "GSTR1A" && r.month === month);
+    const read =
+      latest(docs, (r): r is SalesRead => r.form === "GSTR1A" && r.month === month && r.source === "PDF") ??
+      latest(docs, (r): r is SalesRead => r.form === "GSTR1A" && r.month === month);
     if (read) {
       oneA = addRows(oneA, read.read.rows);
-      file(`GSTR-1A PDF${months.length > 1 ? ` ${short(month)}` : ""}`, "GSTR1A_PDF", month, read);
+      const ims = read.read.source === "IMS";
+      file(`GSTR-1A ${ims ? "(IMS file)" : "PDF"}${months.length > 1 ? ` ${short(month)}` : ""}`, "GSTR1A_PDF", month, read);
+      if (ims) {
+        issues.push({
+          severity: "check",
+          text: read.read.hasAmendments
+            ? `GSTR-1A of ${monthLabel(month)} is from the IMS file, which has amended documents but not their difference: upload the GSTR-1A PDF`
+            : `GSTR-1A of ${monthLabel(month)} is from the IMS file (B2B invoices and notes only): if the 1A also had B2C, exempt, export or amended figures, upload its PDF`,
+        });
+      }
+    }
+    // Documents the recipients rejected on the IMS (the latest IMS file)
+    const imsFile = latest(docs, (r): r is SalesRead => r.form === "GSTR1A" && r.month === month && r.source === "IMS");
+    const ims = imsFile?.read.ims;
+    if (ims?.rejectedCount) {
+      const list = ims.rejected.slice(0, 5).map((x) => `${x.num} (${x.gstin})`).join(", ");
+      issues.push({ severity: "check", text: `${ims.rejectedCount} document(s) of ${monthLabel(month)} rejected by the recipient on the IMS: ${list}${ims.rejectedCount > 5 ? "…" : ""}. A credit note or amendment is usually needed` });
     }
   }
   if (!oneA && input.gstr1?.gstr1aFiled) {
@@ -382,6 +402,14 @@ export function buildPeriod(input: PeriodInput): PeriodResult {
   // A sales difference needs every GSTR-1 month (IFF months may be nil)
   const salesComplete = salesMonths > 0 && !issues.some((i) => i.severity === "missing" && /^GSTR-1 for/.test(i.text));
   if (rows.g3_sales && rows.net_after_1a && salesComplete) rows.diff_sales = subHeads(rows.g3_sales, rows.net_after_1a);
+  // GSTR-3B more than GSTR-1 and no GSTR-1A: a 1A filed but not recorded
+  // (its figures go into GSTR-3B) is the usual reason
+  if (rows.diff_sales && !oneA && !input.gstr1?.gstr1aFiled && (rows.diff_sales.taxable >= 1 || totalTax(rows.diff_sales) >= 1)) {
+    issues.push({
+      severity: "check",
+      text: `GSTR-3B is more than GSTR-1 (${headsText(rows.diff_sales)}): was a GSTR-1A filed for ${monthLabel(last)}? Check the portal and upload its PDF, or the IMS outward file`,
+    });
+  }
   if (rows.itc_net && rows.itc_2b) rows.itc_diff = subHeads(rows.itc_net, rows.itc_2b);
   if (rows.inel_3b && rows.inel_2b) rows.inel_diff = subHeads(rows.inel_3b, rows.inel_2b);
 

@@ -23,7 +23,7 @@ import { STAGE_STYLE } from "@/components/gstr9/stage";
 import { monthLabel } from "@/lib/gst-read/working";
 import { R9C_LABELS, STAGE_LABELS, fyLabel, fyText } from "@/lib/gstr9";
 import { ALL_ROWS, amendSplit, baseWorking, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
-import { addHeads } from "@/lib/gst-read/types";
+import { addHeads, subHeads, ZERO, type Heads } from "@/lib/gst-read/types";
 import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
 import type { MatchLine } from "@/lib/gstr9-books";
@@ -281,7 +281,16 @@ function JobPage() {
   const oneA = useMemo(() => {
     if (!job) return null;
     const jsonMonths = detail?.gstr1.oneAMonths ?? [];
-    const list = job.periods.filter((p) => !p.months.some((m) => jsonMonths.includes(m))).map((p) => p.rows.a_net).filter((h) => !!h);
+    // A month whose 1A B2B documents came from the IMS file: only the rest of
+    // its 1A (the PDF's B2C, exempt, amendments) goes at the rate chosen
+    const ims = detail?.gstr1.oneAIms ?? {};
+    const list = job.periods
+      .filter((p) => !p.months.some((m) => jsonMonths.includes(m)))
+      .map((p) => {
+        const read = p.months.map((m) => ims[m]).filter((h): h is Heads => !!h);
+        return p.rows.a_net && read.length ? subHeads(subHeads(p.rows.a_net, addHeads(...read)), p.rows.a_amend ?? ZERO) : p.rows.a_net;
+      })
+      .filter((h) => !!h);
     const h = list.length ? addHeads(...list) : null;
     return h && (Math.abs(h.taxable) >= 1 || Math.abs(h.igst + h.cgst + h.sgst) >= 1) ? h : null;
   }, [job, detail]);

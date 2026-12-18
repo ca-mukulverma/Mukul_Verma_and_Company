@@ -26,7 +26,7 @@ const docsKey = (jobId: string) => `gstr9/${jobId}/detail-docs.json.gz`;
 function kindOf(read: GstRead | null | undefined): Stored["kind"] | null {
   if (!read) return null;
   if (read.form === "GSTR2B") return "2b";
-  if ((read.form === "GSTR1" || read.form === "IFF" || read.form === "GSTR1A") && read.source === "JSON") return "sales";
+  if ((read.form === "GSTR1" || read.form === "IFF" || read.form === "GSTR1A") && (read.source === "JSON" || read.source === "IMS")) return "sales";
   return null;
 }
 
@@ -57,16 +57,39 @@ export async function jsonFiles(job: { id: string; clientId: string | null; fina
   return { count: stored.length, latestAt: latest ? latest.toISOString() : null };
 }
 
-// The JSON(s) in a stored file: a JSON, or a portal ZIP holding JSONs
+// The IMS outward Excel's GSTR-1A documents, as a GSTR-1A JSON (named so
+// the register reads it after its month's GSTR-1)
+async function imsJson(fileName: string, bytes: Buffer | ArrayBuffer, createdAt: string): Promise<ReturnFile[]> {
+  const ExcelJS = (await import("exceljs")).default;
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(bytes as ArrayBuffer);
+  const sheets = wb.worksheets.map((ws) => {
+    const rows: unknown[][] = [];
+    ws.eachRow({ includeEmpty: true }, (r, n) => {
+      rows[n - 1] = (r.values as unknown[]).slice(1);
+    });
+    return { name: ws.name, rows: Array.from(rows, (r) => r ?? []) };
+  });
+  const { isImsOutward, readImsOutward, imsAsGstr1Json } = await import("@/lib/gst-read/ims");
+  if (!isImsOutward(sheets)) return [];
+  const data = imsAsGstr1Json(readImsOutward(sheets, fileName), "GSTR1A");
+  return data ? [{ fileName: `IMS_R1A_${fileName}`, createdAt, data }] : [];
+}
+
+// The JSON(s) in a stored file: a JSON, a portal ZIP holding JSONs, or the
+// IMS outward Excel (in its ZIP or not)
 async function jsonsOf(f: Stored): Promise<ReturnFile[]> {
   let bytes = await readObject(f.storageKey);
   if (f.gzipped) bytes = gunzipSync(bytes);
   const createdAt = f.createdAt.toISOString();
+  if (/\.xlsx$/i.test(f.fileName)) return imsJson(f.fileName, bytes, createdAt);
   if (/\.zip$/i.test(f.fileName)) {
     const zip = await JSZip.loadAsync(bytes);
     const out: ReturnFile[] = [];
     for (const inner of Object.values(zip.files)) {
-      if (inner.dir || !/\.json$/i.test(inner.name)) continue;
+      if (inner.dir) continue;
+      if (/\.xlsx$/i.test(inner.name)) out.push(...(await imsJson(inner.name, await inner.async("nodebuffer"), createdAt)));
+      if (!/\.json$/i.test(inner.name)) continue;
       out.push({ fileName: inner.name, createdAt, data: JSON.parse(await inner.async("string")) });
     }
     return out;

@@ -27,7 +27,7 @@ export const ALLOWED_TYPES = [
 export const gstReadSchema = z
   .object({
     form: z.enum(["GSTR1", "IFF", "GSTR1A", "GSTR3B", "GSTR2B"]),
-    source: z.enum(["JSON", "PDF"]),
+    source: z.enum(["JSON", "PDF", "IMS"]),
     gstin: z.string().regex(/^\d{2}[A-Z0-9]{13}$/),
     month: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/),
     quarterly: z.boolean(),
