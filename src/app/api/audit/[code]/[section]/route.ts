@@ -63,7 +63,7 @@ export const maxDuration = 60;
 //   export    POST           any table as Excel or PDF (the file comes back)
 //   share     POST           any table mailed from "Audit-CA Mukul Verma" (only when staff press Send)
 //   whatsapp  POST           note that staff sent something on WhatsApp (the app only opens WhatsApp with the text)
-//   followup  GET / POST     the daily follow-up: list / prepare, mark read, send (email) or note sent on WhatsApp
+//   followup  GET / POST     the daily report (a date or a range): list / prepare, mark read, send (email) or note sent on WhatsApp
 //   client-report GET / POST the report to the client for a period: queries and their status (POST: PDF / Excel / mail)
 
 type Ctx = { params: Promise<{ code: string; section: string }> };
@@ -485,14 +485,21 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         return NextResponse.json({ ok: true });
       }
       case "followup": {
-        const p = z.object({ action: z.enum(["make", "read", "send"]), id: z.string().max(60).optional(), day: ymd.optional(), via: z.enum(["email", "whatsapp"]).optional(), to: z.array(z.string().max(100)).max(10).optional() }).safeParse(b);
+        const p = z.object({ action: z.enum(["make", "read", "send"]), id: z.string().max(60).optional(), day: ymd.optional(), from: ymd.optional(), until: ymd.optional(), carry: z.boolean().optional(), via: z.enum(["email", "whatsapp"]).optional(), to: z.array(z.string().max(100)).max(10).optional() }).safeParse(b);
         if (!p.success) return bad("Bad request");
         try {
-          if (p.data.action === "make") return NextResponse.json({ followup: await makeFollowUp(code, p.data.day ?? yesterday()) });
+          if (p.data.action === "make") {
+            const from = p.data.from ?? p.data.day ?? p.data.until ?? yesterday();
+            const till = p.data.until ?? p.data.day ?? from;
+            if (from > till) return bad("The first date is after the last");
+            if (till > today()) return bad("Choose dates up to today");
+            return NextResponse.json({ followup: await makeFollowUp(code, from, till, !!p.data.carry) });
+          }
           if (!p.data.id) return bad("Which follow-up?");
           if (p.data.action === "read") return NextResponse.json({ followup: await markRead(code, p.data.id, who) });
-          if (p.data.via === "email" && (p.data.to ?? []).some((t) => !z.string().email().safeParse(t).success)) return bad("Choose valid email addresses");
-          return NextResponse.json({ ok: true, ...(await sendFollowUp(code, p.data.id, who, p.data.via ?? "email", p.data.to ?? [])) });
+          const whom = p.data.to ?? [];
+          if (p.data.via === "email" && whom.some((t) => !z.string().email().safeParse(t).success)) return bad("Choose valid email addresses");
+          return NextResponse.json({ ok: true, ...(await sendFollowUp(code, p.data.id, who, p.data.via ?? "email", whom)) });
         } catch (e) {
           return bad((e as Error).message, 409);
         }

@@ -64,36 +64,68 @@ test("queries by kind; GST follow-up stays off the visit list", () => {
   assert.deepEqual(CAT.categories(list.filter(CAT.onVisitList)).map((c) => `${c.name}:${c.count}`), ["Cash balance negative:2"]);
 });
 
-test("daily follow-up: new points of the day; sent and still open comes again with the count; done is listed", () => {
+test("daily report: points on vouchers dated that day; asked before shows the count; done is listed", () => {
   const a = issue("a", "cash_negative", "Cash balance negative", { date: "2026-12-15" });
-  const b = issue("b", "bank_to_suspense", "Bank entry put to Suspense", { date: "2026-12-14", firstFound: "2026-12-14T05:00:00Z" });
+  const b = issue("b", "bank_to_suspense", "Bank entry put to Suspense", { date: "2026-12-14", firstFound: "2026-12-15T05:00:00Z" });
   const first = { ...FU.prepareFollowUp([a, b], [], "2026-12-15"), status: "sent", sent: [{ by: "S", at: "2026-12-16T05:00:00Z", via: ["email"], to: [] }] };
-  assert.deepEqual(first.items.map((x) => x.id), ["a"], "only the day's entries (or found that day)");
+  assert.deepEqual([...first.items, ...first.suspense].map((x) => x.id), ["a"], "only vouchers dated the 15th (b was found on the 15th but is dated the 14th)");
   const closedA = { ...a, status: "closed", events: [...a.events, { at: "2026-12-16T10:00:00Z", by: "Desk", what: "closed" }] };
-  const c = issue("c", "cash_negative", "Cash balance negative", { date: "2026-12-16", firstFound: "2026-12-17T05:00:00Z" });
-  const next = FU.prepareFollowUp([closedA, b, c], [first], "2026-12-16");
-  assert.deepEqual(next.items.map((x) => x.id), ["c"]);
-  assert.deepEqual(next.done.map((x) => x.title), ["Cash balance negative"]);
-  const third = FU.prepareFollowUp([closedA, { ...b, date: "2026-12-15" }, c], [first], "2026-12-17");
-  assert.equal(third.pending.length, 0, "b was never sent: not a reminder");
-  const sentB = { ...FU.prepareFollowUp([{ ...b, date: "2026-12-16" }], [], "2026-12-16"), status: "sent", sent: [{ by: "S", at: "2026-12-17T05:00:00Z", via: ["whatsapp"], to: [] }] };
-  const again = FU.prepareFollowUp([b], [sentB], "2026-12-17");
-  assert.equal(again.pending[0].times, 1);
-  assert.match(FU.followUpText(again, settings, "Staff"), /NOT DONE YET/);
+  const c = issue("c", "cash_negative", "Cash balance negative", { date: "2026-12-15", firstFound: "2026-12-18T05:00:00Z" });
+  const again = FU.prepareFollowUp([closedA, b, c], [first], "2026-12-15");
+  assert.deepEqual(again.items.map((x) => x.id), ["c"], "a back-dated point found later comes in its own date's report");
+  assert.deepEqual(again.done.map((x) => x.title), ["Cash balance negative"]);
+  const sentB = { ...FU.prepareFollowUp([b], [], "2026-12-14"), status: "sent", sent: [{ by: "S", at: "2026-12-17T05:00:00Z", via: ["whatsapp"], to: [] }] };
+  const range = FU.prepareFollowUp([b, c], [sentB], "2026-12-14", "2026-12-15");
+  assert.equal(range.suspense[0].times, 1, "asked before: the count is shown in its own section");
+  assert.deepEqual(range.items.map((x) => x.id), ["c"]);
+  assert.equal(range.pending.length, 0, "no section of other dates unless asked for");
+  assert.match(FU.followUpText(range, settings, "Staff"), /dated 14 Dec 2026 to 15 Dec 2026/);
+  assert.match(FU.followUpText(range, settings, "Staff"), /Not done again: asked 1 time/);
+  const other = FU.prepareFollowUp([b, c], [sentB], "2026-12-15", "2026-12-15", new Date(), { carry: true });
+  assert.deepEqual(other.pending.map((x) => x.id), ["b"], "with carry: points of other dates still not done");
+  assert.match(FU.followUpText(other, settings, "Staff"), /NOT DONE YET from other dates/);
 });
 
-test("daily follow-up: only vouchers dated that day or entered / changed that day", () => {
+test("daily report: everything of those dates in one place, GST too; not what was only found or checked then", () => {
   const dated = issue("d", "cash_negative", "Cash paid over limit", { date: "2026-12-16", firstFound: "2026-12-17T05:00:00Z", voucher: "12" });
-  const edited = issue("e", "bank_suspense", "Bank entry in suspense", { key: "bank:suspense:G-OLD", date: "2026-11-03", firstFound: "2026-12-16T09:00:00Z", voucher: "7" });
-  const backDated = issue("b", "cash_negative", "Cash paid over limit", { key: "cash:x:G-NEW", date: "2026-12-02", firstFound: "2026-12-17T04:00:00Z", voucher: "40" });
-  const byNumber = issue("n", "cash_negative", "Cash paid over limit", { date: "2026-12-10", firstFound: "2026-12-17T04:00:00Z", voucher: "55" });
   const foundOnly = issue("f", "cash_negative", "Cash paid over limit", { date: "2026-10-01", firstFound: "2026-12-16T09:00:00Z", voucher: "3" });
-  const touched = [{ guid: "G-NEW", number: "40", date: "2026-12-02" }, { guid: "G-X", number: "55", date: "2026-12-10" }];
-  const f = FU.prepareFollowUp([dated, edited, backDated, byNumber, foundOnly], [], "2026-12-16", new Date(), touched);
-  assert.deepEqual(f.items.map((x) => x.id).sort(), ["b", "d", "n"], "found on the 16th alone, on an old voucher not changed then, is left out");
-  assert.match(FU.followUpText(f, settings, "Staff"), /entries dated or changed on/);
-  const none = FU.prepareFollowUp([edited, foundOnly], [], "2026-12-16", new Date(), []);
-  assert.equal(none.items.length, 0, "a day with no changes in Tally: only vouchers dated that day");
+  const gst = issue("purchase:2b:nb:X", "2b_not_in_2b", "In books, not in GSTR-2B", { key: "purchase:2b:nb:X", area: "gst", date: "2026-12-16", voucher: "P-9" });
+  const gstOld = issue("purchase:2b:nb:Y", "2b_not_in_2b", "In books, not in GSTR-2B", { key: "purchase:2b:nb:Y", area: "gst", date: "2026-11-16", voucher: "P-1" });
+  const noDate = issue("l", "wrong_group", "Ledger may be in the wrong group", { firstFound: "2026-12-16T05:00:00Z" });
+  const f = FU.prepareFollowUp([dated, foundOnly, gst, gstOld, noDate], [], "2026-12-16");
+  assert.deepEqual(f.items.map((x) => x.id), ["d"]);
+  assert.deepEqual(f.gst.map((x) => x.id), [gst.id]);
+  const doc = FU.followUpDoc(f, settings);
+  assert.equal(doc.sections[0].title, "Summary of the entries dated 16 Dec 2026");
+  assert.ok(doc.sections.some((s) => /^GST/.test(s.title)));
+});
+
+test("dates: any list is cut to a date or a range by its date column", () => {
+  assert.equal(TXT.cellDay("16 Dec 2026"), "2026-12-16");
+  assert.equal(TXT.cellDay("16-12-2026"), "2026-12-16");
+  assert.equal(TXT.cellDay("16/12/26"), "2026-12-16");
+  assert.equal(TXT.cellDay("2026-12-16T05:00:00Z"), "2026-12-16");
+  assert.equal(TXT.cellDay("16-Dec-26"), "2026-12-16");
+  assert.equal(TXT.cellDay("20 Dec, 10:30 am", "2026-12-19"), "2025-12-20", "no year: the last such date up to today");
+  assert.equal(TXT.cellDay("Rs. 1,200"), null);
+  assert.deepEqual(TXT.dateColumn(["#", "Kind", "Query", "Date", "Voucher"]), { col: 3, month: false });
+  assert.deepEqual(TXT.dateColumn(["#", "Back-dated", "Bill / difference", "Bill date", "Open since"]), { col: 3, month: false });
+  assert.deepEqual(TXT.dateColumn(["Month", "Due", "Paid on", "Due date"]), { col: 0, month: true }, "a table by month is cut by its month");
+  assert.equal(TXT.dateColumn(["Ledger", "Group", "Closing"]), null);
+  const doc = { title: "Queries", subtitle: "Adv", sections: [
+    { title: "Queries (3)", head: ["#", "Query", "Date"], rows: [[1, "a", "14 Dec 2026"], [2, "b", "15 Dec 2026"], [3, "c", "–"]] },
+    { head: ["Month", "Sales"], rows: [["2026-11", 1], ["2026-12", 2]] },
+    { head: ["Ledger", "Closing"], rows: [["X", 1]] },
+  ] };
+  const cut = TXT.docInDates(doc, "2026-12-15", "2026-12-15");
+  assert.deepEqual(cut.sections[0].rows, [[1, "b", "15 Dec 2026"]], "renumbered; a row with no date is left out");
+  assert.equal(cut.sections[0].title, "Queries (1)");
+  assert.deepEqual(cut.sections[1].rows, [["2026-12", 2]]);
+  assert.equal(cut.sections[2].rows.length, 1, "a table with no date column is kept whole");
+  assert.match(cut.sections[2].note, /no date column/);
+  assert.match(cut.subtitle, /date 15-12-2026/);
+  assert.equal(TXT.docInDates(doc), doc);
+  assert.deepEqual(TXT.rowsInDates(doc, "2026-12-14"), { all: 6, kept: 4, undated: 1 });
 });
 
 test("client report: corrected by the report date is marked with the date; pending with the reason", () => {

@@ -161,7 +161,7 @@ test("Suspense: an entry is a query from its day, the same query once it is old"
   assert.equal(old.find((x) => x.voucher === "11").check, "suspense_old");
 });
 
-test("Daily follow-up: the day's Suspense entries and every Marg vs Tally difference until corrected", () => {
+test("Daily report: the Suspense entries and the Marg vs Tally bills of the dates chosen", () => {
   const at = "2026-04-05T03:00:00Z";
   const issue = (key, check, title, date, voucher, extra = {}) => ({ key, id: key, source: "check", area: "bank", check, severity: "high", title, date, voucher, status: "open", firstFound: at, lastFound: at, events: [], ...extra });
   const susp = issue("bank:suspense_old:s:2026-04-04:11", "suspense_entry", "Entry put to Suspense", "2026-04-04", "11");
@@ -170,24 +170,27 @@ test("Daily follow-up: the day's Suspense entries and every Marg vs Tally differ
   const mtNew = issue("marg:tally:not_in_tally:INV:CR2", "marg_not_in_tally", "Marg bill not entered in Tally", "2026-04-02", "CR-2", { area: "sales" });
   const change = issue("gst:marg:changed:CR1:INV", "marg_changed", "Bill changed in Marg after it was made", "2026-03-20", "CR-1", { area: "gst" });
   const cash = issue("cash:x", "cash_negative", "Cash negative", "2026-04-04", "9", { area: "cash" });
-  const f = FU.prepareFollowUp([susp, suspOld, mtOld, mtNew, change, cash], [], "2026-04-04");
+  const f = FU.prepareFollowUp([susp, suspOld, mtOld, mtNew, change, cash], [], "2026-03-20", "2026-04-04");
   assert.deepEqual(f.items.map((x) => x.id), ["cash:x"], "Suspense and Marg points have their own sections");
-  assert.deepEqual(f.suspense.map((x) => x.id), [susp.id], "only the day's Suspense entries");
-  assert.deepEqual(f.marg.map((x) => x.id), [mtOld.id, mtNew.id], "every Marg difference whatever its date; Marg's own change point of the same bill not twice; back-dated first");
+  assert.deepEqual(f.suspense.map((x) => x.id), [susp.id], "only the Suspense entries dated in the range");
+  assert.deepEqual(f.marg.map((x) => x.id), [mtOld.id, mtNew.id], "Marg bills of the range; Marg's own change point of the same bill not twice; back-dated first");
   assert.equal(f.marg[0].backdated, true);
   assert.equal(f.marg[0].since, "2026-04-02");
   const text = FU.followUpText(f, { name: "Demo", contacts: [] }, "Staff");
-  assert.match(text, /Entries put to Suspense on 04/);
-  assert.match(text, /Marg vs Tally sales – please correct Tally as per Marg \(2, 1 back-dated\)/);
+  assert.match(text, /Entries put to Suspense \(1\)/);
+  assert.match(text, /Marg vs Tally sales – please correct Tally as per Marg, 1 back-dated \(2\)/);
   assert.match(text, /\[BACK-DATED\]/);
   const doc = FU.followUpDoc(f, { name: "Demo" });
-  assert.deepEqual(doc.sections.map((s) => s.title.replace(/ \(.*$/, "")), ["Points to correct", "Entries put to Suspense on 04 Apr 2026", "Marg vs Tally sales – correct Tally as per Marg"]);
-  // sent; next day CR-2 is entered (closed), CR-1 still differs: asked again in the Marg section, CR-2 done
+  assert.deepEqual(doc.sections.map((s) => s.title.replace(/ \(.*$/, "")), ["Summary of the entries dated 20 Mar 2026 to 04 Apr 2026", "Points to correct", "Entries put to Suspense", "Marg vs Tally sales – correct Tally as per Marg"]);
+  const oneDay = FU.prepareFollowUp([susp, suspOld, mtOld, mtNew, change, cash], [], "2026-04-04");
+  assert.deepEqual(oneDay.marg.map((x) => x.id), [], "a Marg bill of another date is not in this date's report");
+  // sent; CR-2 is entered (closed), CR-1 still differs: asked again in the Marg section, CR-2 done
   const sent = { ...f, status: "sent", sent: [{ by: "S", at: "2026-04-05T06:00:00Z", via: ["email"], to: [] }] };
   const closed = I.act(mtNew, { kind: "close", note: "entered in Tally" }, { id: "d", name: "Desk", role: "admin" }, new Date("2026-04-05T12:00:00Z"));
-  const next = FU.prepareFollowUp([susp, suspOld, mtOld, closed, change, cash], [sent], "2026-04-05");
+  const next = FU.prepareFollowUp([susp, suspOld, mtOld, closed, change, cash], [sent], "2026-03-20", "2026-04-04");
   assert.deepEqual(next.marg.map((x) => [x.id, x.times]), [[mtOld.id, 1]]);
-  assert.ok(!next.pending.some((x) => x.id === mtOld.id), "Marg points stay in their own section");
-  assert.ok(next.pending.some((x) => x.id === susp.id), "a Suspense entry sent and still open is NOT DONE YET");
+  assert.ok(next.suspense.some((x) => x.id === susp.id && x.times === 1), "a Suspense entry sent and still open shows it was asked");
   assert.ok(next.done.some((d) => d.voucher === "CR-2"));
+  const carry = FU.prepareFollowUp([susp, suspOld, mtOld, closed, change, cash], [sent], "2026-04-05", "2026-04-05", new Date(), { carry: true });
+  assert.ok(carry.pending.some((x) => x.id === susp.id), "with carry: of other dates, NOT DONE YET");
 });
