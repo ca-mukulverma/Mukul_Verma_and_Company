@@ -1,7 +1,7 @@
 import { addHeads, Heads, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
 import type { Gstr1Detail, Gstr2bDetail, HsnLine, PurchaseDoc } from "@/lib/gst-read/detail";
 import { purchaseKey } from "@/lib/gst-read/detail";
-import { addRateTables, isTaxedKey, netOf, RateTable, rateTableTotal, ROUND_OFF, sortRateKeys, taxAtRate } from "@/lib/gstr9-rates";
+import { addRateTables, isTaxedKey, netOf, RateTable, rateTableTotal, ROUND_OFF, sortRateKeys, subRateTables, taxAtRate } from "@/lib/gstr9-rates";
 
 // The rate-wise working, HSN (table 17) and the year's items in the next
 // year's returns (docs/GSTR9.md §7–§9), from the returns read invoice by
@@ -71,12 +71,13 @@ export function hsnByRate(lines: HsnLine[]): Record<string, Heads> {
   return out;
 }
 
-// oneA: GSTR-1A read from its PDF (totals, not by rate), put at the rate
-// staff chose for it
-export function rateRows(detail: JobDetail | null, books: RateTable | null, hsn: HsnLine[] | null, oneA?: { key: string; h: Heads } | null): RateRow[] {
-  const extra: RateTable | null = oneA ? { [oneA.key]: { sales: oneA.h, notes: { ...ZERO } } } : null;
-  const asFiled = addRateTables(detail?.gstr1.ratesAsFiled ?? {}, extra);
-  const corrected = addRateTables(...Object.values(detail?.gstr1.ratesByMonth ?? {}), extra);
+// oneA: GSTR-1A for the rate-wise working (oneAWorking): extra is added
+// (the PDF's remainder at the rate staff chose, or 1A typed by rate); less
+// is taken out of the figures read (the zip's documents, when 1A is typed)
+export function rateRows(detail: JobDetail | null, books: RateTable | null, hsn: HsnLine[] | null, oneA?: { extra: RateTable | null; less: RateTable | null } | null): RateRow[] {
+  const extra = oneA?.extra ?? null;
+  const asFiled = subRateTables(addRateTables(detail?.gstr1.ratesAsFiled ?? {}, extra), oneA?.less);
+  const corrected = subRateTables(addRateTables(...Object.values(detail?.gstr1.ratesByMonth ?? {}), extra), oneA?.less);
   const byHsn = hsn ? hsnByRate(hsn) : null;
   const keys = sortRateKeys([...Object.keys(asFiled), ...Object.keys(corrected), ...Object.keys(books ?? {}), ...Object.keys(byHsn ?? {})]);
   return keys.map((key) => {

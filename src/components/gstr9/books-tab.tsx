@@ -469,7 +469,8 @@ function BooksByRate({
   );
 }
 
-function RateEditor({ rates, gstr1, onChange, readOnly }: { rates: RateTable; gstr1: RateTable | null; onChange: (r: RateTable) => void; readOnly: boolean }) {
+// gstr1: the figures to start from and compare with (refLabel names them)
+export function RateEditor({ rates, gstr1, onChange, readOnly, refLabel = "GSTR-1" }: { rates: RateTable; gstr1: RateTable | null; onChange: (r: RateTable) => void; readOnly: boolean; refLabel?: string }) {
   const [extra, setExtra] = useState<string[]>([]);
   const keys = sortRateKeys([...Object.keys(rates), ...Object.keys(gstr1 ?? {}), ...extra]);
   const all = sortRateKeys([...TAX_RATES.map(rateKey), ...NO_TAX_KEYS]).filter((k) => !keys.includes(k));
@@ -486,7 +487,7 @@ function RateEditor({ rates, gstr1, onChange, readOnly }: { rates: RateTable; gs
         <div className="flex flex-wrap items-center gap-2">
           {gstr1 && (
             <Button size="sm" variant="outline" onClick={() => onChange(JSON.parse(JSON.stringify(gstr1)))}>
-              <Copy className="mr-1 h-3.5 w-3.5" /> Start from GSTR-1&apos;s figures
+              <Copy className="mr-1 h-3.5 w-3.5" /> Start from {refLabel}&apos;s figures
             </Button>
           )}
           {all.length > 0 && (
@@ -518,7 +519,7 @@ function RateEditor({ rates, gstr1, onChange, readOnly }: { rates: RateTable; gs
               Credit notes less debit notes
             </th>
             <th rowSpan={2} className="border-l px-2 text-right font-medium">
-              GSTR-1 net taxable
+              {refLabel} net taxable
             </th>
           </tr>
           <tr className="text-muted-foreground">

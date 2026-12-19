@@ -69,6 +69,13 @@ export type RateTable = Record<string, RateCell>;
 
 export const netOf = (c: RateCell | undefined): Heads => (c ? subHeads(c.sales, c.notes) : { ...ZERO });
 
+// a – b, rate by rate
+export function subRateTables(a: RateTable, b: RateTable | null | undefined): RateTable {
+  if (!b) return a;
+  const neg: RateTable = Object.fromEntries(Object.entries(b).map(([k, c]) => [k, { sales: subHeads(ZERO, c.sales), notes: subHeads(ZERO, c.notes) }]));
+  return addRateTables(a, neg);
+}
+
 export function addRateTables(...list: (RateTable | null | undefined)[]): RateTable {
   const out: RateTable = {};
   for (const t of list) {

@@ -488,7 +488,13 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
   10–11 and 12 go into the GSTR 9 WORKING and are checked.
 - **GSTR-1A** is read from its PDF into tables 4 / 5 (it was already). For
   rate-wise, where no 1A JSON exists, staff choose the rate at which the
-  PDF's totals go.
+  PDF's totals go. The portal's 1A zip (IMS outward file) gives only the B2B
+  invoices and notes: they are read by rate, and **compared with the 1A
+  PDF** period by period (B2B and notes, taxable value and tax); a
+  difference is flagged in the checks and on the Rate-wise tab. Staff can
+  instead **type all of GSTR-1A by rate** (`oneAByRate`, starting from the
+  zip + PDF figures): it then replaces the zip's documents and the PDF's
+  remainder in the rate-wise working (tables 4 / 5 still come from the PDF).
 
 ### 7.7 GSTR 9 WORKING, Claude's HSN and final review
 

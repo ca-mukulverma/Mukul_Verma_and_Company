@@ -93,6 +93,7 @@ const schema = z.object({
         .nullable()
         .optional(),
       oneARate: rateKey.nullable().optional(),
+      oneAByRate: rateTable.nullable().optional(),
       itc6b: z
         .object({ cg: values, is: values, bills: z.object({ cg: z.number().int().min(0), is: z.number().int().min(0) }), notIn2b: z.object({ cg: values, is: values, count: z.number().int().min(0) }),
           list: z

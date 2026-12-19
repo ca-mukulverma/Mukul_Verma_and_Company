@@ -7,11 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { addHeads, Heads, totalTax } from "@/lib/gst-read/types";
 import { adjustHsn, hsnChecks, hsnToTsv, r9cTable9, rateRows, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
-import { netOf, rateLabel, ROUND_OFF, sortRateKeys } from "@/lib/gstr9-rates";
-import { itcUsed, keyLabel, monthLabel, type BooksYear, type PeriodRates, type RowResult, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
+import { addRateTables, netOf, rateLabel, ROUND_OFF, sortRateKeys } from "@/lib/gstr9-rates";
+import { itcUsed, keyLabel, monthLabel, type OneAWorking, type BooksYear, type PeriodRates, type RowResult, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import type { RateTable } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
 import { AmountInput, money } from "./cells";
+import { RateEditor } from "./books-tab";
 import { ClaudeExchange } from "./claude-exchange";
 import { HSN_PROMPT, hsnRequest, readHsnAnswer } from "@/lib/gstr9-claude";
 
@@ -73,8 +74,8 @@ export function RatesTab({
   detail: JobDetail | null;
   periods: WorkPeriod[];
   periodRates: PeriodRates[];
-  // GSTR-1A read from its PDF (not by rate): null when none, or read from JSON
-  oneA: Heads | null;
+  // GSTR-1A in rate-wise (oneAWorking)
+  oneA: OneAWorking | null;
   userName: string;
   client: { name: string; gstin: string; fy: string };
   state: WorkingState;
@@ -87,8 +88,7 @@ export function RatesTab({
   reading: boolean;
 }) {
   const hsnLines: Hsn17Line[] = useMemo(() => state.hsn ?? detail?.gstr1.hsn ?? [], [state.hsn, detail]);
-  const oneAKey = oneA ? (state.oneARate ?? null) : null;
-  const rows = useMemo(() => rateRows(detail, booksRates, hsnLines, oneA && oneAKey ? { key: oneAKey, h: oneA } : null), [detail, booksRates, hsnLines, oneA, oneAKey]);
+  const rows = useMemo(() => rateRows(detail, booksRates, hsnLines, oneA), [detail, booksRates, hsnLines, oneA]);
   const checks = useMemo(() => hsnChecks(hsnLines, aato, rows), [hsnLines, aato, rows]);
   const [rate, setRate] = useState<string>("");
   const monthKeys = sortRateKeys(periodRates.flatMap((p) => Object.keys(p.gstr1 ?? {})));
@@ -221,27 +221,7 @@ export function RatesTab({
             </tr>
           </tbody>
         </table>
-        {oneA && (
-          <div className="flex flex-wrap items-center gap-2 border-t px-3 py-2 text-xs">
-            <span>
-              GSTR-1A filed (read from its PDF, which has no rates): taxable {money(oneA.taxable)} · IGST {money(oneA.igst)} · CGST {money(oneA.cgst)} · SGST {money(oneA.sgst)}. Put it at rate
-            </span>
-            <select
-              disabled={readOnly}
-              value={state.oneARate ?? ""}
-              onChange={(e) => onChange({ ...state, oneARate: e.target.value || null })}
-              className={cn("h-7 rounded border bg-background px-1", !state.oneARate && "border-amber-500")}
-            >
-              <option value="">— choose (left out till then) —</option>
-              {sortRateKeys([...new Set([...rows.map((r) => r.key), "5", "12", "18", "28"])]).map((k) => (
-                <option key={k} value={k}>
-                  {rateLabel(k)}
-                </option>
-              ))}
-            </select>
-            <span className="text-muted-foreground">It is in tables 4 / 5 already (from the PDF); this puts it in the rate-wise working too.</span>
-          </div>
-        )}
+        {oneA && <OneABox oneA={oneA} state={state} onChange={onChange} readOnly={readOnly} rateKeys={rows.map((r) => r.key)} periods={periods} />}
         {!booksRates && <p className="px-3 py-2 text-xs text-muted-foreground">Books by rate are not given yet: Books tab → &quot;By rate&quot; (same as GSTR-1, or typed), or the books from Tally.</p>}
       </div>
 
@@ -494,3 +474,125 @@ export function RatesTab({
     </div>
   );
 }
+
+// GSTR-1A in the rate-wise working: the zip (B2B only) against the PDF,
+// and where it goes by rate: the zip's documents plus the PDF's remainder at
+// one rate, or all of 1A typed by rate
+function OneABox({ oneA, state, onChange, readOnly, rateKeys, periods }: { oneA: OneAWorking; state: WorkingState; onChange: (next: WorkingState) => void; readOnly: boolean; rateKeys: string[]; periods: WorkPeriod[] }) {
+  const typed = !!state.oneAByRate;
+  const [open, setOpen] = useState(typed);
+  if (!oneA.rest && !oneA.zip.length && !typed && !oneA.readAgain) return null;
+  // GSTR-1A by rate as the zip and the PDF give it (to start typing from)
+  const fromFiles: RateTable = addRateTables(oneA.zipRates, oneA.rest && state.oneARate ? { [state.oneARate]: { sales: oneA.rest, notes: { ...ZERO_H } } } : null);
+  const flagged = oneA.zip.filter((z) => z.differs);
+  const startTyping = () => {
+    onChange({ ...state, oneAByRate: JSON.parse(JSON.stringify(Object.keys(fromFiles).length ? fromFiles : { [state.oneARate ?? "18"]: { sales: { ...ZERO_H }, notes: { ...ZERO_H } } })) });
+    setOpen(true);
+  };
+  const takeFromFiles = () => {
+    if (!confirm("Take GSTR-1A from the zip and the PDF again? The figures typed by rate are taken out.")) return;
+    onChange({ ...state, oneAByRate: null });
+    setOpen(false);
+  };
+  const cellPair = (h: Heads, diff = false) => (
+    <>
+      <td className={cn("px-2 py-0.5 text-right tabular-nums", diff && Math.abs(h.taxable) >= 1 && "font-semibold text-red-700 dark:text-red-400")}>{money(h.taxable)}</td>
+      <td className={cn("px-2 py-0.5 text-right tabular-nums", diff && Math.abs(totalTax(h)) >= 1 && "font-semibold text-red-700 dark:text-red-400")}>{money(totalTax(h))}</td>
+    </>
+  );
+  return (
+    <div className="space-y-2 border-t px-3 py-2 text-xs">
+      <div className="font-semibold">GSTR-1A in the rate-wise working</div>
+      {oneA.readAgain && <div className="text-amber-700 dark:text-amber-400">The GSTR-1A zip was read before it could be compared with the PDF: press &quot;Read everything again&quot;.</div>}
+      {oneA.zip.length > 0 && (
+        <div className="overflow-x-auto">
+          <div className="mb-1 text-muted-foreground">The portal&apos;s GSTR-1A zip gives only the B2B invoices and notes. Against the 1A PDF (taxable value and tax):</div>
+          <table className="text-xs">
+            <thead>
+              <tr className="border-b text-muted-foreground">
+                <th rowSpan={2} className="px-2 py-0.5 text-left font-medium">Period</th>
+                {["B2B: zip", "B2B: PDF", "B2B: zip – PDF", "Notes: zip", "Notes: PDF", "Notes: zip – PDF"].map((x) => (
+                  <th key={x} colSpan={2} className="border-l px-2 py-0.5 text-center font-medium">{x}</th>
+                ))}
+              </tr>
+              <tr className="border-b text-muted-foreground">
+                {Array.from({ length: 6 }).flatMap((_, i) => [
+                  <th key={`t${i}`} className="border-l px-2 py-0.5 text-right font-normal">Taxable</th>,
+                  <th key={`x${i}`} className="px-2 py-0.5 text-right font-normal">Tax</th>,
+                ])}
+              </tr>
+            </thead>
+            <tbody>
+              {oneA.zip.map((z) => (
+                <tr key={z.start} className={cn("border-b", z.differs && "bg-red-50 dark:bg-red-950/30")}>
+                  <td className="whitespace-nowrap px-2 py-0.5 font-medium">
+                    {keyLabel(z.start, periods)}
+                    {z.differs ? " · differs" : ""}
+                  </td>
+                  {cellPair(z.zip.b2b)}
+                  {cellPair(z.pdf.b2b)}
+                  {cellPair(z.diff.b2b, true)}
+                  {cellPair(z.zip.notes)}
+                  {cellPair(z.pdf.notes)}
+                  {cellPair(z.diff.notes, true)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {flagged.length > 0 && (
+            <div className="mt-1 font-medium text-red-700 dark:text-red-400">
+              The zip&apos;s figures are not the PDF&apos;s for {flagged.map((z) => keyLabel(z.start, periods)).join(", ")}. {typed ? "GSTR-1A is typed by rate below, so the zip is not used." : "Check the zip, or type GSTR-1A by rate."}
+            </div>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium">Rate-wise takes GSTR-1A:</span>
+        <div className="inline-flex rounded-md border p-0.5">
+          <button disabled={readOnly} onClick={() => typed && takeFromFiles()} className={cn("rounded px-3 py-1", !typed ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted")}>
+            From the zip and the PDF
+          </button>
+          <button disabled={readOnly} onClick={() => (typed ? setOpen(!open) : startTyping())} className={cn("rounded px-3 py-1", typed ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted")}>
+            Typed by rate
+          </button>
+        </div>
+      </div>
+      {!typed && oneA.rest && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span>
+            The rest of GSTR-1A, from its PDF (no rates: B2C, exempt…{oneA.zip.length ? ", less the zip's B2B" : ""}): taxable {money(oneA.rest.taxable)} · IGST {money(oneA.rest.igst)} · CGST {money(oneA.rest.cgst)} · SGST {money(oneA.rest.sgst)}. Put it at rate
+          </span>
+          <select
+            disabled={readOnly}
+            value={state.oneARate ?? ""}
+            onChange={(e) => onChange({ ...state, oneARate: e.target.value || null })}
+            className={cn("h-7 rounded border bg-background px-1", !state.oneARate && "border-amber-500")}
+          >
+            <option value="">— choose (left out till then) —</option>
+            {sortRateKeys([...new Set([...rateKeys, "3", "5", "12", "18", "28"])]).map((k) => (
+              <option key={k} value={k}>
+                {rateLabel(k)}
+              </option>
+            ))}
+          </select>
+          <span className="text-muted-foreground">It is in tables 4 / 5 already (from the PDF); this puts it in the rate-wise working too.</span>
+        </div>
+      )}
+      {typed && (
+        <div className="space-y-1">
+          <div className="text-muted-foreground">
+            All of GSTR-1A, typed by rate (B2B, B2C, exempt, notes): it replaces the zip&apos;s B2B and the PDF&apos;s remainder in the rate-wise working. Tables 4 / 5 still come from the PDF. Typed: taxable {money(Object.values(state.oneAByRate ?? {}).reduce((t, c) => t + c.sales.taxable - c.notes.taxable, 0))}; the 1A PDF:{" "}
+            {money((oneA.rest?.taxable ?? 0) + oneA.zip.reduce((t, z) => t + z.zip.b2b.taxable - z.zip.notes.taxable, 0))}.
+            {" "}
+            <button className="text-sky-700 hover:underline dark:text-sky-400" onClick={() => setOpen(!open)}>
+              {open ? "Hide" : readOnly ? "See by rate" : "Type by rate"}
+            </button>
+          </div>
+          {open && <RateEditor rates={state.oneAByRate ?? {}} gstr1={Object.keys(fromFiles).length ? fromFiles : null} readOnly={readOnly} refLabel="the zip + PDF" onChange={(r) => onChange({ ...state, oneAByRate: Object.keys(r).length ? r : {} })} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const ZERO_H: Heads = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };

@@ -22,8 +22,7 @@ import { ChecksList, TablesTab } from "@/components/gstr9/tables-tab";
 import { STAGE_STYLE } from "@/components/gstr9/stage";
 import { monthLabel } from "@/lib/gst-read/working";
 import { R9C_LABELS, STAGE_LABELS, fyLabel, fyText } from "@/lib/gstr9";
-import { ALL_ROWS, withBookAdds, amendSplit, baseWorking, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
-import { addHeads, subHeads, ZERO, type Heads } from "@/lib/gst-read/types";
+import { ALL_ROWS, oneAWorking, withBookAdds, amendSplit, baseWorking, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
 import type { MatchLine } from "@/lib/gstr9-books";
@@ -278,23 +277,10 @@ function JobPage() {
   const cmp = useMemo(() => (job ? comparisons(job.periods, state, amendSplit(job.year, detail).earlierByPeriod) : []), [job, state, detail]);
   const base = useMemo(() => (job && values ? baseWorking(values, job.year, books, state, detail) : []), [job, values, books, state, detail]);
   // GSTR-1A read from its PDF (no rates) for the periods without a 1A JSON
-  const oneA = useMemo(() => {
-    if (!job) return null;
-    const jsonMonths = detail?.gstr1.oneAMonths ?? [];
-    // A month whose 1A B2B documents came from the IMS file: only the rest of
-    // its 1A (the PDF's B2C, exempt, amendments) goes at the rate chosen
-    const ims = detail?.gstr1.oneAIms ?? {};
-    const list = job.periods
-      .filter((p) => !p.months.some((m) => jsonMonths.includes(m)))
-      .map((p) => {
-        const read = p.months.map((m) => ims[m]).filter((h): h is Heads => !!h);
-        return p.rows.a_net && read.length ? subHeads(subHeads(p.rows.a_net, addHeads(...read)), p.rows.a_amend ?? ZERO) : p.rows.a_net;
-      })
-      .filter((h) => !!h);
-    const h = list.length ? addHeads(...list) : null;
-    return h && (Math.abs(h.taxable) >= 1 || Math.abs(h.igst + h.cgst + h.sgst) >= 1) ? h : null;
-  }, [job, detail]);
-  const rateRowsNow = useMemo(() => rateRows(detail, booksRates, state.hsn ?? detail?.gstr1.hsn ?? null, oneA && state.oneARate ? { key: state.oneARate, h: oneA } : null), [detail, booksRates, state.hsn, state.oneARate, oneA]);
+  // GSTR-1A in rate-wise: the zip's B2B (read), the PDF's remainder at the
+  // rate chosen, or 1A typed by rate; and the zip against the PDF
+  const oneA = useMemo(() => (job ? oneAWorking(job.year, detail, state) : null), [job, detail, state]);
+  const rateRowsNow = useMemo(() => rateRows(detail, booksRates, state.hsn ?? detail?.gstr1.hsn ?? null, oneA), [detail, booksRates, state.hsn, oneA]);
 
   const download = (data: ArrayBuffer | Blob, name: string, type: string) => {
     const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type }));

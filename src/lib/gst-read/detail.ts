@@ -116,6 +116,10 @@ export interface Gstr1Detail {
   // with their net (invoices and debit notes less credit notes): the rest of
   // that month's GSTR-1A PDF (B2C, exempt…) still comes from the PDF
   oneAIms?: Record<string, Heads>;
+  // The same split: B2B invoices, notes (credit less debit) and by rate, to
+  // compare with the GSTR-1A PDF and to take out when 1A is typed by rate.
+  // Missing in a detail read before it was kept
+  oneAImsParts?: Record<string, { b2b: Heads; notes: Heads; rates: RateTable }>;
   // As corrected (with next year's returns), by the month of the document
   ratesByMonth: Record<string, RateTable>;
   // The same by the type of supply (b2b, b2c, exp, sez, de), for the year
@@ -204,12 +208,29 @@ const isIms = (f: ReturnFile) => /^IMS_R1A_/i.test(f.fileName);
 
 function imsNet(list: { f: ReturnFile; month: string }[]): Record<string, Heads> {
   const out: Record<string, Heads> = {};
-  const sum = (items: any[] | undefined) => addHeads(...(items ?? []).map((i) => heads(i.itm_det ?? i)));
+  for (const [month, x] of Object.entries(imsParts(list))) out[month] = subHeads(x.b2b, x.notes);
+  return out;
+}
+
+// The IMS file's documents by month: B2B invoices, notes (credit less
+// debit) and both by rate
+function imsParts(list: { f: ReturnFile; month: string }[]): Record<string, { b2b: Heads; notes: Heads; rates: RateTable }> {
+  const out: Record<string, { b2b: Heads; notes: Heads; rates: RateTable }> = {};
   for (const { f, month } of list) {
     const d = f.data;
-    let h = addHeads(...(d.b2b ?? []).flatMap((p: any) => (p.inv ?? []).map((i: any) => sum(i.itms))));
-    for (const p of d.cdnr ?? []) for (const n of p.nt ?? []) h = n.ntty === "D" ? addHeads(h, sum(n.itms)) : subHeads(h, sum(n.itms));
-    out[month] = addHeads(out[month], h);
+    const x = (out[month] ??= { b2b: { ...ZERO }, notes: { ...ZERO }, rates: {} });
+    for (const p of d.b2b ?? [])
+      for (const inv of p.inv ?? []) {
+        const doc: Doc = { key: "", sec: "b2b", date: "", filed: month, items: itemsOf(inv.itms, inv.inv_typ === "SEWOP" ? "zero" : "nil") };
+        x.b2b = addHeads(x.b2b, docTotal(doc));
+        addDoc(x.rates, doc);
+      }
+    for (const p of d.cdnr ?? [])
+      for (const n of p.nt ?? []) {
+        const doc: Doc = { key: "", sec: "cdnr", date: "", filed: month, note: n.ntty === "D" ? "D" : "C", items: itemsOf(n.itms, n.inv_typ === "SEWOP" ? "zero" : "nil") };
+        x.notes = doc.note === "D" ? subHeads(x.notes, docTotal(doc)) : addHeads(x.notes, docTotal(doc));
+        addDoc(x.rates, doc);
+      }
   }
   return out;
 }
@@ -462,6 +483,7 @@ export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gst
       missing: yearMonthsList.filter((m) => !monthsRead.includes(m)),
       oneAMonths: [...new Set(ordered.filter((o) => isGstr1A(o.f) && !isIms(o.f)).map((o) => o.month))],
       oneAIms: imsNet(ordered.filter((o) => isIms(o.f))),
+      oneAImsParts: imsParts(ordered.filter((o) => isIms(o.f))),
       ratesByMonth,
       ratesByType,
       ratesAsFiled,

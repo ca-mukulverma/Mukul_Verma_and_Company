@@ -189,6 +189,9 @@ export interface WorkingState {
   table8a?: Table8aSaved | null;
   // The rate GSTR-1A's figures (read from its PDF, not by rate) go to
   oneARate?: string | null;
+  // GSTR-1A typed by hand, by rate (all of it): when given, it replaces the
+  // zip's B2B and the PDF's remainder in the rate-wise working
+  oneAByRate?: RateTable | null;
   // 6B capital goods and input services from the books, for bills found in
   // the year's GSTR-2B (filled with the books from Tally)
   // 6B capital goods / input services from the books (docs/GSTR9.md table 6):
@@ -354,6 +357,7 @@ export function readState(raw: unknown): WorkingState {
     review: s.review ?? {},
     portal: s.portal ?? {},
     oneARate: s.oneARate ?? null,
+    oneAByRate: s.oneAByRate && Object.keys(s.oneAByRate).length ? s.oneAByRate : null,
     table8a: s.table8a ?? null,
     baseNotes: s.baseNotes ?? {},
     itc6b: s.itc6b ?? null,
@@ -446,6 +450,9 @@ export interface YearReturns {
   // invoices: their JSON is needed for rate-wise, as the quarter's GSTR-1
   // JSON holds only the invoices of its own return
   iff?: { month: string; h: Heads }[];
+  // GSTR-1A as per its PDF, period by period (periods with any 1A): net,
+  // amendments, B2B and notes (credit less debit)
+  oneAPdf?: { start: string; months: string[]; net: Heads; amend: Heads; b2b: Heads; notes: Heads }[];
 }
 
 export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearReturns {
@@ -487,6 +494,9 @@ export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearRetur
     missing2b: periods.filter((p) => p.files.some((f) => f.kind === "GSTR2B_JSON" && !f.docId)).map((p) => p.start),
     nilGstr1: periods.flatMap((p) => p.files.filter((f) => f.kind === "GSTR1_JSON" && f.nilReturn).map((f) => f.month)),
     iff: iffMonths(periods, docs),
+    oneAPdf: periods
+      .filter((p) => p.rows.a_net || p.rows.a_b2b)
+      .map((p) => ({ start: p.start, months: p.months, net: p.rows.a_net ?? { ...ZERO }, amend: p.rows.a_amend ?? { ...ZERO }, b2b: p.rows.a_b2b ?? { ...ZERO }, notes: subHeads(p.rows.a_cn ?? ZERO, p.rows.a_dn ?? ZERO) })),
     amendments: periods.map((p) => ({
       start: p.start,
       months: p.months,
@@ -511,6 +521,78 @@ function iffMonths(periods: PeriodResult[], docs: DocRead[]): { month: string; h
     .map(([month, d]) => ({ month, h: d.read.form === "IFF" ? netSales(d.read.rows) : { ...ZERO } }))
     .filter((x) => !isNil(x.h, 0.01))
     .sort((a, b) => a.month.localeCompare(b.month));
+}
+
+// ── GSTR-1A in the rate-wise working ──
+// The portal's GSTR-1A zip (IMS outward file) gives only the B2B invoices
+// and notes, read by rate; the rest of the 1A PDF (B2C, exempt…) goes at one
+// rate staff choose. Where the zip's figures aren't the PDF's, it is flagged,
+// and staff can type the whole 1A by rate instead.
+
+export interface OneAZip {
+  start: string;
+  months: string[];
+  pdf: { b2b: Heads; notes: Heads };
+  zip: { b2b: Heads; notes: Heads };
+  // zip – PDF
+  diff: { b2b: Heads; notes: Heads };
+  differs: boolean;
+}
+export interface OneAWorking {
+  // The PDF's 1A less the zip's documents and amendments (periods without a
+  // full GSTR-1A JSON): not by rate
+  rest: Heads | null;
+  // Periods whose zip is read, against the PDF
+  zip: OneAZip[];
+  // The zip's documents of the year by rate (in the rate-wise figures read)
+  zipRates: RateTable | null;
+  // The zip was read before its B2B and notes were kept apart: read again
+  readAgain: boolean;
+  typed: RateTable | null;
+  // What goes into the rate-wise working: added, and taken out of the
+  // figures read (null: nothing)
+  extra: RateTable | null;
+  less: RateTable | null;
+}
+
+const someHead = (h: Heads, tol = 1) => Math.abs(h.taxable) >= tol || Math.abs(h.igst) >= tol || Math.abs(h.cgst) >= tol || Math.abs(h.sgst) >= tol || Math.abs(h.cess) >= tol;
+
+export function oneAWorking(y: YearReturns, detail: JobDetail | null, state: WorkingState): OneAWorking {
+  const jsonMonths = detail?.gstr1.oneAMonths ?? [];
+  const ims = detail?.gstr1.oneAIms ?? {};
+  const parts = detail?.gstr1.oneAImsParts;
+  const list = y.oneAPdf ?? [];
+  const restList = list
+    .filter((p) => !p.months.some((m) => jsonMonths.includes(m)))
+    .map((p) => {
+      const read = p.months.map((m) => ims[m]).filter((h): h is Heads => !!h);
+      return read.length ? subHeads(subHeads(p.net, addHeads(...read)), p.amend) : p.net;
+    });
+  const restSum = restList.length ? addHeads(...restList) : null;
+  const rest = restSum && (Math.abs(restSum.taxable) >= 1 || Math.abs(restSum.igst + restSum.cgst + restSum.sgst) >= 1) ? restSum : null;
+
+  const zip: OneAZip[] = [];
+  let readAgain = false;
+  const yearMonthsSet = new Set(list.flatMap((p) => p.months));
+  for (const p of list) {
+    const months = p.months.filter((m) => ims[m]);
+    if (!months.length) continue;
+    const got = months.map((m) => parts?.[m]).filter((x): x is NonNullable<typeof x> => !!x);
+    if (got.length < months.length) {
+      readAgain = true;
+      continue;
+    }
+    const z = { b2b: addHeads(...got.map((x) => x.b2b)), notes: addHeads(...got.map((x) => x.notes)) };
+    const diff = { b2b: subHeads(z.b2b, p.b2b), notes: subHeads(z.notes, p.notes) };
+    zip.push({ start: p.start, months: p.months, pdf: { b2b: p.b2b, notes: p.notes }, zip: z, diff, differs: someHead(diff.b2b) || someHead(diff.notes) });
+  }
+  const zipTables = Object.entries(parts ?? {})
+    .filter(([m]) => yearMonthsSet.has(m))
+    .map(([, x]) => x.rates);
+  const zipRates = zipTables.length ? addRateTables(...zipTables) : null;
+  const typed = state.oneAByRate && Object.keys(state.oneAByRate).length ? state.oneAByRate : null;
+  const atOneRate = rest && state.oneARate ? { [state.oneARate]: { sales: rest, notes: { ...ZERO } } } : null;
+  return { rest, zip, zipRates, readAgain, typed, extra: typed ?? atOneRate, less: typed ? zipRates : null };
 }
 
 // ── Amendments by the year of the document amended ──
@@ -975,6 +1057,20 @@ export function gstr9Checks(
       if (d.gstr1.later.length) checks.push({ level: "warn", text: `${d.gstr1.later.length} document(s) in this year's GSTR-1 are dated after the year: check their dates` });
     }
     checks.push(...amendChecks(amendSplit(y, d), label));
+    if (d && more.state) {
+      const a = oneAWorking(y, d, more.state);
+      if (a.readAgain) checks.push({ level: "warn", text: 'GSTR-1A zip is not compared with its PDF yet: press "Read everything again"' });
+      for (const z of a.zip.filter((x) => x.differs)) {
+        const part = (name: string, zh: Heads, ph: Heads, dh: Heads) =>
+          someHead(dh) ? `${name}: zip ${rupees(zh.taxable)} (tax ${rupees(totalTax(zh))}), PDF ${rupees(ph.taxable)} (tax ${rupees(totalTax(ph))})` : null;
+        const what = [part("B2B", z.zip.b2b, z.pdf.b2b, z.diff.b2b), part("credit / debit notes", z.zip.notes, z.pdf.notes, z.diff.notes)].filter(Boolean).join("; ");
+        checks.push({
+          level: "warn",
+          text: `GSTR-1A ${label(z.start)}: the zip's figures are not the PDF's (${what}). ${a.typed ? "GSTR-1A is typed by rate, so the zip is not used in rate-wise" : "Check the zip, or type GSTR-1A by rate (Rate-wise tab)"}`,
+        });
+      }
+      if (a.rest && !a.typed && !more.state.oneARate) checks.push({ level: "warn", text: `GSTR-1A of ${rupees(a.rest.taxable)} from its PDF is not by rate: choose its rate, or type GSTR-1A by rate (Rate-wise tab)` });
+    }
     const differs = more.rates.filter((p) => p.sameButDiffers !== null);
     if (differs.length) checks.push({ level: "warn", text: `Books "same as GSTR-1" but the totals differ (${differs.map((p) => label(p.period)).join(", ")}): type those periods by rate` });
     const noAdd = more.rates.filter((p) => p.ratesDontAdd !== null);
