@@ -107,7 +107,7 @@ export function RatesTab({
     return list.every((x) => x === null) ? null : addHeads(...list);
   };
 
-  const t9 = r9cTable9(booksRates, books.total.rcm);
+  const t9 = r9cTable9(booksRates, books.total.rcmOut);
   const p = addHeads(...t9.map((r) => r.books));
   const paid = (code: string) => {
     const v = values.get(code)?.value ?? {};
@@ -447,7 +447,7 @@ export function RatesTab({
               <tr key={r.key} className="border-b">
                 <td className="px-2 py-0.5 text-muted-foreground">{String.fromCharCode(65 + i)}</td>
                 <td className="px-2 py-0.5 text-right font-medium">{r.label}</td>
-                <td className="px-2 py-0.5 text-right tabular-nums">{r.key === "rcm" ? "" : money(r.books.taxable)}</td>
+                <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.taxable)}</td>
                 <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.cgst)}</td>
                 <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.sgst)}</td>
                 <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.igst)}</td>

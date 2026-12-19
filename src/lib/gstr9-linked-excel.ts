@@ -57,15 +57,17 @@ const RETURN_KEYS: Record<string, { label: string; row: RowKey }> = {
   "3bSales": { label: "Sales as per GSTR-3B (3.1 a, b, c, e)", row: "g3_sales" },
   g1: { label: "Sales as per GSTR-1 + 1A (net)", row: "net_after_1a" },
   "3bReversed": { label: "ITC reversed in GSTR-3B (4B)", row: "itc_rev" },
-  "3bRcm": { label: "RCM tax as per GSTR-3B 3.1(d)", row: "rcm_out" },
+  "3bRcm": { label: "RCM output: liability as per GSTR-3B 3.1(d)", row: "rcm_out" },
+  "3bRcmItc": { label: "RCM input: ITC on RCM as per GSTR-3B 4A(2) + 4A(3)", row: "rcm_in" },
 };
 const BOOK_KEYS: Record<string, string> = {
   sales: "Sales",
   notes: "Credit notes less debit notes",
   exempt: "Exempt, nil-rated and non-GST (taxable value)",
-  itc: "ITC (net of reversals)",
+  itc: "ITC other than RCM (net of reversals)",
   itcReversed: "ITC reversed by journal",
-  rcm: "RCM paid",
+  rcmOut: "RCM output: liability (taxable value and tax)",
+  rcmIn: "RCM input: ITC on RCM",
 };
 
 const periodName = (p: Pick<PeriodResult, "start" | "months" | "quarterly">) => (p.quarterly ? `${monthLabel(p.months[0])} – ${monthLabel(p.months[p.months.length - 1])}` : monthLabel(p.start));

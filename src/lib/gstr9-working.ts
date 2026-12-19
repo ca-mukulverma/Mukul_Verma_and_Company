@@ -45,7 +45,13 @@ export interface BookMonth {
   exempt?: number;
   // ITC booked other than RCM
   itc?: Heads;
-  // RCM: tax paid on reverse charge
+  // RCM output: the liability on inward supplies under reverse charge, with
+  // the taxable value (GSTR-3B 3.1(d), GSTR-9 4G)
+  rcmOut?: Heads;
+  // RCM input: the ITC taken on that tax (GSTR-3B 4A(2) + 4A(3), GSTR-9 6C,
+  // 6D and 6F); tax only, kept apart from the ITC above
+  rcmIn?: Heads;
+  // Before RCM was split into output and input (read as rcmOut)
   rcm?: Heads;
   // ITC reversed in the books by journal (a credit to an input tax ledger
   // other than a purchase return); already taken off itc, shown to match
@@ -245,14 +251,22 @@ export const keyLabel = (key: string, periods: WorkPeriod[]) => (key === YEAR_KE
 
 export const emptyState = (): WorkingState => ({ books: {}, overrides: {}, notes: {} });
 
+// A month of the books saved before RCM was split: its RCM was the tax
+// paid on reverse charge, i.e. the output side
+function splitRcm(b: BookMonth | undefined): BookMonth | undefined {
+  if (!b || !b.rcm) return b;
+  const { rcm, ...rest } = b;
+  return { ...rest, rcmOut: rest.rcmOut ?? rcm };
+}
+
 export function readState(raw: unknown): WorkingState {
   const s = (raw && typeof raw === "object" ? raw : {}) as Partial<WorkingState>;
   return {
-    books: s.books ?? {},
+    books: Object.fromEntries(Object.entries(s.books ?? {}).map(([k, b]) => [k, splitRcm(b) ?? {}])),
     overrides: s.overrides ?? {},
     notes: s.notes ?? {},
     booksMode: s.booksMode === "yearly" ? "yearly" : "monthly",
-    booksYear: s.booksYear ?? {},
+    booksYear: splitRcm(s.booksYear) ?? {},
     bookRates: s.bookRates ?? {},
     booksSource: s.booksSource ?? null,
     hsn: Array.isArray(s.hsn) ? s.hsn : null,
@@ -920,6 +934,22 @@ export function gstr9Checks(
     const gap = round2(totalTax(books.total.itcReversed) - in3b);
     if (gap >= 1) checks.push({ level: "warn", text: `The books reverse ITC of ${rupees(totalTax(books.total.itcReversed))} by journal; GSTR-3B 4B shows ${rupees(in3b)}: ${rupees(gap)} not reversed in GSTR-3B goes in table 7 (or 12 if reversed next year)` });
   }
+  // RCM: output (liability, with taxable value) and input (ITC on it) apart
+  const rcmItc9 = taxOf(g("6C")) + taxOf(g("6D")) + taxOf(g("6F"));
+  const rcmTax9 = taxOf(g("4G"));
+  if (rcmItc9 - rcmTax9 >= 1) checks.push({ level: "warn", text: `ITC on RCM (6C + 6D + 6F) ${rupees(rcmItc9)} is more than the RCM tax paid (4G) ${rupees(rcmTax9)}` });
+  else if (rcmTax9 - rcmItc9 >= 1) checks.push({ level: "warn", text: `RCM tax paid (4G) ${rupees(rcmTax9)} is more than the ITC taken on it (6C + 6D + 6F) ${rupees(rcmItc9)} by ${rupees(rcmTax9 - rcmItc9)}: ITC not taken, ineligible (7 / 8F) or taken next year (13)` });
+  if (books && books.months > 0) {
+    const out = books.total.rcmOut;
+    const ret = y.b3.rcmInward;
+    const taxGap = round2(totalTax(ret) - totalTax(out));
+    const valueGap = round2(ret.taxable - out.taxable);
+    if (Math.abs(taxGap) >= 1 || Math.abs(valueGap) >= 1)
+      checks.push({ level: "warn", text: `RCM output: GSTR-3B 3.1(d) has taxable value ${rupees(ret.taxable)} and tax ${rupees(totalTax(ret))}; the books ${rupees(out.taxable)} and ${rupees(totalTax(out))} (difference ${rupees(valueGap)} / ${rupees(taxGap)})` });
+    const inRet = round2(totalTax(y.b3.importServices) + totalTax(y.b3.rcm));
+    const inGap = round2(inRet - totalTax(books.total.rcmIn));
+    if (Math.abs(inGap) >= 1) checks.push({ level: "warn", text: `RCM input: GSTR-3B 4A(2) + 4A(3) has ITC on RCM of ${rupees(inRet)}; the books ${rupees(totalTax(books.total.rcmIn))} (difference ${rupees(inGap)})` });
+  }
   const sales = y.rows.diff_sales;
   if (sales && !isNil(sales)) checks.push({ level: "warn", text: `GSTR-3B sales differ from GSTR-1 (+1A) for the year: taxable ${rupees(sales.taxable)}, tax ${rupees(totalTax(sales))}` });
   const j6 = g("6J");
@@ -985,14 +1015,15 @@ const y2bOf = (values: Map<string, RowResult>): Heads => {
 
 export interface BooksYear {
   months: number;
-  total: { sales: Heads; notes: Heads; exempt: number; itc: Heads; rcm: Heads; itcReversed: Heads };
+  total: { sales: Heads; notes: Heads; exempt: number; itc: Heads; rcmOut: Heads; rcmIn: Heads; itcReversed: Heads };
 }
 
 // The books taken from the returns, period by period (start → its books),
 // for when the books match them: sales from GSTR-1 + 1A (B2B, B2C, exports
 // and this year's amendments; earlier years' amendments left out, as they
 // are not in this year's books), credit less debit notes, exempt; ITC other
-// than RCM as GSTR-3B 4A less 4B (4B as the ITC reversed), RCM as 3.1(d).
+// than RCM as GSTR-3B 4A less 4B (4B as the ITC reversed); RCM output as
+// 3.1(d) with its taxable value, RCM input as 4A(2) + 4A(3).
 // A period without its GSTR-1 or GSTR-3B read has none of those figures.
 export function booksFromReturns(periods: PeriodResult[], earlier: Record<string, Heads> = {}): Record<string, BookMonth> {
   const out: Record<string, BookMonth> = {};
@@ -1012,11 +1043,15 @@ export function booksFromReturns(periods: PeriodResult[], earlier: Record<string
     if (r.itc_net) {
       const tax = (h: Heads | undefined) => (h ? some({ ...h, taxable: 0 }) : undefined);
       const itc = tax(r.itc_net);
-      const rcm = tax(r.rcm_out);
       const reversed = tax(r.itc_rev);
       if (itc) b.itc = itc;
-      if (rcm) b.rcm = rcm;
       if (reversed) b.itcReversed = reversed;
+    }
+    if (r.rcm_out || r.rcm_in) {
+      const rcmOut = some(r.rcm_out);
+      const rcmIn = r.rcm_in ? some({ ...r.rcm_in, taxable: 0 }) : undefined;
+      if (rcmOut) b.rcmOut = rcmOut;
+      if (rcmIn) b.rcmIn = rcmIn;
     }
     if (Object.keys(b).length) out[p.start] = b;
   }
@@ -1025,17 +1060,18 @@ export function booksFromReturns(periods: PeriodResult[], earlier: Record<string
 
 export function booksYear(state: WorkingState, months: string[]): BooksYear {
   let count = 0;
-  const total = { sales: { ...ZERO }, notes: { ...ZERO }, exempt: 0, itc: { ...ZERO }, rcm: { ...ZERO }, itcReversed: { ...ZERO } };
+  const total = { sales: { ...ZERO }, notes: { ...ZERO }, exempt: 0, itc: { ...ZERO }, rcmOut: { ...ZERO }, rcmIn: { ...ZERO }, itcReversed: { ...ZERO } };
   const yearly = state.booksMode === "yearly";
   for (const m of yearly ? [YEAR_KEY] : months) {
     const b = yearly ? state.booksYear : state.books[m];
     if (!b) continue;
-    if (b.sales || b.notes || b.exempt || b.itc || b.rcm) count++;
+    if (b.sales || b.notes || b.exempt || b.itc || b.rcmOut || b.rcmIn) count++;
     total.sales = addHeads(total.sales, b.sales);
     total.notes = addHeads(total.notes, b.notes);
     total.exempt = round2(total.exempt + (b.exempt ?? 0));
     total.itc = addHeads(total.itc, b.itc);
-    total.rcm = addHeads(total.rcm, b.rcm);
+    total.rcmOut = addHeads(total.rcmOut, b.rcmOut);
+    total.rcmIn = addHeads(total.rcmIn, b.rcmIn);
     total.itcReversed = addHeads(total.itcReversed, b.itcReversed);
   }
   return { months: count, total };
@@ -1055,6 +1091,8 @@ export interface Comparison {
   title: string;
   note: string;
   lines: CompareLine[];
+  // false: tax only (no taxable value shown)
+  taxable?: boolean;
 }
 
 const bookNet = (b: BookMonth | undefined): Heads | null =>
@@ -1095,8 +1133,13 @@ export function comparisons(periods: PeriodResult[], state: WorkingState, earlie
   const itcBooks = line("itcBooks", "Books ITC", periods.map((p) => periodBooks(state, p, (b) => b?.itc ?? null)), false, yearOf((b) => b?.itc ?? null));
   const rev3b = line("rev3b", "GSTR-3B ITC reversed (4B)", periods.map((p) => p.rows.itc_rev ?? null));
   const revBooks = line("revBooks", "Books: ITC reversed by journal (credit to input tax ledgers)", periods.map((p) => periodBooks(state, p, (b) => b?.itcReversed ?? null)), false, yearOf((b) => b?.itcReversed ?? null));
-  const rcm3b = line("rcm3b", "GSTR-3B 3.1(d)", periods.map((p) => p.rows.rcm_out ?? null));
-  const rcmBooks = line("rcmBooks", "Books RCM", periods.map((p) => periodBooks(state, p, (b) => b?.rcm ?? null)), false, yearOf((b) => b?.rcm ?? null));
+  const rcm3b = line("rcm3b", "GSTR-3B 3.1(d): RCM liability (taxable value and tax)", periods.map((p) => p.rows.rcm_out ?? null));
+  const rcmBooks = line("rcmBooks", "Books: RCM liability", periods.map((p) => periodBooks(state, p, (b) => b?.rcmOut ?? null)), false, yearOf((b) => b?.rcmOut ?? null));
+  const rcmIn3b = line("rcmIn3b", "GSTR-3B 4A(2) + 4A(3): ITC on RCM", periods.map((p) => (p.rows.rcm_in ? { ...p.rows.rcm_in, taxable: 0 } : null)));
+  const rcmInBooks = line("rcmInBooks", "Books: ITC on RCM", periods.map((p) => periodBooks(state, p, (b) => b?.rcmIn ?? null)), false, yearOf((b) => b?.rcmIn ?? null));
+  const taxOnly = (h: Heads | null): Heads | null => (h ? { ...h, taxable: 0 } : null);
+  const rcmTax3b = { ...rcm3b, values: rcm3b.values.map(taxOnly), total: taxOnly(rcm3b.total) };
+  const rcmTaxBooks = { ...rcmBooks, values: rcmBooks.values.map(taxOnly), total: taxOnly(rcmBooks.total) };
   const prevAmend = periods.map((p) => (earlier[p.start] && !isNil(earlier[p.start], 0.01) ? earlier[p.start] : null));
   const hasPrev = prevAmend.some((x) => x !== null);
   const less = (l: CompareLine) => l.values.map((x, i) => (x && prevAmend[i] ? subHeads(x, prevAmend[i]!) : x));
@@ -1128,9 +1171,21 @@ export function comparisons(periods: PeriodResult[], state: WorkingState, earlie
       lines: [rev3b, revBooks, diffLine("rev_diff", "GSTR-3B – books", rev3b, revBooks)],
     },
     {
-      title: "RCM: GSTR-3B and books",
-      note: "Tax paid on reverse charge",
+      title: "RCM output (liability): GSTR-3B 3.1(d) and books",
+      note: "Inward supplies on which the firm pays tax on reverse charge: taxable value and tax (GSTR-9 4G). Positive difference: more in GSTR-3B",
       lines: [rcm3b, rcmBooks, diffLine("rcm_diff", "GSTR-3B – books", rcm3b, rcmBooks)],
+    },
+    {
+      title: "RCM input (ITC on RCM): GSTR-3B 4A(2) + 4A(3) and books",
+      note: "ITC taken on the tax paid on reverse charge (GSTR-9 6C, 6D, 6F), apart from the ITC above. Positive difference: more in GSTR-3B",
+      taxable: false,
+      lines: [
+        rcmIn3b,
+        rcmInBooks,
+        diffLine("rcmIn_diff", "GSTR-3B – books", rcmIn3b, rcmInBooks),
+        diffLine("rcm_gap3b", "GSTR-3B: RCM tax paid – ITC on RCM", rcmTax3b, rcmIn3b),
+        diffLine("rcm_gapBooks", "Books: RCM tax paid – ITC on RCM", rcmTaxBooks, rcmInBooks),
+      ],
     },
   ];
 }
@@ -1191,7 +1246,7 @@ export function sumBooks(list: (BookMonth | undefined)[]): BookMonth | undefined
   if (!given.length) return undefined;
   if (given.length === 1) return given[0];
   const out: BookMonth = {};
-  for (const k of ["sales", "notes", "itc", "rcm", "itcReversed"] as const) {
+  for (const k of ["sales", "notes", "itc", "rcmOut", "rcmIn", "itcReversed"] as const) {
     const h = given.map((b) => b[k]).filter((x): x is Heads => !!x);
     if (h.length) out[k] = addHeads(...h);
   }
@@ -1288,15 +1343,17 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
   const g3 = src("ret:3bSales", "Sales as per GSTR-3B (3.1 a, b, c, e)", addHeads(y.b3.outward, y.b3.zeroRated, y.b3.nilExempt, y.b3.nonGst), { kind: "returns", key: "3bSales" });
   const g1 = src("ret:g1", "Sales as per GSTR-1 + 1A (net)", y.rows.net_after_1a ?? { ...ZERO }, { kind: "returns", key: "g1" });
   const rev = src("ret:3bReversed", "ITC reversed in GSTR-3B (4B)", y.b3.reversed, { kind: "returns", key: "3bReversed" });
-  const rcm3b = src("ret:3bRcm", "RCM tax as per GSTR-3B 3.1(d)", y.b3.rcmInward, { kind: "returns", key: "3bRcm" });
+  const rcm3b = src("ret:3bRcm", "RCM liability as per GSTR-3B 3.1(d)", y.b3.rcmInward, { kind: "returns", key: "3bRcm" });
+  const rcmIn3b = src("ret:3bRcmItc", "ITC on RCM as per GSTR-3B 4A(2) + 4A(3)", { ...addHeads(y.b3.importServices, y.b3.rcm), taxable: 0 }, { kind: "returns", key: "3bRcmItc" });
   const split = amendSplit(y, detail);
   const earlierAmend = isNil(split.earlier, 0.01) ? null : split.earlier;
   const bSales = src("books:sales", "Sales as per the books", hasBooks ? books.total.sales : null, { kind: "books", key: "sales" });
   const bNotes = src("books:notes", "Credit notes less debit notes (books)", hasBooks ? books.total.notes : null, { kind: "books", key: "notes" });
   const bExempt = src("books:exempt", "Exempt, nil-rated and non-GST (books)", hasBooks ? { ...ZERO, taxable: books.total.exempt } : null, { kind: "books", key: "exempt" });
-  const bItc = src("books:itc", "ITC as per the books (net of reversals)", hasBooks ? books.total.itc : null, { kind: "books", key: "itc" });
+  const bItc = src("books:itc", "ITC other than RCM as per the books (net of reversals)", hasBooks ? books.total.itc : null, { kind: "books", key: "itc" });
   const bItcRev = src("books:itcReversed", "ITC reversed in the books by journal", hasBooks ? books.total.itcReversed : null, { kind: "books", key: "itcReversed" });
-  const bRcm = src("books:rcm", "RCM as per the books", hasBooks ? books.total.rcm : null, { kind: "books", key: "rcm" });
+  const bRcm = src("books:rcmOut", "RCM liability as per the books", hasBooks ? books.total.rcmOut : null, { kind: "books", key: "rcmOut" });
+  const bRcmIn = src("books:rcmIn", "ITC on RCM as per the books", hasBooks ? { ...books.total.rcmIn, taxable: 0 } : null, { kind: "books", key: "rcmIn" });
 
   const byKey = new Map<string, BaseLine>();
   const valueOf = (ref: string): Heads | null => (ref.startsWith("line:") ? (byKey.get(ref.slice(5))?.h ?? null) : (sources.find((x) => x.id === ref)?.h ?? null));
@@ -1339,12 +1396,13 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
     line("i4a", "ITC availed in GSTR-3B (4A, = 6A)", [[r9("6A", "GSTR-9 6A"), 1]]),
     line("i4b", "Less: ITC reversed in GSTR-3B (4B)", [[rev, 1]], { sign: -1 }),
     line("iNet", "Net ITC as per GSTR-3B", [[L("i4a"), 1], [L("i4b"), -1]], { strong: true }),
+    line("iRcm", "Less: ITC on RCM in GSTR-3B 4A(2) + 4A(3) (shown under RCM input)", [[rcmIn3b, 1]], { sign: -1 }),
     line("i6a1", "Less: last year's ITC taken this year (6A1)", [[r9("6A1", "GSTR-9 6A1"), 1]], { sign: -1 }),
     line("iPrev12", "Add back: last year's ITC reversed in this year's GSTR-3B (last year's GSTR-9 table 12)", [[prev("12", "Last year's GSTR-9 table 12"), 1]]),
     line("i12", "Less: this year's ITC reversed in next year's GSTR-3B (table 12)", [[r12, 1]], { sign: -1 }),
     line("i13", "Add: this year's ITC taken in next year's GSTR-3B (8C / 13)", [[r13, 1]]),
-    line("iAdj", "ITC of the year as per the returns", [[L("iNet"), 1], [L("i6a1"), -1], [L("i12"), -1], [L("i13"), 1], [L("iPrev12"), 1]], { strong: true }),
-    line("iBooks", "ITC as per the books (net of reversals)", [[bItc, 1]], { strong: true, books: true }),
+    line("iAdj", "ITC of the year other than RCM as per the returns", [[L("iNet"), 1], [L("iRcm"), -1], [L("i6a1"), -1], [L("i12"), -1], [L("i13"), 1], [L("iPrev12"), 1]], { strong: true }),
+    line("iBooks", "ITC other than RCM as per the books (net of reversals)", [[bItc, 1]], { strong: true, books: true }),
     line("iBooksRev", "of which ITC reversed in the books by journal", [[bItcRev, 1]], { books: true }),
     line("iDiff", "Difference returns – books", [[L("iAdj"), 1], [L("iBooks"), -1]], { difference: true, books: true }),
     line("i6bIp", "GSTR-9 6B: inputs", [[r9("6B-IP", "GSTR-9 6B inputs"), 1]]),
@@ -1359,11 +1417,20 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
     line("i8d", "8D: 2B – (6B + 8C)", [[r9("8D", "GSTR-9 8D"), 1]], { difference: true }),
   ];
 
-  const rcm = [
-    line("r3b", "RCM tax as per GSTR-3B 3.1(d)", [[rcm3b, 1]]),
-    line("rBooks", "RCM as per the books", [[bRcm, 1]], { books: true }),
+  const rcmOut = [
+    line("r3b", "RCM liability as per GSTR-3B 3.1(d)", [[rcm3b, 1]], { strong: true }),
+    line("r4g", "RCM liability as per GSTR-9 (4G)", [[r9("4G", "GSTR-9 4G"), 1]]),
+    line("rBooks", "RCM liability as per the books", [[bRcm, 1]], { strong: true, books: true }),
     line("rDiff", "Difference GSTR-3B – books", [[L("r3b"), 1], [L("rBooks"), -1]], { difference: true, books: true }),
-    line("rItc", "ITC on RCM (6C + 6D)", [[r9("6C", "GSTR-9 6C"), 1], [r9("6D", "GSTR-9 6D"), 1]]),
+    line("r4gDiff", "Difference GSTR-9 4G – books", [[L("r4g"), 1], [L("rBooks"), -1]], { difference: true, books: true }),
+  ];
+  const rcmIn = [
+    line("ri3b", "ITC on RCM as per GSTR-3B 4A(2) + 4A(3)", [[rcmIn3b, 1]], { strong: true }),
+    line("rItc", "ITC on RCM as per GSTR-9 (6C + 6D + 6F)", [[r9("6C", "GSTR-9 6C"), 1], [r9("6D", "GSTR-9 6D"), 1], [r9("6F", "GSTR-9 6F"), 1]]),
+    line("riBooks", "ITC on RCM as per the books", [[bRcmIn, 1]], { strong: true, books: true }),
+    line("riDiff", "Difference GSTR-3B – books", [[L("ri3b"), 1], [L("riBooks"), -1]], { difference: true, books: true }),
+    line("ri9Diff", "Difference GSTR-9 (6C + 6D + 6F) – books", [[L("rItc"), 1], [L("riBooks"), -1]], { difference: true, books: true }),
+    line("riGap", "RCM tax paid (4G) – ITC on RCM (6C + 6D + 6F)", [[L("r4g"), 1], [L("rItc"), -1]], { difference: true }),
   ];
 
   const paid = [
@@ -1384,11 +1451,22 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
       },
       {
         title: "Input: ITC in GSTR-3B adjusted for last year's and next year's items, against the books",
-        note: "6A1, 8C, 12 and 13 are as on the GSTR-9 tab. Books ITC is net of the ITC reversed in the books. 6B of the year takes off 12 and adds 13.",
+        note: "Other than RCM: the ITC on RCM (4A(2) + 4A(3)) is taken out here and shown under RCM input below. 6A1, 8C, 12 and 13 are as on the GSTR-9 tab. Books ITC is net of the ITC reversed in the books. 6B of the year takes off 12 and adds 13.",
         taxable: false,
         lines: inp,
       },
-      { title: "RCM", note: "Tax paid on reverse charge in GSTR-3B 3.1(d) against the books; ITC on it in 6C / 6D.", taxable: false, lines: rcm },
+      {
+        title: "RCM output (liability)",
+        note: "Inward supplies on which tax is paid on reverse charge: taxable value and tax as per GSTR-3B 3.1(d) and GSTR-9 4G, against the books' RCM payable.",
+        taxable: true,
+        lines: rcmOut,
+      },
+      {
+        title: "RCM input (ITC on RCM)",
+        note: "ITC taken on the tax paid on reverse charge: GSTR-3B 4A(2) + 4A(3) and GSTR-9 6C + 6D + 6F, against the books. Kept out of the input above. Tax only.",
+        taxable: false,
+        lines: rcmIn,
+      },
       { title: "Tax paid", note: "Table 9: payable as per GSTR-3B and paid in cash / through ITC.", taxable: false, lines: paid },
     ],
   };

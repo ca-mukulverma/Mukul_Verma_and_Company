@@ -213,9 +213,9 @@ export const ROLES = {
   gst_cgst: "ONE CGST ledger for both output tax and ITC (credited on sales, debited on purchases / expenses). Give the full GST rate (18 for 'CGST 9%') when for one rate only",
   gst_sgst: "ONE SGST / UTGST ledger for both output tax and ITC (credited on sales, debited on purchases / expenses). Give the full GST rate when for one rate only",
   gst_cess: "ONE cess ledger for both output cess and input cess",
-  rcm_igst: "IGST payable on reverse charge (liability)",
-  rcm_cgst: "CGST payable on reverse charge (liability)",
-  rcm_sgst: "SGST payable on reverse charge (liability)",
+  rcm_igst: "IGST payable on reverse charge (liability). Give the rate when the ledger is for one rate only",
+  rcm_cgst: "CGST payable on reverse charge (liability). Give the full GST rate (5 for 'RCM CGST 2.5%') when for one rate only",
+  rcm_sgst: "SGST payable on reverse charge (liability). Give the full GST rate when for one rate only",
   rcm_cess: "Cess payable on reverse charge (liability)",
   purchase_goods: "Purchases of goods / inputs",
   purchase_services: "Expenses and services on which ITC is taken (input services)",
@@ -436,10 +436,10 @@ The attached JSON file (format "mvc-gstr9-claude-request") lists every ledger of
 
 For EVERY ledger in the file decide its "role" from the list in the file's "roles" (sales, sales_export, sales_exempt, sales_nil, sales_nongst, out_igst, out_cgst, out_sgst, out_cess, in_igst, in_cgst, in_sgst, in_cess, gst_igst, gst_cgst, gst_sgst, gst_cess, rcm_igst, rcm_cgst, rcm_sgst, rcm_cess, purchase_goods, purchase_services, capital_goods, blocked, transfer, ignore). Rules:
 - Party ledgers (debtors, creditors), bank, cash, capital, loans, salary, TDS, round off and the like are "ignore".
-- Give "rate" (the full GST rate, e.g. 18) only for a sales, output-tax or gst_* ledger that is clearly for one rate (its name, Tally's GST rate, or the examples show it). For a CGST or SGST ledger of 9% the rate is 18.
+- Give "rate" (the full GST rate, e.g. 18) only for a sales, output-tax, gst_* or rcm_* ledger that is clearly for one rate (its name, Tally's GST rate, or the examples show it). For a CGST or SGST ledger of 9% the rate is 18; for "RCM CGST 2.5%" (GTA) it is 5. The rate of an RCM ledger gives the taxable value of RCM journals that have no expense line.
 - A tax ledger under Duties & Taxes that is credited on sales is output tax; one debited on purchases or expenses is input tax (ITC).
 - Many clients keep ONE ledger per head (e.g. "CGST A/c") for both: credited on sales AND debited on purchases. Look at each tax ledger's "bySide" (its debits and credits on sales-side and purchase-side vouchers). When a ledger has real amounts on both sides, its role is gst_igst / gst_cgst / gst_sgst / gst_cess, NEVER out_* or in_*: mapped as output tax, its purchase debits would wrongly reduce the output tax (even make it negative) and the ITC would be lost. The app then takes its credits on sales as output tax and its debits on purchases as ITC, voucher by voucher (sales side: a sales ledger in the voucher, else a party under Sundry Debtors, else a Sales / Credit Note type; purchase side likewise with purchase / expense ledgers and Sundry Creditors).
-- Sales return and purchase return ledgers, and discount / rate-difference ledgers that carry GST in credit or debit notes, are sales-side or purchase-side ledgers (sales; purchase_goods or purchase_services), not "ignore". A tax ledger credited in journals together with an input ledger debited for the same amount, for services from unregistered persons, imports of services, legal fees, GTA and the like, is RCM payable (rcm_*).
+- Sales return and purchase return ledgers, and discount / rate-difference ledgers that carry GST in credit or debit notes, are sales-side or purchase-side ledgers (sales; purchase_goods or purchase_services), not "ignore". A tax ledger credited in journals together with an input ledger debited for the same amount, for services from unregistered persons, imports of services, legal fees, GTA and the like, is RCM payable (rcm_*). The input ledger debited in such an entry stays input tax (in_* or gst_*): the app takes it as ITC on RCM, apart from other ITC.
 - "transfer" only for stock or branch transfers between units of the same GSTIN. Transfers to another GSTIN are sales.
 - When unsure, choose the most likely role and say why in "notes".
 
@@ -590,7 +590,12 @@ export interface ClassifiedVoucher {
   itcType?: "ip" | "is" | "cg" | "blocked";
   // ITC reversed by this voucher (a journal crediting input tax ledgers)
   reversal?: Heads;
+  // RCM output: the tax payable on reverse charge, with the taxable value
+  // (the voucher's purchase / expense lines, else worked out from the RCM
+  // ledgers' rate)
   rcm?: Heads;
+  // RCM input: the ITC taken on it in the same voucher (not in itc)
+  rcmIn?: Heads;
   flags: string[];
   // Staff's decision key (company source | voucher id)
   key: string;
@@ -771,6 +776,11 @@ export function workOutBooks(
       const taxRates = new Map<number, number>();
       const itc = { ...ZERO };
       const rcm = { ...ZERO };
+      // RCM tax by the rate of its ledger (when given), and the purchase /
+      // expense lines (debits) the RCM is on
+      const rcmRates = new Map<number, number>();
+      let rcmNoRate = false;
+      let purchaseValue = 0;
       let transfer = false;
       let cg = false;
       let services = false;
@@ -805,11 +815,16 @@ export function workOutBooks(
         } else if (r.startsWith("rcm_")) {
           const h = HEADS_OF[r.slice(4)];
           rcm[h] = round2(rcm[h] + amt);
+          if (h !== "cess") {
+            if (m.rate) rcmRates.set(m.rate, round2((rcmRates.get(m.rate) ?? 0) + amt));
+            else if (Math.abs(amt) >= 0.01) rcmNoRate = true;
+          }
           anyGst = true;
         } else if (r === "transfer") transfer = true;
         else if (r === "capital_goods") cg = true;
         else if (r === "purchase_services") services = true;
         else if (r === "blocked") blocked = true;
+        if (r === "purchase_goods" || r === "purchase_services" || r === "capital_goods" || r === "blocked") purchaseValue = round2(purchaseValue - amt);
       }
       const gstin = v.pg || (v.party ? ledgerGstin.get(v.party.toLowerCase()) : undefined);
       const journal = !INVOICE_BASES.has(base) && (anyGst || Math.abs(totalTax(tax)) >= 0.01);
@@ -877,17 +892,27 @@ export function workOutBooks(
           }
         }
       }
-      // RCM and ITC are both taken: an RCM journal often books the input
-      // tax in the same voucher
-      if (Math.abs(totalTax(rcm)) >= 0.01) {
-        out.rcm = rcm;
-        month.rcm = addHeads(month.rcm, rcm);
+      // RCM output (the liability, with its taxable value) and RCM input
+      // (the ITC on it) apart: an RCM voucher often books the input tax in
+      // the same voucher; that is ITC on RCM, not ITC on purchases
+      const isRcm = Math.abs(totalTax(rcm)) >= 0.01;
+      if (isRcm) {
+        let taxable = 0;
+        if (Math.abs(purchaseValue) >= 0.01) taxable = purchaseValue;
+        else if (rcmRates.size && !rcmNoRate) taxable = round2([...rcmRates].reduce((s, [r, t]) => s + (t * 100) / r, 0));
+        else flags.push("RCM: taxable value not found (no purchase / expense line in the voucher, and no rate on the RCM ledgers)");
+        out.rcm = { ...rcm, taxable };
+        month.rcmOut = addHeads(month.rcmOut, out.rcm);
         if (!hasSales) out.kind = "rcm";
+        if (Math.abs(totalTax(itc)) >= 0.01) {
+          out.rcmIn = { ...itc, taxable: 0 };
+          month.rcmIn = addHeads(month.rcmIn, out.rcmIn);
+        }
       }
-      if (Math.abs(totalTax(itc)) >= 0.01) {
+      if (!isRcm && Math.abs(totalTax(itc)) >= 0.01) {
         let itcNow = itc;
         if (decided?.fix) itcNow = { ...itc, ...decided.fix };
-        else if (!decided?.rejected && totalTax(itc) > 0 && !rcm.igst && !rcm.cgst && !rcm.sgst) {
+        else if (!decided?.rejected && totalTax(itc) > 0) {
           const fix = headsFix(itc, intra);
           if (fix) suggestions.push({ key, src, idx, d: v.d, vt: v.vt, no: v.no, party: v.party, gstin, side: "itc", issue: fix.issue, now: { igst: itc.igst, cgst: itc.cgst, sgst: itc.sgst }, proposed: fix.proposed });
         }

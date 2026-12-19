@@ -536,7 +536,8 @@ function Summary({
     { label: "Credit less debit notes", pick: (b) => b?.notes, taxable: true },
     { label: "ITC (net of reversals)", pick: (b) => b?.itc, taxable: false },
     { label: "of which ITC reversed by journal", pick: (b) => b?.itcReversed, taxable: false },
-    { label: "RCM", pick: (b) => b?.rcm, taxable: false },
+    { label: "RCM output (liability)", pick: (b) => b?.rcmOut, taxable: true },
+    { label: "RCM input (ITC on RCM)", pick: (b) => b?.rcmIn, taxable: false },
   ];
   const rateKeys = sortRateKeys([...new Set(Object.values(result.rates).flatMap((r) => Object.keys(r)))]);
   const width = 2 + groups.reduce((n, g) => n + (g.taxable ? 4 : 3), 0);
@@ -770,9 +771,10 @@ function VoucherList({
                     {v.decided?.fix && <span className="mr-1 rounded bg-emerald-100 px-1 text-[10px] text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">corrected</span>}
                     {KIND_LABELS[v.kind]}
                     {v.reversal ? " · ITC reversed" : ""}
+                    {v.rcm ? ` · RCM liability${v.rcmIn ? `, ITC on RCM ${money(v.rcmIn.igst + v.rcmIn.cgst + v.rcmIn.sgst + v.rcmIn.cess)}` : ""}` : ""}
                     {v.rates ? ` · ${Object.keys(v.rates).map(rateLabel).join(", ")}` : v.itcType ? ` · ${v.itcType}` : ""}
                   </td>
-                  <HeadsTd h={heads ? { ...heads, taxable: v.rates ? heads.taxable : 0 } : null} />
+                  <HeadsTd h={heads ? { ...heads, taxable: v.rates || (!v.itc && v.rcm) ? heads.taxable : 0 } : null} />
                   <td className="px-2 py-0.5 text-red-700 dark:text-red-400">{v.flags.join("; ")}</td>
                 </tr>
                 {voucher === key && raw && (
@@ -910,7 +912,7 @@ function ReviewPanel({
                         <option value="leave">Leave out (not for GST)</option>
                       </select>
                     </td>
-                    <HeadsTd h={heads ? { ...heads, taxable: v.rates ? heads.taxable : 0 } : null} />
+                    <HeadsTd h={heads ? { ...heads, taxable: v.rates || (!v.itc && v.rcm) ? heads.taxable : 0 } : null} />
                     <td className="whitespace-nowrap px-2 py-0.5 text-muted-foreground">{v.decided ? `${v.decided.by}${v.decided.fix ? " (corrected)" : ""}` : ""}</td>
                   </tr>
                 );
