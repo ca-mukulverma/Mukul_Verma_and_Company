@@ -22,7 +22,7 @@ import { ChecksList, TablesTab } from "@/components/gstr9/tables-tab";
 import { STAGE_STYLE } from "@/components/gstr9/stage";
 import { monthLabel } from "@/lib/gst-read/working";
 import { R9C_LABELS, STAGE_LABELS, fyLabel, fyText } from "@/lib/gstr9";
-import { ALL_ROWS, oneAWorking, withBookAdds, amendSplit, baseWorking, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
+import { ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, amendSplit, baseWorking, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
 import type { MatchLine } from "@/lib/gstr9-books";
@@ -270,13 +270,15 @@ function JobPage() {
   // The return periods (a quarter for quarterly returns)
   const periods = useMemo(() => workPeriods(job?.periods ?? []), [job]);
   const values = useMemo(() => (job ? gstr9Values(job.year, job.itc2b, state, detail) : null), [job, state, detail]);
-  const books = useMemo(() => booksYear(state, months), [state, months]);
-  const rates = useMemo(() => periodRates(state, periods, detail, job?.year), [state, periods, detail, job]);
+  // The working with the books' ITC adjusted for the 2B bills ticked on the
+  // Next year tab (when asked there): what the books' figures are read from
+  const work = useMemo(() => ({ ...state, autoBookAdds: autoBookAdds(state, detail, periods) }), [state, detail, periods]);
+  const books = useMemo(() => booksYear(work, months), [work, months]);
+  const rates = useMemo(() => periodRates(work, periods, detail, job?.year), [work, periods, detail, job]);
   const booksRates = useMemo(() => booksRatesYear(rates), [rates]);
-  const checks = useMemo(() => (job && values ? gstr9Checks(values, job.year, books, { detail, rates, periods, state }) : []), [job, values, books, detail, rates, periods, state]);
-  const cmp = useMemo(() => (job ? comparisons(job.periods, state, amendSplit(job.year, detail).earlierByPeriod) : []), [job, state, detail]);
-  const base = useMemo(() => (job && values ? baseWorking(values, job.year, books, state, detail) : []), [job, values, books, state, detail]);
-  // GSTR-1A read from its PDF (no rates) for the periods without a 1A JSON
+  const checks = useMemo(() => (job && values ? gstr9Checks(values, job.year, books, { detail, rates, periods, state: work }) : []), [job, values, books, detail, rates, periods, work]);
+  const cmp = useMemo(() => (job ? comparisons(job.periods, work, amendSplit(job.year, detail).earlierByPeriod) : []), [job, work, detail]);
+  const base = useMemo(() => (job && values ? baseWorking(values, job.year, books, work, detail) : []), [job, values, books, work, detail]);
   // GSTR-1A in rate-wise: the zip's B2B (read), the PDF's remainder at the
   // rate chosen, or 1A typed by rate; and the zip against the PDF
   const oneA = useMemo(() => (job ? oneAWorking(job.year, detail, state) : null), [job, detail, state]);
@@ -305,7 +307,7 @@ function JobPage() {
         import("@/lib/gstr9-linked-excel"),
         import("exceljs").then((m) => m.default),
       ]);
-      const full = baseWorkingFull(values, job.year, books, state, detail);
+      const full = baseWorkingFull(values, job.year, books, work, detail);
       // The documents bill by bill, and the books against them (Tally)
       let docs: Awaited<ReturnType<typeof import("@/components/gstr9/tally-pull").loadDetailDocs>> | null = null;
       let match: { sales: MatchLine[]; purchases: MatchLine[] } | null = null;
@@ -324,7 +326,7 @@ function JobPage() {
           }
         }
       }
-      const extra = gstr9Sheets({ name: job.name, gstin: job.gstin, fy: job.financialYear, periods: job.periods, state, values, comparisons: cmp, checks, base, rates: rateRowsNow, hsn: state.hsn ?? detail?.gstr1.hsn ?? [] }).filter(
+      const extra = gstr9Sheets({ name: job.name, gstin: job.gstin, fy: job.financialYear, periods: job.periods, state: work, values, comparisons: cmp, checks, base, rates: rateRowsNow, hsn: state.hsn ?? detail?.gstr1.hsn ?? [] }).filter(
         (x) => !["Summary", "GSTR 9 WORKING", "GSTR-9"].includes(x.name)
       );
       const book = new ExcelJS.Workbook();
@@ -339,7 +341,7 @@ function JobPage() {
         notes: state.baseNotes ?? {},
         checks,
         periods: job.periods,
-        state,
+        state: work,
         values,
         docs,
         detail,
@@ -405,8 +407,8 @@ function JobPage() {
     return reviewRequest({
       client: { name: job.name, gstin: job.gstin, fy: fyText(job.financialYear), regular: job.regular, gstr9c: R9C_LABELS[job.gstr9cMode], aato: job.prevYearAato ?? null, turnover: job.panTurnover ?? null },
       periods: job.periods.map((p, i) => ({ label: periods[i]?.label ?? p.start, quarterly: p.quarterly, rows: p.rows, issues: p.issues.map((x) => x.text) })),
-      books: state.booksMode === "yearly" ? [{ period: "year", book: withBookAdds(state).booksYear }] : periods.map((p) => ({ period: p.label, book: sumBooks(p.months.map((m) => withBookAdds(state).books[m])) ?? null })),
-      booksAddedByHand: (state.bookAdds ?? []).map((a) => ({ period: a.key, line: a.group, amounts: a.h, reason: a.reason, by: a.by })),
+      books: state.booksMode === "yearly" ? [{ period: "year", book: withBookAdds(work).booksYear }] : periods.map((p) => ({ period: p.label, book: sumBooks(p.months.map((m) => withBookAdds(work).books[m])) ?? null })),
+      booksAddedByHand: [...(work.bookAdds ?? []), ...(work.autoBookAdds ?? [])].map((a) => ({ period: a.key, line: a.group, amounts: a.h, reason: a.reason, by: a.by })),
       booksSource: state.booksSource ?? "typed",
       rates: rateRowsNow,
       hsn: state.hsn ?? detail?.gstr1.hsn ?? [],
@@ -573,7 +575,7 @@ function JobPage() {
         <TabsContent value="books">
           <BooksTab
             periods={periods}
-            state={state}
+            state={work}
             onChange={change}
             books={books}
             readOnly={readOnly}
@@ -617,7 +619,7 @@ function JobPage() {
           />
         </TabsContent>
         <TabsContent value="next">
-          <NextYearTab job={job} detail={detail} state={state} onChange={change} readOnly={readOnly} />
+          <NextYearTab job={job} detail={detail} state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} />
         </TabsContent>
         <TabsContent value="differences">
           <DifferencesTab comparisons={cmp} periodNames={periods.map((p) => p.label)} />

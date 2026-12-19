@@ -1,7 +1,7 @@
 import { addHeads, addPayments, Gstr2bRead, Gstr3bRead, Heads, isNil, netSales, Payment3b, paymentUsable, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
 import { buildPeriod, DocRead, monthLabel, PeriodResult, RowKey, sumRows } from "@/lib/gst-read/working";
 import { bookRatesOf, claimedTotal, gstr1Rates, YEAR_KEY, type BookRates, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
-import type { AmendLine } from "@/lib/gst-read/detail";
+import { purchaseKey, type AmendLine, type PurchaseDoc } from "@/lib/gst-read/detail";
 import { addRateTables, RateTable, rateTableTotal, ROUND_OFF } from "@/lib/gstr9-rates";
 
 // The GSTR-9 working (docs/GSTR9.md §7–§8): month-wise returns vs books, and
@@ -93,6 +93,44 @@ export interface BookAdd {
   reason: string;
   by: string;
   at: string;
+  // Made by the app from a tick on the Next year tab (not typed): earlier
+  // years' ITC taken this year taken out (6A1), or this year's ITC taken
+  // next year added (8C / 13); with the bills it is made of
+  auto?: "prev" | "next";
+  bills?: { d: string; n: string; nm: string; g: string; m: string; h: Heads }[];
+}
+
+// The books' ITC adjusted for the 2B bills ticked on the Next year tab, one
+// line per period: (prev) earlier years' bills claimed in this year's 3B
+// (6A1) taken out, as the books of this year don't have them; (next) this
+// year's bills claimed in next year's 3B (8C / 13) added, as they are this
+// year's purchases. Worked out afresh from the ticks, never saved
+export function autoBookAdds(state: WorkingState, detail: JobDetail | null, periods: WorkPeriod[]): BookAdd[] {
+  const adj = state.booksAdjust;
+  if (!detail || !adj || (!adj.prev && !adj.next) || !periods.length) return [];
+  const yearly = state.booksMode === "yearly";
+  const keyOf = (month: string) => (yearly ? YEAR_KEY : (periods.find((p) => p.months.includes(month)) ?? (month < periods[0].key ? periods[0] : periods[periods.length - 1])).key);
+  const out: BookAdd[] = [];
+  const make = (which: "prev" | "next", docs: PurchaseDoc[], ticked: string[] | undefined, monthOf: (d: PurchaseDoc) => string, sign: 1 | -1, reason: (n: number) => string) => {
+    const on = adj[which];
+    if (!on) return;
+    const set = new Set(ticked ?? []);
+    const byKey = new Map<string, PurchaseDoc[]>();
+    for (const d of docs) {
+      if (!set.has(purchaseKey(d))) continue;
+      const k = keyOf(monthOf(d));
+      byKey.set(k, [...(byKey.get(k) ?? []), d]);
+    }
+    for (const [key, list] of byKey) {
+      const tax = addHeads(...list.map((d) => ({ ...d.h, taxable: 0 })));
+      const h = sign === 1 ? tax : subHeads(ZERO, tax);
+      if (isNil(h, 0.01)) continue;
+      out.push({ id: `auto-${which}-${key}`, key, group: "itc", h, reason: reason(list.length), by: on.by, at: on.at, auto: which, bills: list.map((d) => ({ d: d.d, n: d.n, nm: d.nm, g: d.g, m: d.m, h: { ...d.h, taxable: 0 } })) });
+    }
+  };
+  make("prev", detail.gstr2b.prevYear, state.claimed?.prev, (d) => d.m, -1, (n) => `Earlier years' ITC claimed in this year's GSTR-3B (GSTR-9 6A1), taken out of the books' ITC: ${n} bill(s) of earlier years in this year's GSTR-2B, ticked as claimed (Next year tab)`);
+  make("next", detail.gstr2b.nextYear, state.claimed?.next, (d) => d.d.slice(0, 7), 1, (n) => `This year's ITC claimed in next year's GSTR-3B (GSTR-9 8C / 13), added to the books' ITC: ${n} bill(s) of this year in next year's GSTR-2B, ticked as claimed (Next year tab)`);
+  return out.sort((a, b) => a.key.localeCompare(b.key));
 }
 
 export const COLS = ["taxable", "central", "state", "integrated", "cess", "payable", "cash", "itc", "itcCentral", "itcState", "itcIntegrated", "itcCess", "paid", "interest", "penalty", "fee"] as const;
@@ -220,6 +258,12 @@ export interface WorkingState {
   claudeReview?: { at: string; by: string; summary?: string; points: ReviewPoint[] } | null;
   // Figures added to the books by hand, each with its reason (BookAdd)
   bookAdds?: BookAdd[];
+  // Ticks on the Next year tab: adjust the books' ITC for the earlier
+  // years' ITC taken this year (prev, out) and this year's ITC taken next
+  // year (next, in): autoBookAdds
+  booksAdjust?: { prev?: { by: string; at: string } | null; next?: { by: string; at: string } | null } | null;
+  // autoBookAdds, worked out by the page (never saved)
+  autoBookAdds?: BookAdd[];
   // Set on the copy withBookAdds makes (never saved): the additions are in
   // books / booksYear already
   addsIn?: boolean;
@@ -227,7 +271,7 @@ export interface WorkingState {
 
 // The additions that count: those of the way the books are typed (for the
 // year, or by period)
-export const activeBookAdds = (state: WorkingState): BookAdd[] => (state.bookAdds ?? []).filter((a) => (state.booksMode === "yearly" ? a.key === YEAR_KEY : a.key !== YEAR_KEY));
+export const activeBookAdds = (state: WorkingState): BookAdd[] => [...(state.bookAdds ?? []), ...(state.autoBookAdds ?? [])].filter((a) => (state.booksMode === "yearly" ? a.key === YEAR_KEY : a.key !== YEAR_KEY));
 
 function addToBook(b: BookMonth | undefined, a: BookAdd): BookMonth {
   const out: BookMonth = { ...(b ?? {}) };
@@ -366,6 +410,7 @@ export function readState(raw: unknown): WorkingState {
     hsnClaude: s.hsnClaude ?? null,
     claudeReview: s.claudeReview ?? null,
     bookAdds: Array.isArray(s.bookAdds) ? s.bookAdds : [],
+    booksAdjust: s.booksAdjust ?? null,
   };
 }
 

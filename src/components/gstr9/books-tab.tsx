@@ -60,6 +60,10 @@ export function BooksTab({
   hasDetail: boolean;
 }) {
   const yearly = state.booksMode === "yearly";
+  // The books' ITC adjusted by the app for the 2B bills ticked on the Next
+  // year tab: marked on their periods, with why on a click
+  const autos = activeBookAdds(state).filter((a) => a.auto);
+  const [why, setWhy] = useState<string | null>(null);
   // One row per return period: a quarterly filer's books are by quarter
   // (kept on the quarter's first month; months filled one by one are added)
   const rows: WorkPeriod[] = yearly ? [{ key: YEAR_KEY, months: periods.flatMap((p) => p.months), quarterly: false, label: "The year" }] : periods;
@@ -153,6 +157,27 @@ export function BooksTab({
       <p className="text-sm text-muted-foreground">
         {yearly ? "Type the year's totals from the books (sales and credit notes with their tax, exempt sales, ITC other than RCM, RCM output with its taxable value and RCM input). The differences with the returns are then for the year only." : "Type the books month by month (sales and credit notes with their tax, exempt sales, ITC other than RCM, RCM output with its taxable value and RCM input). Totals and differences with the returns update as you type."}
       </p>
+      {autos.length > 0 && (
+        <div className="rounded-md border border-sky-300 bg-sky-50 px-3 py-2 text-xs text-sky-900 dark:bg-sky-950/30 dark:text-sky-200">
+          <span className="font-semibold">The books&apos; ITC is adjusted</span>
+          {(["prev", "next"] as const).map((k) => {
+            const list = autos.filter((a) => a.auto === k);
+            if (!list.length) return null;
+            const t = list.reduce((n, a) => n + a.h.igst + a.h.cgst + a.h.sgst + a.h.cess, 0);
+            return (
+              <span key={k}>
+                {" · "}
+                {k === "prev" ? "earlier years' ITC claimed this year (6A1) taken out" : "this year's ITC claimed next year (8C / 13) added"}: {money(t)}
+              </span>
+            );
+          })}
+          {" · "}
+          <button className="font-medium underline" onClick={() => setWhy(why === "all" ? null : "all")}>
+            {why === "all" ? "Hide why" : "Why?"}
+          </button>
+          {why === "all" && <AdjustWhy list={autos} rows={rows} />}
+        </div>
+      )}
       <div className="overflow-x-auto rounded-md border">
         <table className="text-xs">
           <thead>
@@ -182,9 +207,22 @@ export function BooksTab({
           <tbody>
             {rows.map(({ key: m, label }) => {
               const b = bookOf(m);
+              const mine = autos.filter((a) => a.key === m);
               return (
-                <tr key={m} className="border-b">
-                  <td className="sticky left-0 z-10 whitespace-nowrap bg-background px-2 py-1 font-medium">{label}</td>
+                <Fragment key={m}>
+                <tr className="border-b">
+                  <td className="sticky left-0 z-10 whitespace-nowrap bg-background px-2 py-1 font-medium">
+                    {label}
+                    {mine.length > 0 && (
+                      <button
+                        className="ml-1 rounded bg-sky-100 px-1 text-[10px] font-medium text-sky-800 hover:underline dark:bg-sky-950 dark:text-sky-300"
+                        title="The books' ITC of this period is adjusted by the app: click for why"
+                        onClick={() => setWhy(why === m ? null : m)}
+                      >
+                        ITC adjusted {money(mine.reduce((n, a) => n + a.h.igst + a.h.cgst + a.h.sgst + a.h.cess, 0))}
+                      </button>
+                    )}
+                  </td>
                   {GROUPS.map((g) =>
                     g.heads.map((h, i) => (
                       <td key={`${g.key}-${h}`} className={cn("px-0.5 py-0.5", i === 0 && "border-l")}>
@@ -196,12 +234,20 @@ export function BooksTab({
                     <AmountInput value={b?.exempt || null} disabled={readOnly} onCommit={(n) => setExempt(m, n)} />
                   </td>
                 </tr>
+                {why === m && (
+                  <tr className="border-b bg-sky-50/60 dark:bg-sky-950/20">
+                    <td colSpan={2 + GROUPS.reduce((n, g) => n + g.heads.length, 0)} className="px-3 py-2 text-xs">
+                      <AdjustWhy list={mine} rows={rows} />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               );
             })}
             {activeBookAdds(state).length > 0 && (
               <tr className="border-b bg-sky-50/60 text-sky-900 dark:bg-sky-950/30 dark:text-sky-200">
                 <td className="sticky left-0 z-10 whitespace-nowrap bg-inherit px-2 py-1 font-medium" title="Figures added to the books separately, with their reasons: see below">
-                  Added separately
+                  {autos.length ? "Added / adjusted separately" : "Added separately"}
                 </td>
                 {GROUPS.map((g) => {
                   const a = bookAddsOf(state, [g.key as BookAddGroup]);
@@ -251,6 +297,9 @@ function BookAdditions({ state, onChange, rows, readOnly, userName }: { state: W
   const [h, setH] = useState<Heads>({ ...ZERO });
   const [reason, setReason] = useState("");
   const all = state.bookAdds ?? [];
+  const autos = (state.autoBookAdds ?? []).filter((a) => activeBookAdds(state).some((x) => x.id === a.id));
+  const shown = [...autos, ...all];
+  const [why, setWhy] = useState<string | null>(null);
   const active = new Set(activeBookAdds(state).map((a) => a.id));
   const periodText = (k: string) => keyLabel(k, rows);
   const heads = BOOK_ADD_HEADS[group];
@@ -277,7 +326,7 @@ function BookAdditions({ state, onChange, rows, readOnly, userName }: { state: W
           A figure the books have beyond what is typed above or taken from the returns (a sale or credit note entered later, an expense&apos;s ITC, RCM not in the return…). Each is added on top of its period&apos;s books, kept as its own line with the reason, and shown in the differences, the GSTR 9 summary and the Excel (sheet &quot;Added to books&quot;). Use a minus figure to reduce.
         </div>
       </div>
-      {all.length > 0 && (
+      {shown.length > 0 && (
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b text-muted-foreground">
@@ -294,8 +343,9 @@ function BookAdditions({ state, onChange, rows, readOnly, userName }: { state: W
             </tr>
           </thead>
           <tbody>
-            {all.map((a) => (
-              <tr key={a.id} className={cn("border-b align-top", !active.has(a.id) && "text-muted-foreground line-through")} title={active.has(a.id) ? undefined : "Not counted: the books are now typed the other way (month by month / for the year)"}>
+            {shown.map((a) => (
+              <Fragment key={a.id}>
+              <tr className={cn("border-b align-top", !active.has(a.id) && "text-muted-foreground line-through", a.auto && "bg-sky-50/60 dark:bg-sky-950/20")} title={active.has(a.id) ? undefined : "Not counted: the books are now typed the other way (month by month / for the year)"}>
                 <td className="whitespace-nowrap px-2 py-0.5">{a.key === YEAR_KEY ? "The year" : periodText(a.key)}</td>
                 <td className="whitespace-nowrap px-2 py-0.5">{BOOK_ADD_LABELS[a.group]}</td>
                 {HEADS.map((x) => (
@@ -303,23 +353,39 @@ function BookAdditions({ state, onChange, rows, readOnly, userName }: { state: W
                     {BOOK_ADD_HEADS[a.group].includes(x) ? money(a.h[x]) : ""}
                   </td>
                 ))}
-                <td className="max-w-[22rem] whitespace-pre-wrap px-2 py-0.5">{a.reason}</td>
+                <td className="max-w-[22rem] whitespace-pre-wrap px-2 py-0.5">
+                  {a.auto && <span className="mr-1 rounded bg-sky-100 px-1 text-[10px] font-medium text-sky-800 dark:bg-sky-950 dark:text-sky-300">adjusted by the app</span>}
+                  {a.reason}
+                  {a.auto && (
+                    <button className="ml-1 text-sky-700 hover:underline dark:text-sky-400" onClick={() => setWhy(why === a.id ? null : a.id)}>
+                      {why === a.id ? "Hide bills" : "Why? (bills)"}
+                    </button>
+                  )}
+                </td>
                 <td className="whitespace-nowrap px-2 py-0.5 text-muted-foreground">
                   {a.by} · {new Date(a.at).toLocaleDateString("en-IN")}
                 </td>
                 <td className="px-2 py-0.5 text-right">
-                  {!readOnly && (
+                  {!readOnly && !a.auto && (
                     <button className="text-red-700 hover:underline dark:text-red-400" onClick={() => remove(a)} title="Take it out">
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   )}
                 </td>
               </tr>
+              {why === a.id && (
+                <tr className="border-b">
+                  <td colSpan={HEADS.length + 5} className="bg-sky-50/40 px-3 py-2 dark:bg-sky-950/10">
+                    <AdjustWhy list={[a]} rows={rows} />
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>
       )}
-      {!all.length && <p className="px-3 py-2 text-xs text-muted-foreground">Nothing added.</p>}
+      {!shown.length && <p className="px-3 py-2 text-xs text-muted-foreground">Nothing added.</p>}
       {!readOnly && (
         <div className="flex flex-wrap items-end gap-2 border-t px-3 py-2 text-xs">
           <label className="space-y-0.5">
@@ -600,6 +666,51 @@ export function DifferencesTab({ comparisons, periodNames }: { comparisons: Comp
               ))}
             </tbody>
           </table>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Why the books' ITC is adjusted by the app: the reason and the bills
+function AdjustWhy({ list, rows }: { list: BookAdd[]; rows: WorkPeriod[] }) {
+  const day = (d: string) => (/^\d{4}-\d{2}-\d{2}/.test(d) ? `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}` : d);
+  return (
+    <div className="mt-1 space-y-2 text-xs text-foreground">
+      {list.map((a) => (
+        <div key={a.id} className="space-y-1">
+          <div>
+            <span className="font-medium">{a.key === YEAR_KEY ? "The year" : keyLabel(a.key, rows)}:</span> {a.reason}. {a.auto === "prev" ? "Taken out" : "Added"}: IGST {money(Math.abs(a.h.igst))} · CGST {money(Math.abs(a.h.cgst))} · SGST {money(Math.abs(a.h.sgst))} · Cess {money(Math.abs(a.h.cess))}. To undo, untick it on the Next year tab.
+          </div>
+          {a.bills?.length ? (
+            <table className="text-xs">
+              <thead>
+                <tr className="border-b text-muted-foreground">
+                  {["Bill date", "Supplier", "GSTIN", "Number", "In 2B of", "IGST", "CGST", "SGST", "Cess"].map((x) => (
+                    <th key={x} className="px-2 py-0.5 text-left font-medium">
+                      {x}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {a.bills.map((b, i) => (
+                  <tr key={i} className="border-b">
+                    <td className="whitespace-nowrap px-2 py-0.5">{day(b.d)}</td>
+                    <td className="max-w-[14rem] truncate px-2 py-0.5">{b.nm}</td>
+                    <td className="px-2 py-0.5 font-mono">{b.g}</td>
+                    <td className="px-2 py-0.5">{b.n}</td>
+                    <td className="whitespace-nowrap px-2 py-0.5">{keyLabel(b.m, [])}</td>
+                    {(["igst", "cgst", "sgst", "cess"] as const).map((h) => (
+                      <td key={h} className="px-2 py-0.5 text-right tabular-nums">
+                        {money(b.h[h])}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
         </div>
       ))}
     </div>

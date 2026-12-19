@@ -246,6 +246,17 @@ figure, with the reasons) and the Excel (sheet *Added to books*). Additions of
 the other way of typing (month by month / for the year) are kept but not
 counted. Refilling the books from Tally asks whether to keep them.
 
+**Books' ITC adjusted for 6A1 and 8C / 13** (Next year tab): books typed by
+hand or taken from the returns hold the ITC as claimed in this year's
+GSTR-3B. A tick on each list adjusts them: *take the ticked earlier years'
+bills (6A1) out of the books' ITC* (in the month of this year's 2B), and
+*add the ticked bills of this year claimed next year (8C / 13) to the books'
+ITC* (in the month of the bill). The lines are worked out afresh from the
+ticks (`autoBookAdds`, never saved), shown on the Books tab as *ITC adjusted*
+on each period, in a banner and in the *added separately* list, each with
+*Why?* listing the bills; they reach the differences, the GSTR 9 summary and
+the Excel like any figure added to the books. Untick to undo.
+
 Upload slots on the job, each optional:
 
 - portal **GSTR-9 JSON** (Prepare Offline → Download) and system-computed
