@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "@/lib/utils";
 import { useMemo } from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -85,6 +86,7 @@ function Ticks({
   onTicks,
   readOnly,
   goesTo,
+  adjust,
 }: {
   title: string;
   note: string;
@@ -93,6 +95,8 @@ function Ticks({
   onTicks: (keys: string[]) => void;
   readOnly: boolean;
   goesTo: string;
+  // The tick that adjusts the books' ITC by the ticked bills
+  adjust: { on: boolean; label: string; note: string; onToggle: (on: boolean) => void };
 }) {
   const set = new Set(ticked);
   const total = claimedTotal(docs, ticked);
@@ -111,6 +115,14 @@ function Ticks({
               — ITC available in these documents: IGST {money(all.igst)} · CGST {money(all.cgst)} · SGST {money(all.sgst)}
             </span>
           </div>
+          <label className={cn("mt-2 flex items-start gap-2 rounded border px-2 py-1.5 text-xs", adjust.on ? "border-sky-400 bg-sky-50 dark:bg-sky-950/30" : "border-dashed")}>
+            <input type="checkbox" className="mt-0.5" disabled={readOnly} checked={adjust.on} onChange={(e) => adjust.onToggle(e.target.checked)} />
+            <span>
+              <span className="font-medium">{adjust.label}</span>
+              {adjust.on && !set.size ? <span className="text-amber-700 dark:text-amber-400"> (no bill ticked yet: nothing adjusted)</span> : null}
+              <span className="block text-muted-foreground">{adjust.note}</span>
+            </span>
+          </label>
         </div>
         {!readOnly && docs.length > 0 && (
           <div className="flex gap-1">
@@ -177,12 +189,14 @@ export function NextYearTab({
   state,
   onChange,
   readOnly,
+  userName = "",
 }: {
   job: Gstr9JobDetail;
   detail: JobDetail | null;
   state: WorkingState;
   onChange: (next: WorkingState) => void;
   readOnly: boolean;
+  userName?: string;
 }) {
   const queue = useGstDownloads();
   // A quarterly filer files GSTR-1 (and gets a quarterly 2B) for June and
@@ -212,6 +226,7 @@ export function NextYearTab({
   };
 
   const setClaimed = (which: "next" | "prev", keys: string[]) => onChange({ ...state, claimed: { ...state.claimed, [which]: [...new Set(keys)] } });
+  const setAdjust = (which: "next" | "prev", on: boolean) => onChange({ ...state, booksAdjust: { ...state.booksAdjust, [which]: on ? { by: userName, at: new Date().toISOString() } : null } });
   const sum = (h: Heads) => `taxable ${money(h.taxable)} · IGST ${money(h.igst)} · CGST ${money(h.cgst)} · SGST ${money(h.sgst)} · cess ${money(h.cess)}`;
   // Earlier years' documents: filed late ones are in tables 4 / 5 as the
   // portal fills them; amended ones are kept out of 4K / 4L (amendSplit)
@@ -277,6 +292,12 @@ export function NextYearTab({
             onTicks={(k) => setClaimed("next", k)}
             readOnly={readOnly}
             goesTo="8C and 13"
+            adjust={{
+              on: !!state.booksAdjust?.next,
+              label: "Add the ITC of the ticked bills to the books' ITC",
+              note: "For books typed by hand or taken from the returns: they hold the ITC as claimed in this year's GSTR-3B, so this year's bills claimed next year are missing. Added month by month (bill date), marked as adjusted on the Books tab.",
+              onToggle: (on) => setAdjust("next", on),
+            }}
           />
           <Ticks
             title="Table 6A1: earlier years' bills in this year's GSTR-2B"
@@ -286,6 +307,12 @@ export function NextYearTab({
             onTicks={(k) => setClaimed("prev", k)}
             readOnly={readOnly}
             goesTo="6A1"
+            adjust={{
+              on: !!state.booksAdjust?.prev,
+              label: "Take the ITC of the ticked bills out of the books' ITC",
+              note: "For books typed by hand or taken from the returns: they hold the ITC as claimed in this year's GSTR-3B, which has these earlier years' bills. Taken out in the month of the 2B, marked as adjusted on the Books tab.",
+              onToggle: (on) => setAdjust("prev", on),
+            }}
           />
           <Changes
             title="Earlier years' invoices in this year's GSTR-1"

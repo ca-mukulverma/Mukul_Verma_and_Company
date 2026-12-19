@@ -113,3 +113,47 @@ test("the GSTR-9 register reads the IMS file's 1A documents after the month's GS
   assert.deepEqual(docs.map((d) => d.n).sort(), ["CN/1", "INV/001", "INV/016", "INV/017"]);
   assert.deepEqual(Object.keys(detail.ratesByMonth["2026-11"]), ["18"]);
 });
+
+test("GSTR-1A zip against its PDF: flagged where they differ; 1A typed by rate replaces the zip in rate-wise", async () => {
+  const W = await jiti.import(path.join(root, "src/lib/gstr9-working.ts"));
+  const R = await jiti.import(path.join(root, "src/lib/gstr9-detail.ts"));
+  const read = I.readImsOutward(sheets(), FILE);
+  const ims = { fileName: `IMS_R1A_${FILE}`, createdAt: "2026-12-17T00:00:00Z", data: I.imsAsGstr1Json(read, "GSTR1A") };
+  const { detail: g1 } = D.buildGstr1Detail(2026, [ims]);
+  const parts = g1.oneAImsParts["2026-11"];
+  assert.equal(round(parts.b2b).taxable, 36477.42);
+  assert.equal(round(parts.notes).taxable, 500);
+  assert.deepEqual(Object.keys(parts.rates), ["18"]);
+  const detail = { builtAt: "", builtBy: "", files: { sales: 1, twoB: 0 }, errors: [], docs: { sales: 0, purchases: 0 }, gstr1: g1, gstr2b: { monthsRead: [], prevYear: [], nextYear: [] } };
+
+  // The 1A PDF: B2B 40,000 (the zip has 36,477.42), B2C 1,000, notes 500
+  const pdf = { b2b: { taxable: 40000, igst: 7200, cgst: 0, sgst: 0, cess: 0 }, notes: { taxable: 500, igst: 90, cgst: 0, sgst: 0, cess: 0 } };
+  const net = { taxable: 40500, igst: 7110, cgst: 90, sgst: 90, cess: 0 };
+  const y = { oneAPdf: [{ start: "2026-11", months: ["2026-11"], net, amend: Z, ...pdf }] };
+  const state = W.emptyState();
+  const a = W.oneAWorking(y, detail, state);
+  assert.equal(a.zip.length, 1);
+  assert.ok(a.zip[0].differs);
+  assert.equal(round(a.zip[0].diff.b2b).taxable, -3522.58);
+  assert.equal(round(a.zip[0].diff.notes).taxable, 0);
+  // The rest of the PDF (B2C and the B2B the zip lacks) is not by rate till a rate is chosen
+  assert.equal(round(a.rest).taxable, 4522.58);
+  assert.equal(a.extra, null);
+
+  // Rate-wise: the zip's documents are in the figures read
+  const before = R.rateRows(detail, null, null, a);
+  assert.equal(round(before.find((r) => r.key === "18").corrected).taxable, 35977.42);
+
+  // Typed by rate: replaces the zip's documents
+  const typed = { ...state, oneAByRate: { 18: { sales: { taxable: 39000, igst: 7020, cgst: 0, sgst: 0, cess: 0 }, notes: { taxable: 500, igst: 90, cgst: 0, sgst: 0, cess: 0 } }, 5: { sales: { taxable: 1000, igst: 0, cgst: 25, sgst: 25, cess: 0 }, notes: Z } } };
+  const t = W.oneAWorking(y, detail, typed);
+  const after = R.rateRows(detail, null, null, t);
+  assert.equal(round(after.find((r) => r.key === "18").corrected).taxable, 38500);
+  assert.equal(round(after.find((r) => r.key === "5").corrected).taxable, 1000);
+  assert.equal(round(after.find((r) => r.key === "18").asFiled).taxable, 38500);
+
+  // The checks flag the difference
+  const checks = W.gstr9Checks(new Map(), { rows: {}, b3: {}, paid: {}, missingPaid: [], missing3b: [], missing2b: [], ...y }, null, { detail, rates: [], periods: [], state });
+  assert.ok(checks.some((c) => /GSTR-1A .*the zip's figures are not the PDF's \(B2B: zip ₹36,477\.42/.test(c.text)), checks.map((c) => c.text).join("\n"));
+  assert.ok(W.readState(JSON.parse(JSON.stringify(typed))).oneAByRate[5]);
+});

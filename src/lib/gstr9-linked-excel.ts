@@ -3,7 +3,7 @@ import { monthLabel, type PeriodResult, type RowKey } from "@/lib/gst-read/worki
 import type { SalesDoc, PurchaseDoc } from "@/lib/gst-read/detail";
 import type { SheetData } from "@/lib/gst-excel";
 import { fyLabel } from "@/lib/gstr9";
-import { COL_LABELS, GSTR9_TABLES, type BaseSection, type BaseSource, type BookMonth, type Check, type Col, type IssueNote, type RowResult, type WorkingState } from "@/lib/gstr9-working";
+import { COL_LABELS, GSTR9_TABLES, withBookAdds, type BaseSection, type BaseSource, type BookMonth, type Check, type Col, type IssueNote, type RowResult, type WorkingState } from "@/lib/gstr9-working";
 import type { MatchLine } from "@/lib/gstr9-books";
 import { purchaseKey, type ChangeLine } from "@/lib/gst-read/detail";
 import type { JobDetail } from "@/lib/gstr9-detail";
@@ -124,7 +124,10 @@ function blocks(ws: Sheet, start: number, list: { key: string; label: string; ro
 }
 
 export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
-  const { state, values, periods } = input;
+  const { values, periods } = input;
+  // The books with the figures added by hand in (listed with their reasons
+  // on the "Added to books" sheet)
+  const state = withBookAdds(input.state);
   // Excel works the formulas out again on opening
   book.calcProperties = { ...(book.calcProperties ?? {}), fullCalcOnLoad: true };
   const taken = new Set<string>();

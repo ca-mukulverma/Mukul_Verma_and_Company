@@ -99,6 +99,8 @@ export function TallyTab({
     if (typed && !confirm("Replace the books typed in the Books tab (and their rates) with these figures from Tally?")) return;
     if (result.bothSides.length && !confirm(`${result.bothSides.map((b) => b.ledger).join(", ")} carry both output tax and ITC but are mapped one way only: the output tax and ITC are wrong. Fill anyway?`)) return;
     if (result.unmapped.length && !confirm(`${result.unmapped.length} ledger(s) are not mapped and are left out. Fill anyway?`)) return;
+    const adds = state.bookAdds ?? [];
+    const keepAdds = !adds.length || confirm(`${adds.length} figure(s) were added to the books separately, with reasons (Books tab). Keep them on top of the books from Tally?\n\nOK: keep them · Cancel: take them out`);
     if (result.suggestions.length && !confirm(`${result.suggestions.length} CGST / SGST / IGST correction(s) are not decided yet: the books go in as entered in Tally for those. Fill anyway?`)) return;
     // A quarter's figures go on its first month (the return period)
     const nextBooks: WorkingState["books"] = {};
@@ -142,6 +144,7 @@ export function TallyTab({
       booksHsn: result.hsn.length ? result.hsn : null,
       booksSource: { kind: "tally", at: new Date().toISOString(), by: userName, companies: books.sources.map((s) => s.company) },
       itc6b,
+      bookAdds: keepAdds ? adds : [],
     });
     toast.success(
       `The Books tab is filled from Tally${itc6b ? `; 6B capital goods and input services from ${itc6b.bills.cg + itc6b.bills.is} bill(s) found in GSTR-2B${itc6b.notIn2b.count ? ` (${itc6b.notIn2b.count} not in GSTR-2B, left in inputs)` : ""}` : "; 6B split waits for the JSONs to be read"}: save the working`,

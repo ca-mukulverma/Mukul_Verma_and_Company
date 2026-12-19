@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { notFound, parseBody, requireComplianceAccess } from "@/lib/compliance-api";
-import { COLS } from "@/lib/gstr9-working";
+import { BOOK_ADD_GROUPS, COLS } from "@/lib/gstr9-working";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -93,6 +93,7 @@ const schema = z.object({
         .nullable()
         .optional(),
       oneARate: rateKey.nullable().optional(),
+      oneAByRate: rateTable.nullable().optional(),
       itc6b: z
         .object({ cg: values, is: values, bills: z.object({ cg: z.number().int().min(0), is: z.number().int().min(0) }), notIn2b: z.object({ cg: values, is: values, count: z.number().int().min(0) }),
           list: z
@@ -123,6 +124,21 @@ const schema = z.object({
       booksHsn: z.array(z.object({ hsn: z.string().max(20), rate: rateKey, taxable: cell, qty: cell })).max(5000).nullable().optional(),
       hsnClaude: z.object({ at, by, notes: z.string().max(5000).optional() }).nullable().optional(),
       claudeReview: z.object({ at, by, summary: z.string().max(5000).optional(), points: z.array(reviewPoint).max(500) }).nullable().optional(),
+      booksAdjust: z.object({ prev: z.object({ by, at }).nullable().optional(), next: z.object({ by, at }).nullable().optional() }).nullable().optional(),
+      bookAdds: z
+        .array(
+          z.object({
+            id: z.string().max(60),
+            key: z.string().regex(/^(\d{4}-\d{2}|year)$/),
+            group: z.enum(BOOK_ADD_GROUPS),
+            h: heads,
+            reason: z.string().trim().min(3, "Give the reason for each figure added to the books").max(500),
+            by,
+            at,
+          })
+        )
+        .max(500)
+        .optional(),
     })
     .refine((s) => JSON.stringify(s).length < 3_000_000, "The working is too large"),
 });

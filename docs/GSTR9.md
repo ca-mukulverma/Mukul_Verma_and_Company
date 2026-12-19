@@ -235,6 +235,28 @@ RCM output (3.1(d), taxable value and tax) and RCM input (4A(2) + 4A(3))
 from GSTR-3B. The books typed before are replaced (asked first); the books
 are marked as taken from the returns.
 
+**Added to the books separately** (Books tab): a figure the books have beyond
+what is typed or taken from the returns (a sale entered later, an expense's
+ITC, RCM not in the return…) is added as its own line: period (or the year),
+line (sales, notes, exempt, ITC, ITC reversed, RCM output, RCM input), the
+amounts and the **reason, required**. The typed books are left as they are;
+the additions come on top of them in the totals, the differences, the GSTR 9
+summary (an "of which added to the books separately" line under the books'
+figure, with the reasons) and the Excel (sheet *Added to books*). Additions of
+the other way of typing (month by month / for the year) are kept but not
+counted. Refilling the books from Tally asks whether to keep them.
+
+**Books' ITC adjusted for 6A1 and 8C / 13** (Next year tab): books typed by
+hand or taken from the returns hold the ITC as claimed in this year's
+GSTR-3B. A tick on each list adjusts them: *take the ticked earlier years'
+bills (6A1) out of the books' ITC* (in the month of this year's 2B), and
+*add the ticked bills of this year claimed next year (8C / 13) to the books'
+ITC* (in the month of the bill). The lines are worked out afresh from the
+ticks (`autoBookAdds`, never saved), shown on the Books tab as *ITC adjusted*
+on each period, in a banner and in the *added separately* list, each with
+*Why?* listing the bills; they reach the differences, the GSTR 9 summary and
+the Excel like any figure added to the books. Untick to undo.
+
 Upload slots on the job, each optional:
 
 - portal **GSTR-9 JSON** (Prepare Offline → Download) and system-computed
@@ -477,7 +499,13 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
   10–11 and 12 go into the GSTR 9 WORKING and are checked.
 - **GSTR-1A** is read from its PDF into tables 4 / 5 (it was already). For
   rate-wise, where no 1A JSON exists, staff choose the rate at which the
-  PDF's totals go.
+  PDF's totals go. The portal's 1A zip (IMS outward file) gives only the B2B
+  invoices and notes: they are read by rate, and **compared with the 1A
+  PDF** period by period (B2B and notes, taxable value and tax); a
+  difference is flagged in the checks and on the Rate-wise tab. Staff can
+  instead **type all of GSTR-1A by rate** (`oneAByRate`, starting from the
+  zip + PDF figures): it then replaces the zip's documents and the PDF's
+  remainder in the rate-wise working (tables 4 / 5 still come from the PDF).
 
 ### 7.7 GSTR 9 WORKING, Claude's HSN and final review
 
