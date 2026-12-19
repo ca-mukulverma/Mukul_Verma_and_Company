@@ -400,7 +400,7 @@ function BooksByRate({
         <div>
           <div className="text-sm font-semibold">Books by rate (for the rate-wise working and GSTR-9C table 9)</div>
           <div className="text-xs text-muted-foreground">
-            Where the books agree with GSTR-1, tick &quot;Same as GSTR-1&quot; and nothing more is typed: GSTR-1&apos;s rate-wise figures (with next year&apos;s corrections) are taken. Allowed difference: ₹{ROUND_OFF}. Otherwise type the period by rate.
+            Where the books agree with GSTR-1 (with GSTR-1A), tick &quot;Same as GSTR-1&quot; and nothing more is typed: GSTR-1&apos;s rate-wise figures (with next year&apos;s corrections) are taken, with the period&apos;s GSTR-1A at its rate (Rate-wise tab). Allowed difference: ₹{ROUND_OFF}. Otherwise type the period by rate.
           </div>
         </div>
         {!readOnly && hasDetail && (
@@ -415,7 +415,7 @@ function BooksByRate({
           <tr className="border-b text-muted-foreground">
             <th className="px-2 py-1 text-left font-medium">Period</th>
             <th className="px-2 py-1 text-right font-medium">Books net taxable</th>
-            <th className="px-2 py-1 text-right font-medium">GSTR-1 net taxable</th>
+            <th className="px-2 py-1 text-right font-medium">GSTR-1 + 1A net taxable</th>
             <th className="px-2 py-1 text-center font-medium">Same as GSTR-1</th>
             <th className="px-2 py-1 text-left font-medium">By rate</th>
             <th />
@@ -423,12 +423,15 @@ function BooksByRate({
         </thead>
         <tbody>
           {rates.map((p) => {
-            const g1Net = p.gstr1 ? Object.values(p.gstr1).reduce((s, c) => s + c.sales.taxable - c.notes.taxable, 0) : null;
+            const g1Net = p.g1Net;
+            const with1A = p.oneA ? " + 1A" : "";
             const typed = !!p.rates && !p.same;
-            const status = p.same
+            const status: { text: string; bad: boolean; warn?: boolean } = p.same
               ? p.sameButDiffers !== null
-                ? { text: `Books differ from GSTR-1 by ${money(p.sameButDiffers)}: type this period by rate`, bad: true }
-                : { text: "Taken from GSTR-1", bad: false }
+                ? { text: `Books differ from GSTR-1${with1A} by ${money(p.sameButDiffers)}: type this period by rate`, bad: true }
+                : p.oneANoRate
+                  ? { text: `Taken from GSTR-1 + 1A; GSTR-1A of ${money(p.oneA!.taxable)} has no rate yet: choose it on the Rate-wise tab`, bad: true, warn: true }
+                  : { text: `Taken from GSTR-1${with1A}`, bad: false }
               : typed
                 ? p.ratesDontAdd !== null
                   ? { text: `Typed; doesn't add up to the books' total by ${money(p.ratesDontAdd)}`, bad: true }
@@ -443,7 +446,7 @@ function BooksByRate({
                   <td className="px-2 py-0.5 text-center">
                     <input type="checkbox" disabled={readOnly || !hasDetail} checked={p.same} onChange={(e) => setEntry(p.period, e.target.checked ? { same: true } : { rates: p.same ? undefined : (p.rates ?? undefined) })} />
                   </td>
-                  <td className={cn("px-2 py-0.5", status.bad ? "font-medium text-red-700 dark:text-red-400" : "text-muted-foreground")}>{status.text}</td>
+                  <td className={cn("px-2 py-0.5", status.warn ? "font-medium text-amber-700 dark:text-amber-400" : status.bad ? "font-medium text-red-700 dark:text-red-400" : "text-muted-foreground")}>{status.text}</td>
                   <td className="px-2 py-0.5 text-right">
                     {!p.same && (
                       <button className="inline-flex items-center gap-0.5 text-sky-700 hover:underline dark:text-sky-400" onClick={() => setOpen(open === p.period ? null : p.period)}>

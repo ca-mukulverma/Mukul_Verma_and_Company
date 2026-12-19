@@ -557,17 +557,27 @@ export interface OneAWorking {
 
 const someHead = (h: Heads, tol = 1) => Math.abs(h.taxable) >= tol || Math.abs(h.igst) >= tol || Math.abs(h.cgst) >= tol || Math.abs(h.sgst) >= tol || Math.abs(h.cess) >= tol;
 
-export function oneAWorking(y: YearReturns, detail: JobDetail | null, state: WorkingState): OneAWorking {
+// GSTR-1A of each period that is not in GSTR-1's rate-wise figures read
+// (the PDF's, less the zip's documents and amendments; none where a full
+// 1A JSON is read), by the period's first month
+export function oneARestByPeriod(y: YearReturns | null | undefined, detail: JobDetail | null): Record<string, Heads> {
   const jsonMonths = detail?.gstr1.oneAMonths ?? [];
+  const ims = detail?.gstr1.oneAIms ?? {};
+  const out: Record<string, Heads> = {};
+  for (const p of y?.oneAPdf ?? []) {
+    if (p.months.some((m) => jsonMonths.includes(m))) continue;
+    const read = p.months.map((m) => ims[m]).filter((h): h is Heads => !!h);
+    const rest = read.length ? subHeads(subHeads(p.net, addHeads(...read)), p.amend) : p.net;
+    if (!isNil(rest, 0.01)) out[p.start] = rest;
+  }
+  return out;
+}
+
+export function oneAWorking(y: YearReturns, detail: JobDetail | null, state: WorkingState): OneAWorking {
   const ims = detail?.gstr1.oneAIms ?? {};
   const parts = detail?.gstr1.oneAImsParts;
   const list = y.oneAPdf ?? [];
-  const restList = list
-    .filter((p) => !p.months.some((m) => jsonMonths.includes(m)))
-    .map((p) => {
-      const read = p.months.map((m) => ims[m]).filter((h): h is Heads => !!h);
-      return read.length ? subHeads(subHeads(p.net, addHeads(...read)), p.amend) : p.net;
-    });
+  const restList = Object.values(oneARestByPeriod(y, detail));
   const restSum = restList.length ? addHeads(...restList) : null;
   const rest = restSum && (Math.abs(restSum.taxable) >= 1 || Math.abs(restSum.igst + restSum.cgst + restSum.sgst) >= 1) ? restSum : null;
 
@@ -1073,6 +1083,8 @@ export function gstr9Checks(
     }
     const differs = more.rates.filter((p) => p.sameButDiffers !== null);
     if (differs.length) checks.push({ level: "warn", text: `Books "same as GSTR-1" but the totals differ (${differs.map((p) => label(p.period)).join(", ")}): type those periods by rate` });
+    const noRate1a = more.rates.filter((p) => p.same && p.oneANoRate && p.sameButDiffers === null);
+    if (noRate1a.length) checks.push({ level: "warn", text: `Books "same as GSTR-1" for ${noRate1a.map((p) => label(p.period)).join(", ")} include GSTR-1A, which has no rate yet: choose its rate (or type it by rate) on the Rate-wise tab, so the books by rate take it` });
     const noAdd = more.rates.filter((p) => p.ratesDontAdd !== null);
     if (noAdd.length) checks.push({ level: "warn", text: `Books by rate don't add up to the books' total for ${noAdd.map((p) => label(p.period)).join(", ")}` });
   }
@@ -1406,8 +1418,15 @@ export interface PeriodRates {
   period: string;
   // Books' net (sales less notes, with exempt) of the period
   booksNet: Heads | null;
-  // GSTR-1 as corrected, by rate
+  // GSTR-1 as corrected, by rate, with the period's GSTR-1A (at the 1A rate
+  // chosen, where it isn't read by rate)
   gstr1: RateTable | null;
+  // The period's GSTR-1A not in GSTR-1's rate-wise figures read (from its PDF)
+  oneA: Heads | null;
+  // That GSTR-1A has no rate chosen: it is in the total compared, not by rate
+  oneANoRate: boolean;
+  // GSTR-1 + 1A net taxable value, as compared with the books
+  g1Net: number | null;
   // The books by rate, as chosen
   rates: RateTable | null;
   same: boolean;
@@ -1417,25 +1436,39 @@ export interface PeriodRates {
   ratesDontAdd: number | null;
 }
 
-export function periodRates(raw: WorkingState, periods: WorkPeriod[], detail: JobDetail | null): PeriodRates[] {
+// y: the year's returns, for the GSTR-1A of each period (the books are
+// compared with GSTR-1 + 1A, as they are taken from the returns)
+export function periodRates(raw: WorkingState, periods: WorkPeriod[], detail: JobDetail | null, y?: YearReturns | null): PeriodRates[] {
   const state = withBookAdds(raw);
   const yearly = state.booksMode === "yearly";
   const all = periods.flatMap((p) => p.months);
   const list = yearly ? [{ key: YEAR_KEY, months: all }] : periods;
+  const oneAOf = oneARestByPeriod(y, detail);
   return list.map(({ key: period, months }) => {
     // A quarter's books and rates are kept on its first month; months typed
     // or filled one by one are added up
     const entry = yearly ? state.bookRates?.[period] : mergeRates(months.map((m) => state.bookRates?.[m]));
     const book = yearly ? state.booksYear : sumBooks(months.map((m) => state.books[m]));
     const booksNet = bookNet(book);
-    const g1 = gstr1Rates(detail, period, months);
+    const g1Only = gstr1Rates(detail, period, months);
+    // The period's GSTR-1A (the year's, books typed for the year)
+    const oneAList = Object.entries(oneAOf)
+      .filter(([start]) => yearly || months.includes(start))
+      .map(([, h]) => h);
+    const oneA = oneAList.length ? addHeads(...oneAList) : null;
+    const oneARate = state.oneARate ?? null;
+    const g1 = oneA && oneARate ? addRateTables(g1Only, { [oneARate]: { sales: oneA, notes: { ...ZERO } } }) : g1Only;
+    const oneANoRate = !!oneA && !oneARate;
     const rates = bookRatesOf(entry, g1);
-    const g1Net = g1 ? rateTableTotal(g1).taxable : null;
+    const g1Net = g1 || oneA ? round2((g1 ? rateTableTotal(g1).taxable : 0) + (oneANoRate ? oneA!.taxable : 0)) : null;
     const ratesNet = rates ? rateTableTotal(rates).taxable : null;
     return {
       period,
       booksNet,
       gstr1: g1,
+      oneA,
+      oneANoRate,
+      g1Net,
       rates,
       same: !!entry?.same,
       sameButDiffers: entry?.same && booksNet && g1Net !== null && Math.abs(booksNet.taxable - g1Net) > ROUND_OFF ? round2(booksNet.taxable - g1Net) : null,

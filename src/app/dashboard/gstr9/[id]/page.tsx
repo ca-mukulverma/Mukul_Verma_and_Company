@@ -271,7 +271,7 @@ function JobPage() {
   const periods = useMemo(() => workPeriods(job?.periods ?? []), [job]);
   const values = useMemo(() => (job ? gstr9Values(job.year, job.itc2b, state, detail) : null), [job, state, detail]);
   const books = useMemo(() => booksYear(state, months), [state, months]);
-  const rates = useMemo(() => periodRates(state, periods, detail), [state, periods, detail]);
+  const rates = useMemo(() => periodRates(state, periods, detail, job?.year), [state, periods, detail, job]);
   const booksRates = useMemo(() => booksRatesYear(rates), [rates]);
   const checks = useMemo(() => (job && values ? gstr9Checks(values, job.year, books, { detail, rates, periods, state }) : []), [job, values, books, detail, rates, periods, state]);
   const cmp = useMemo(() => (job ? comparisons(job.periods, state, amendSplit(job.year, detail).earlierByPeriod) : []), [job, state, detail]);
