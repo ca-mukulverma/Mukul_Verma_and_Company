@@ -235,6 +235,17 @@ RCM output (3.1(d), taxable value and tax) and RCM input (4A(2) + 4A(3))
 from GSTR-3B. The books typed before are replaced (asked first); the books
 are marked as taken from the returns.
 
+**Added to the books separately** (Books tab): a figure the books have beyond
+what is typed or taken from the returns (a sale entered later, an expense's
+ITC, RCM not in the return…) is added as its own line: period (or the year),
+line (sales, notes, exempt, ITC, ITC reversed, RCM output, RCM input), the
+amounts and the **reason, required**. The typed books are left as they are;
+the additions come on top of them in the totals, the differences, the GSTR 9
+summary (an "of which added to the books separately" line under the books'
+figure, with the reasons) and the Excel (sheet *Added to books*). Additions of
+the other way of typing (month by month / for the year) are kept but not
+counted. Refilling the books from Tally asks whether to keep them.
+
 Upload slots on the job, each optional:
 
 - portal **GSTR-9 JSON** (Prepare Offline → Download) and system-computed

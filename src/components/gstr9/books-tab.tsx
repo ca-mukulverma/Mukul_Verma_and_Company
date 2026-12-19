@@ -1,11 +1,12 @@
 "use client";
 
 import { Fragment, useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
 import { ChevronDown, ChevronRight, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { Heads } from "@/lib/gst-read/types";
-import { keyLabel, sumBooks, type BookMonth, type BooksYear, type Comparison, type PeriodRates, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
+import { activeBookAdds, BOOK_ADD_GROUPS, BOOK_ADD_HEADS, BOOK_ADD_LABELS, bookAddsOf, keyLabel, sumBooks, type BookAdd, type BookAddGroup, type BookMonth, type BooksYear, type Comparison, type PeriodRates, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import { YEAR_KEY } from "@/lib/gstr9-detail";
 import { NO_TAX_KEYS, rateKey, rateLabel, ROUND_OFF, sortRateKeys, TAX_RATES, type RateCell, type RateTable } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
@@ -197,9 +198,28 @@ export function BooksTab({
                 </tr>
               );
             })}
-            {!yearly && (
+            {activeBookAdds(state).length > 0 && (
+              <tr className="border-b bg-sky-50/60 text-sky-900 dark:bg-sky-950/30 dark:text-sky-200">
+                <td className="sticky left-0 z-10 whitespace-nowrap bg-inherit px-2 py-1 font-medium" title="Figures added to the books separately, with their reasons: see below">
+                  Added separately
+                </td>
+                {GROUPS.map((g) => {
+                  const a = bookAddsOf(state, [g.key as BookAddGroup]);
+                  return g.heads.map((h, i) => (
+                    <td key={`${g.key}-${h}`} className={cn("px-2 py-1 text-right tabular-nums", i === 0 && "border-l")}>
+                      {a && a.h[h] ? money(a.h[h]) : ""}
+                    </td>
+                  ));
+                })}
+                <td className="border-l px-2 py-1 text-right tabular-nums">{(() => {
+                  const a = bookAddsOf(state, ["exempt"]);
+                  return a && a.h.taxable ? money(a.h.taxable) : "";
+                })()}</td>
+              </tr>
+            )}
+            {(!yearly || activeBookAdds(state).length > 0) && (
               <tr className="bg-muted/40 font-semibold">
-                <td className="sticky left-0 z-10 bg-muted px-2 py-1">Total</td>
+                <td className="sticky left-0 z-10 bg-muted px-2 py-1">{activeBookAdds(state).length ? "Total with the additions" : "Total"}</td>
                 {GROUPS.map((g) =>
                   g.heads.map((h, i) => (
                     <td key={`${g.key}-${h}`} className={cn("px-2 py-1 text-right tabular-nums", i === 0 && "border-l")}>
@@ -214,7 +234,129 @@ export function BooksTab({
         </table>
       </div>
 
+      <BookAdditions state={state} onChange={onChange} rows={rows} readOnly={readOnly} userName={userName} />
+
       <BooksByRate state={state} onChange={onChange} rates={rates} periods={periods} readOnly={readOnly} hasDetail={hasDetail} />
+    </div>
+  );
+}
+
+// ── Figures added to the books separately, each with its reason ──
+
+function BookAdditions({ state, onChange, rows, readOnly, userName }: { state: WorkingState; onChange: (next: WorkingState) => void; rows: WorkPeriod[]; readOnly: boolean; userName: string }) {
+  const [picked, setKey] = useState(rows[0]?.key ?? "");
+  // The period picked, or the first one when the books are now typed the other way
+  const key = rows.some((r) => r.key === picked) ? picked : (rows[0]?.key ?? "");
+  const [group, setGroup] = useState<BookAddGroup>("sales");
+  const [h, setH] = useState<Heads>({ ...ZERO });
+  const [reason, setReason] = useState("");
+  const all = state.bookAdds ?? [];
+  const active = new Set(activeBookAdds(state).map((a) => a.id));
+  const periodText = (k: string) => keyLabel(k, rows);
+  const heads = BOOK_ADD_HEADS[group];
+  const filled = heads.some((x) => Math.abs(h[x]) >= 0.01);
+  const add = () => {
+    if (!filled || reason.trim().length < 3 || !rows.some((r) => r.key === key)) return;
+    const clean: Heads = { ...ZERO };
+    for (const x of heads) clean[x] = h[x];
+    const a: BookAdd = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, key, group, h: clean, reason: reason.trim(), by: userName, at: new Date().toISOString() };
+    onChange({ ...state, bookAdds: [...all, a] });
+    setH({ ...ZERO });
+    setReason("");
+  };
+  const remove = (a: BookAdd) => {
+    if (!confirm(`Take out ${BOOK_ADD_LABELS[a.group]} added for ${periodText(a.key)} (${a.reason})?`)) return;
+    onChange({ ...state, bookAdds: all.filter((x) => x.id !== a.id) });
+  };
+
+  return (
+    <div className="overflow-x-auto rounded-md border">
+      <div className="border-b bg-muted/50 px-3 py-2">
+        <div className="text-sm font-semibold">Added to the books separately</div>
+        <div className="text-xs text-muted-foreground">
+          A figure the books have beyond what is typed above or taken from the returns (a sale or credit note entered later, an expense&apos;s ITC, RCM not in the return…). Each is added on top of its period&apos;s books, kept as its own line with the reason, and shown in the differences, the GSTR 9 summary and the Excel (sheet &quot;Added to books&quot;). Use a minus figure to reduce.
+        </div>
+      </div>
+      {all.length > 0 && (
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b text-muted-foreground">
+              <th className="px-2 py-1 text-left font-medium">Period</th>
+              <th className="px-2 py-1 text-left font-medium">Line</th>
+              {HEADS.map((x) => (
+                <th key={x} className="px-2 py-1 text-right font-medium">
+                  {HEAD_LABEL[x]}
+                </th>
+              ))}
+              <th className="px-2 py-1 text-left font-medium">Why added separately</th>
+              <th className="px-2 py-1 text-left font-medium">By</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {all.map((a) => (
+              <tr key={a.id} className={cn("border-b align-top", !active.has(a.id) && "text-muted-foreground line-through")} title={active.has(a.id) ? undefined : "Not counted: the books are now typed the other way (month by month / for the year)"}>
+                <td className="whitespace-nowrap px-2 py-0.5">{a.key === YEAR_KEY ? "The year" : periodText(a.key)}</td>
+                <td className="whitespace-nowrap px-2 py-0.5">{BOOK_ADD_LABELS[a.group]}</td>
+                {HEADS.map((x) => (
+                  <td key={x} className="px-2 py-0.5 text-right tabular-nums">
+                    {BOOK_ADD_HEADS[a.group].includes(x) ? money(a.h[x]) : ""}
+                  </td>
+                ))}
+                <td className="max-w-[22rem] whitespace-pre-wrap px-2 py-0.5">{a.reason}</td>
+                <td className="whitespace-nowrap px-2 py-0.5 text-muted-foreground">
+                  {a.by} · {new Date(a.at).toLocaleDateString("en-IN")}
+                </td>
+                <td className="px-2 py-0.5 text-right">
+                  {!readOnly && (
+                    <button className="text-red-700 hover:underline dark:text-red-400" onClick={() => remove(a)} title="Take it out">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {!all.length && <p className="px-3 py-2 text-xs text-muted-foreground">Nothing added.</p>}
+      {!readOnly && (
+        <div className="flex flex-wrap items-end gap-2 border-t px-3 py-2 text-xs">
+          <label className="space-y-0.5">
+            <div className="text-muted-foreground">Period</div>
+            <select value={key} onChange={(e) => setKey(e.target.value)} className="h-8 rounded border border-input bg-background px-1">
+              {rows.map((r) => (
+                <option key={r.key} value={r.key}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-0.5">
+            <div className="text-muted-foreground">Line</div>
+            <select value={group} onChange={(e) => setGroup(e.target.value as BookAddGroup)} className="h-8 rounded border border-input bg-background px-1">
+              {BOOK_ADD_GROUPS.map((g) => (
+                <option key={g} value={g}>
+                  {BOOK_ADD_LABELS[g]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {heads.map((x) => (
+            <label key={x} className="w-28 space-y-0.5">
+              <div className="text-muted-foreground">{HEAD_LABEL[x]}</div>
+              <AmountInput value={h[x] || null} onCommit={(n) => setH((was) => ({ ...was, [x]: n ?? 0 }))} />
+            </label>
+          ))}
+          <label className="min-w-[16rem] flex-1 space-y-0.5">
+            <div className="text-muted-foreground">Why it is added separately (required)</div>
+            <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="e.g. Sale bill 145 of 28-03 entered in the books after GSTR-1 was filed" className="h-8 w-full rounded border border-input bg-background px-2" />
+          </label>
+          <Button size="sm" onClick={add} disabled={!filled || reason.trim().length < 3} title={!filled ? "Type the figure" : reason.trim().length < 3 ? "Give the reason" : undefined}>
+            <Plus className="mr-1 h-3.5 w-3.5" /> Add to the books
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

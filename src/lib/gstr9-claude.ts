@@ -185,6 +185,8 @@ export interface ReviewRequestInput {
   periods: { label: string; quarterly: boolean; rows: Record<string, Heads | undefined>; issues: string[] }[];
   books: { period: string; book: unknown }[];
   booksSource: unknown;
+  // Figures added to the books by hand, each with its reason
+  booksAddedByHand?: unknown;
   rates: RateRow[];
   hsn: Hsn17Line[];
   gstr9: { code: string; label: string; value: Values; fromReturns: Values; changedByStaff: string[]; note?: string }[];

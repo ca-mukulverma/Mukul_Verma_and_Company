@@ -2,7 +2,7 @@ import type { Heads } from "@/lib/gst-read/types";
 import { monthLabel, type PeriodResult, type RowKey } from "@/lib/gst-read/working";
 import type { Column, SheetData } from "@/lib/gst-excel";
 import { fyLabel } from "@/lib/gstr9";
-import { COL_LABELS, GSTR9_TABLES, type BaseSection, type BookMonth, type Check, type Comparison, type RowResult, type WorkingState } from "@/lib/gstr9-working";
+import { activeBookAdds, BOOK_ADD_LABELS, COL_LABELS, GSTR9_TABLES, keyLabel, withBookAdds, workPeriods, type BaseSection, type BookMonth, type Check, type Comparison, type RowResult, type WorkingState } from "@/lib/gstr9-working";
 import type { Hsn17Line, RateRow } from "@/lib/gstr9-detail";
 import { rateLabel } from "@/lib/gstr9-rates";
 
@@ -64,7 +64,9 @@ export interface Gstr9ExcelInput {
 }
 
 export function gstr9Sheets(input: Gstr9ExcelInput): SheetData[] {
-  const { periods, state, values } = input;
+  const { periods, values } = input;
+  // The books with the figures added by hand in
+  const state = withBookAdds(input.state);
 
   const summary: SheetData = {
     name: "Summary",
@@ -113,6 +115,17 @@ export function gstr9Sheets(input: Gstr9ExcelInput): SheetData[] {
       return rows;
     }),
   };
+
+  // The figures added to the books by hand, each with its reason
+  const adds = activeBookAdds(state);
+  const wp = workPeriods(periods);
+  const added: SheetData | null = adds.length
+    ? {
+        name: "Added to books",
+        columns: [{ header: "Period", key: "period" }, { header: "Line", key: "line" }, ...HEAD_COLS, { header: "Why added separately", key: "reason" }, { header: "Added by", key: "by" }],
+        rows: adds.map((a) => ({ period: keyLabel(a.key, wp), line: BOOK_ADD_LABELS[a.group], ...headCells(a.h), reason: a.reason, by: `${a.by}, ${a.at.slice(0, 10)}` })),
+      }
+    : null;
 
   // Differences: each comparison, per period
   const differences: SheetData = {
@@ -193,7 +206,7 @@ export function gstr9Sheets(input: Gstr9ExcelInput): SheetData[] {
       }
     : null;
 
-  return [summary, ...(base ? [base] : []), gstr9, returns, books, differences, ...(rateSheet ? [rateSheet] : []), ...(hsnSheet ? [hsnSheet] : [])];
+  return [summary, ...(base ? [base] : []), gstr9, returns, books, ...(added ? [added] : []), differences, ...(rateSheet ? [rateSheet] : []), ...(hsnSheet ? [hsnSheet] : [])];
 }
 
 export const gstr9ExcelName = (name: string, gstin: string, fy: number) => `GSTR-9 ${fyLabel(fy)} ${name} ${gstin}.xlsx`;

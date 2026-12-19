@@ -22,7 +22,7 @@ import { ChecksList, TablesTab } from "@/components/gstr9/tables-tab";
 import { STAGE_STYLE } from "@/components/gstr9/stage";
 import { monthLabel } from "@/lib/gst-read/working";
 import { R9C_LABELS, STAGE_LABELS, fyLabel, fyText } from "@/lib/gstr9";
-import { ALL_ROWS, amendSplit, baseWorking, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
+import { ALL_ROWS, withBookAdds, amendSplit, baseWorking, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { addHeads, subHeads, ZERO, type Heads } from "@/lib/gst-read/types";
 import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
@@ -419,7 +419,8 @@ function JobPage() {
     return reviewRequest({
       client: { name: job.name, gstin: job.gstin, fy: fyText(job.financialYear), regular: job.regular, gstr9c: R9C_LABELS[job.gstr9cMode], aato: job.prevYearAato ?? null, turnover: job.panTurnover ?? null },
       periods: job.periods.map((p, i) => ({ label: periods[i]?.label ?? p.start, quarterly: p.quarterly, rows: p.rows, issues: p.issues.map((x) => x.text) })),
-      books: state.booksMode === "yearly" ? [{ period: "year", book: state.booksYear }] : periods.map((p) => ({ period: p.label, book: sumBooks(p.months.map((m) => state.books[m])) ?? null })),
+      books: state.booksMode === "yearly" ? [{ period: "year", book: withBookAdds(state).booksYear }] : periods.map((p) => ({ period: p.label, book: sumBooks(p.months.map((m) => withBookAdds(state).books[m])) ?? null })),
+      booksAddedByHand: (state.bookAdds ?? []).map((a) => ({ period: a.key, line: a.group, amounts: a.h, reason: a.reason, by: a.by })),
       booksSource: state.booksSource ?? "typed",
       rates: rateRowsNow,
       hsn: state.hsn ?? detail?.gstr1.hsn ?? [],

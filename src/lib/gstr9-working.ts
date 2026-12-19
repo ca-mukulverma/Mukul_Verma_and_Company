@@ -59,6 +59,42 @@ export interface BookMonth {
   itcReversed?: Heads;
 }
 
+// A figure added to the books by hand, apart from what was typed or taken
+// from the returns (a sale left out of the books, an expense's ITC booked
+// late…), with the reason it is added. Kept as its own line so the books
+// working shows it and why; added on top of the period's books (key: the
+// period's first month, or "year" for books typed for the year)
+export const BOOK_ADD_GROUPS = ["sales", "notes", "exempt", "itc", "itcReversed", "rcmOut", "rcmIn"] as const;
+export type BookAddGroup = (typeof BOOK_ADD_GROUPS)[number];
+export const BOOK_ADD_LABELS: Record<BookAddGroup, string> = {
+  sales: "Sales",
+  notes: "Credit notes less debit notes",
+  exempt: "Exempt / nil / non-GST",
+  itc: "ITC (other than RCM)",
+  itcReversed: "ITC reversed by journal",
+  rcmOut: "RCM output (liability)",
+  rcmIn: "RCM input (ITC on RCM)",
+};
+// The heads each group has: taxable value only, tax only, or both
+export const BOOK_ADD_HEADS: Record<BookAddGroup, (keyof Heads)[]> = {
+  sales: ["taxable", "igst", "cgst", "sgst", "cess"],
+  notes: ["taxable", "igst", "cgst", "sgst", "cess"],
+  exempt: ["taxable"],
+  itc: ["igst", "cgst", "sgst", "cess"],
+  itcReversed: ["igst", "cgst", "sgst", "cess"],
+  rcmOut: ["taxable", "igst", "cgst", "sgst", "cess"],
+  rcmIn: ["igst", "cgst", "sgst", "cess"],
+};
+export interface BookAdd {
+  id: string;
+  key: string;
+  group: BookAddGroup;
+  h: Heads;
+  reason: string;
+  by: string;
+  at: string;
+}
+
 export const COLS = ["taxable", "central", "state", "integrated", "cess", "payable", "cash", "itc", "itcCentral", "itcState", "itcIntegrated", "itcCess", "paid", "interest", "penalty", "fee"] as const;
 export type Col = (typeof COLS)[number];
 export type Values = Partial<Record<Col, number>>;
@@ -179,6 +215,49 @@ export interface WorkingState {
   hsnClaude?: { at: string; by: string; notes?: string } | null;
   // Claude's review of the whole working: the points to act on
   claudeReview?: { at: string; by: string; summary?: string; points: ReviewPoint[] } | null;
+  // Figures added to the books by hand, each with its reason (BookAdd)
+  bookAdds?: BookAdd[];
+  // Set on the copy withBookAdds makes (never saved): the additions are in
+  // books / booksYear already
+  addsIn?: boolean;
+}
+
+// The additions that count: those of the way the books are typed (for the
+// year, or by period)
+export const activeBookAdds = (state: WorkingState): BookAdd[] => (state.bookAdds ?? []).filter((a) => (state.booksMode === "yearly" ? a.key === YEAR_KEY : a.key !== YEAR_KEY));
+
+function addToBook(b: BookMonth | undefined, a: BookAdd): BookMonth {
+  const out: BookMonth = { ...(b ?? {}) };
+  if (a.group === "exempt") out.exempt = round2((out.exempt ?? 0) + a.h.taxable);
+  else out[a.group] = addHeads(out[a.group], a.h);
+  return out;
+}
+
+// The books with the additions in: what every working, comparison and
+// export uses (the Books tab edits the books without them)
+export function withBookAdds(state: WorkingState): WorkingState {
+  if (state.addsIn) return state;
+  const adds = activeBookAdds(state);
+  if (!adds.length) return { ...state, addsIn: true };
+  const books = { ...state.books };
+  let booksYear = state.booksYear;
+  for (const a of adds) {
+    if (a.key === YEAR_KEY) booksYear = addToBook(booksYear, a);
+    else books[a.key] = addToBook(books[a.key], a);
+  }
+  return { ...state, books, booksYear, addsIn: true };
+}
+
+// The additions of some groups added up (null: none)
+export function bookAddsOf(state: WorkingState, groups: BookAddGroup[], sign: Partial<Record<BookAddGroup, 1 | -1>> = {}): { h: Heads; reasons: string[] } | null {
+  const list = activeBookAdds(state).filter((a) => groups.includes(a.group));
+  if (!list.length) return null;
+  let h: Heads = { ...ZERO };
+  for (const a of list) {
+    const x = a.group === "exempt" ? { ...ZERO, taxable: a.h.taxable } : a.h;
+    h = (sign[a.group] ?? 1) === 1 ? addHeads(h, x) : subHeads(h, x);
+  }
+  return { h, reasons: list.map((a) => a.reason) };
 }
 
 export interface VoucherReview {
@@ -282,6 +361,7 @@ export function readState(raw: unknown): WorkingState {
     booksHsn: Array.isArray(s.booksHsn) ? s.booksHsn : null,
     hsnClaude: s.hsnClaude ?? null,
     claudeReview: s.claudeReview ?? null,
+    bookAdds: Array.isArray(s.bookAdds) ? s.bookAdds : [],
   };
 }
 
@@ -1090,7 +1170,8 @@ export function booksFromReturns(periods: PeriodResult[], earlier: Record<string
   return out;
 }
 
-export function booksYear(state: WorkingState, months: string[]): BooksYear {
+export function booksYear(raw: WorkingState, months: string[]): BooksYear {
+  const state = withBookAdds(raw);
   let count = 0;
   const total = { sales: { ...ZERO }, notes: { ...ZERO }, exempt: 0, itc: { ...ZERO }, rcmOut: { ...ZERO }, rcmIn: { ...ZERO }, itcReversed: { ...ZERO } };
   const yearly = state.booksMode === "yearly";
@@ -1153,7 +1234,8 @@ function diffLine(key: string, label: string, a: CompareLine | (Heads | null)[],
 // earlier: earlier years' invoices amended in the year's GSTR-1, by period
 // (amendSplit): in GSTR-1 and 3B but not in the year's books, so taken out
 // of both before they are compared with the books
-export function comparisons(periods: PeriodResult[], state: WorkingState, earlier: Record<string, Heads> = {}): Comparison[] {
+export function comparisons(periods: PeriodResult[], raw: WorkingState, earlier: Record<string, Heads> = {}): Comparison[] {
+  const state = withBookAdds(raw);
   const yearly = state.booksMode === "yearly";
   const yb = state.booksYear;
   const yearOf = (pick: (b: BookMonth | undefined) => Heads | null) => (yearly ? pick(yb) : undefined);
@@ -1239,7 +1321,8 @@ export interface PeriodRates {
   ratesDontAdd: number | null;
 }
 
-export function periodRates(state: WorkingState, periods: WorkPeriod[], detail: JobDetail | null): PeriodRates[] {
+export function periodRates(raw: WorkingState, periods: WorkPeriod[], detail: JobDetail | null): PeriodRates[] {
+  const state = withBookAdds(raw);
   const yearly = state.booksMode === "yearly";
   const all = periods.flatMap((p) => p.months);
   const list = yearly ? [{ key: YEAR_KEY, months: all }] : periods;
@@ -1400,6 +1483,13 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
     return l;
   };
   const L = (key: string) => `line:${key}`;
+  // The figures added to the books by hand, shown under the books' line
+  // with their reasons (already in the books' figure above)
+  const addLine = (key: string, groups: BookAddGroup[], sign: Partial<Record<BookAddGroup, 1 | -1>> = {}) => {
+    const a = hasBooks ? bookAddsOf(state, groups, sign) : null;
+    if (!a) return [];
+    return [line(key, `of which added to the books separately: ${a.reasons.join("; ")}`, [[src(`add:${key}`, "Added to the books separately", a.h, { kind: "value" }), 1]])];
+  };
 
   // Output
   const out = [
@@ -1416,6 +1506,7 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
     line("oNext", "Add: this year's supplies declared in next year's returns (tables 10 – 11)", [[r9("10", "GSTR-9 table 10"), 1], [r9("11", "GSTR-9 table 11"), -1]]),
     line("oAdj", "Turnover of the year as per the returns", [[L("o1"), 1], ...(earlierAmend ? ([[L("oPrevAmend"), -1]] as [string, 1 | -1][]) : []), [L("oPrev"), -1], [L("oNext"), 1]], { strong: true }),
     line("oBooks", "Turnover as per the books (sales – notes + exempt)", [[bSales, 1], [bNotes, -1], [bExempt, 1]], { strong: true, books: true }),
+    ...addLine("oBooksAdd", ["sales", "notes", "exempt"], { notes: -1 }),
     line("oDiff", "Difference returns – books", [[L("oAdj"), 1], [L("oBooks"), -1]], { difference: true, books: true }),
     line("o9", "Total turnover as per GSTR-9 (5N + 10 – 11)", [[r9("4N", "GSTR-9 4N"), 1], [r9("5M", "GSTR-9 5M"), 1], [r9("4G", "GSTR-9 4G"), -1], [r9("4G1", "GSTR-9 4G1"), -1], [L("oNext"), 1]]),
     line("o9Diff", "Difference GSTR-9 – books", [[L("o9"), 1], [L("oBooks"), -1]], { difference: true, books: true }),
@@ -1435,6 +1526,7 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
     line("i13", "Add: this year's ITC taken in next year's GSTR-3B (8C / 13)", [[r13, 1]]),
     line("iAdj", "ITC of the year other than RCM as per the returns", [[L("iNet"), 1], [L("iRcm"), -1], [L("i6a1"), -1], [L("i12"), -1], [L("i13"), 1], [L("iPrev12"), 1]], { strong: true }),
     line("iBooks", "ITC other than RCM as per the books (net of reversals)", [[bItc, 1]], { strong: true, books: true }),
+    ...addLine("iBooksAdd", ["itc"]),
     line("iBooksRev", "of which ITC reversed in the books by journal", [[bItcRev, 1]], { books: true }),
     line("iDiff", "Difference returns – books", [[L("iAdj"), 1], [L("iBooks"), -1]], { difference: true, books: true }),
     line("i6bIp", "GSTR-9 6B: inputs", [[r9("6B-IP", "GSTR-9 6B inputs"), 1]]),
@@ -1453,6 +1545,7 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
     line("r3b", "RCM liability as per GSTR-3B 3.1(d)", [[rcm3b, 1]], { strong: true }),
     line("r4g", "RCM liability as per GSTR-9 (4G)", [[r9("4G", "GSTR-9 4G"), 1]]),
     line("rBooks", "RCM liability as per the books", [[bRcm, 1]], { strong: true, books: true }),
+    ...addLine("rBooksAdd", ["rcmOut"]),
     line("rDiff", "Difference GSTR-3B – books", [[L("r3b"), 1], [L("rBooks"), -1]], { difference: true, books: true }),
     line("r4gDiff", "Difference GSTR-9 4G – books", [[L("r4g"), 1], [L("rBooks"), -1]], { difference: true, books: true }),
   ];
@@ -1460,6 +1553,7 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
     line("ri3b", "ITC on RCM as per GSTR-3B 4A(2) + 4A(3)", [[rcmIn3b, 1]], { strong: true }),
     line("rItc", "ITC on RCM as per GSTR-9 (6C + 6D + 6F)", [[r9("6C", "GSTR-9 6C"), 1], [r9("6D", "GSTR-9 6D"), 1], [r9("6F", "GSTR-9 6F"), 1]]),
     line("riBooks", "ITC on RCM as per the books", [[bRcmIn, 1]], { strong: true, books: true }),
+    ...addLine("riBooksAdd", ["rcmIn"]),
     line("riDiff", "Difference GSTR-3B – books", [[L("ri3b"), 1], [L("riBooks"), -1]], { difference: true, books: true }),
     line("ri9Diff", "Difference GSTR-9 (6C + 6D + 6F) – books", [[L("rItc"), 1], [L("riBooks"), -1]], { difference: true, books: true }),
     line("riGap", "RCM tax paid (4G) – ITC on RCM (6C + 6D + 6F)", [[L("r4g"), 1], [L("rItc"), -1]], { difference: true }),
