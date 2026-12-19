@@ -283,7 +283,7 @@ export async function buildComplianceHistoryExport(ids: string[] | null, downloa
       nil: item.isNil === null ? "" : item.isNil ? "Yes" : "No",
       taxPayable: amount(item.taxPayable),
       fee: amount(item.fee),
-      filedBy: item.completedBy?.name ?? "",
+      filedBy: item.notByUs ? `Not by us: ${item.notByUsNote ?? ""}` : item.completedBy?.name ?? "",
       past: item.historical ? "Yes" : "",
     });
   }

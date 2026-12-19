@@ -49,7 +49,8 @@ export const OWN_NAME_DOC_KINDS = ["GSTR1A_PDF", "GSTR1A_JSON", "GSTR2B_JSON"];
 
 // Same colours as the old Excel sheet: grey pending, yellow data received,
 // blue filed (files or steps pending), green completed, red overdue
-export function statusClasses(item: Pick<SheetItem, "status" | "overdue">) {
+export function statusClasses(item: Pick<SheetItem, "status" | "overdue"> & { notByUs?: boolean }) {
+  if (item.notByUs) return "bg-violet-100 text-violet-900 border-violet-300 dark:bg-violet-950/50 dark:text-violet-200 dark:border-violet-900";
   if (item.overdue) return "bg-red-100 text-red-900 border-red-300 dark:bg-red-950/50 dark:text-red-200 dark:border-red-900";
   switch (item.status) {
     case "data_received":
@@ -68,6 +69,7 @@ export function statusClasses(item: Pick<SheetItem, "status" | "overdue">) {
 // Short text for a cell
 export function cellText(item: SheetItem) {
   if (item.status === "filed") return item.missing.length ? "Filed · files pending" : "Filed";
+  if (item.notByUs) return "Not by us";
   if (item.status === "completed") return item.kind === "TDS_PAYMENT" ? (item.noTds ? "No TDS" : "Paid") : "Completed";
   if (item.overdue) return `Overdue (${shortDate(item.dueDate)})`;
   return STATUS_LABELS[item.status];

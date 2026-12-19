@@ -1022,6 +1022,10 @@ model ComplianceItem {
   status          ComplianceStatus    @default(pending)
   // Entered for a period before tracking started: no reminders, no bill
   historical      Boolean             @default(false)
+  // Filed by the client (or someone else), not by us: closed without a bill,
+  // with the staff's remark; its files and figures are still kept
+  notByUs         Boolean             @default(false)
+  notByUsNote     String?             @db.VarChar(500)
   dataReceivedAt  DateTime?
   filedAt         DateTime?           @db.Date
   arn             String?             @db.VarChar(50) // ARN, token or acknowledgement number

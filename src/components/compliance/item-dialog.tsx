@@ -216,6 +216,7 @@ export function ItemDialog({ item, client, isManager, onClose, onChange }: Props
               {STATUS_LABELS[item.status]}
             </span>
             {item.historical && <span className="rounded border px-2 py-0.5 text-xs">Past period</span>}
+            {item.notByUs && <span className="rounded border border-violet-300 bg-violet-50 px-2 py-0.5 text-xs text-violet-900 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-200">Not filed by us</span>}
           </DialogTitle>
           <DialogDescription>
             {client.name}
@@ -237,6 +238,24 @@ export function ItemDialog({ item, client, isManager, onClose, onChange }: Props
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
               {item.warning}. You can still file it; the warning is kept in the history.
+            </span>
+          </p>
+        )}
+        {item.previousNotByUs.length > 0 && (
+          <p className="flex items-start gap-2 rounded-md border border-violet-300 bg-violet-50 p-2 text-sm text-violet-900 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              Not filed by us last period:{" "}
+              {item.previousNotByUs.map((p, i) => (
+                <span key={i}>
+                  {i > 0 ? "; " : ""}
+                  <b>
+                    {p.work} {p.period}
+                  </b>
+                  {p.note ? ` (${p.note})` : ""}
+                </span>
+              ))}
+              . Check those returns before filing this one.
             </span>
           </p>
         )}
@@ -317,7 +336,11 @@ export function ItemDialog({ item, client, isManager, onClose, onChange }: Props
             <Gstr1A item={item} client={client} disabled={readOnly} busy={busy} run={run} onChange={onChange} />
           )}
 
-          {item.status === "completed" && item.kind !== "TDS_PAYMENT" && !readOnly && (
+          {item.kind !== "TDS_PAYMENT" && item.status !== "not_required" && (!readOnly || item.notByUs) && (
+            <NotByUs item={item} disabled={readOnly} busy={busy} run={run} />
+          )}
+
+          {item.status === "completed" && !item.notByUs && item.kind !== "TDS_PAYMENT" && !readOnly && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
               <span>
                 Completed{item.billStatus ? ` · bill ${item.billStatus === "draft" ? "waiting for the billing manager" : "in billing"}` : ""}.
@@ -388,6 +411,78 @@ export function ItemDialog({ item, client, isManager, onClose, onChange }: Props
 }
 
 type Run = (key: string, body: Record<string, unknown>, success?: string) => Promise<boolean>;
+
+// Filed by the client (or someone else), not by us: the period is closed with
+// a remark and no bill; its files can still be added and their figures used
+function NotByUs({ item, disabled, busy, run }: { item: SheetItem; disabled: boolean; busy: string | null; run: Run }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [filedAt, setFiledAt] = useState(item.filedAt ?? "");
+  const [arn, setArn] = useState(item.arn ?? "");
+  const billed = !!item.billStatus && item.billStatus !== "draft";
+
+  if (item.notByUs) {
+    return (
+      <div className="flex flex-wrap items-start justify-between gap-2 rounded-md border border-violet-300 bg-violet-50 p-3 text-sm text-violet-900 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-200">
+        <span>
+          <b>Not filed by us</b>: {item.notByUsNote}. Closed without a bill; its files can still be added and their figures are used.
+        </span>
+        {!disabled && (
+          <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => confirm("Undo \"not filed by us\"? The period goes back to filed (and to billing when completed) or open.") && run("not_by_us_undo", { action: "not_by_us_undo" }, "Undone")}>
+            <Undo2 className="mr-1 h-4 w-4" /> Undo
+          </Button>
+        )}
+      </div>
+    );
+  }
+  if (!open) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed p-3 text-sm">
+        <span className="text-muted-foreground">Filed by the client or someone else, not by us? Close it with a remark and no bill.</span>
+        <Button variant="outline" size="sm" disabled={disabled || billed} title={billed ? "Its bill is already in billing" : undefined} onClick={() => setOpen(true)}>
+          Not filed by us
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <Section title="Not filed by us">
+      <div className="space-y-2 text-sm">
+        <p className="text-muted-foreground">
+          The period is closed without a bill{item.billStatus === "draft" ? " (its draft bill is removed)" : ""}, with no reminders. Its return files can still be uploaded and their figures go into the GST working and GSTR-9.
+        </p>
+        <div className="space-y-1">
+          <Label>Remark (who filed it and why)</Label>
+          <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="e.g. Filed by the client's accountant; we file from November" autoFocus />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <div className="space-y-1">
+            <Label>Filed on (if known)</Label>
+            <Input type="date" value={filedAt} max={todayKey()} onChange={(e) => setFiledAt(e.target.value)} />
+          </div>
+          <div className="min-w-48 flex-1 space-y-1">
+            <Label>ARN (if known)</Label>
+            <Input value={arn} onChange={(e) => setArn(e.target.value)} maxLength={50} />
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            disabled={disabled || busy !== null || note.trim().length < 3}
+            onClick={async () => {
+              if (await run("not_by_us", { action: "not_by_us", note: note.trim(), filedAt: filedAt || null, arn: arn.trim() || null }, "Marked not filed by us")) setOpen(false);
+            }}
+          >
+            {busy === "not_by_us" ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Check className="mr-1 h-4 w-4" />} Mark not filed by us
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    </Section>
+  );
+}
 
 function DataReceived({ item, disabled, onChange }: { item: SheetItem; disabled: boolean; onChange: (i: SheetItem) => void }) {
   const [saving, setSaving] = useState(false);
@@ -1006,7 +1101,7 @@ function Files({ item, client, disabled, onChange }: { item: SheetItem; client: 
           </Button>
         </div>
       )}
-      {(item.status !== "completed" || item.historical) && <FileButtons item={item} client={client} kinds={kinds} disabled={disabled} onChange={onChange} />}
+      {(item.status !== "completed" || item.historical || item.notByUs) && <FileButtons item={item} client={client} kinds={kinds} disabled={disabled} onChange={onChange} />}
     </Section>
   );
 }

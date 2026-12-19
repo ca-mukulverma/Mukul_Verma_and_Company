@@ -11,6 +11,8 @@ export const EVENT_LABELS: Record<string, string> = {
   completed: "Completed",
   sent_to_billing: "Sent to billing",
   reopened: "Reopened",
+  not_by_us: "Marked not filed by us",
+  not_by_us_undone: "Not filed by us undone",
   tax_payable: "Tax payable",
   figures_updated: "Figures changed",
   gstr1a_filed: "GSTR-1A filed",

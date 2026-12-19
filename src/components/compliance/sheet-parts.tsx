@@ -18,7 +18,7 @@ export function ItemCell({ item, onOpen, compact }: { item: SheetItem | null; on
     <button
       type="button"
       onClick={() => onOpen(item)}
-      title={item.lockReason ? `Locked: ${item.lockReason}` : `${item.workTypeName} ${item.period}: click to update`}
+      title={item.lockReason ? `Locked: ${item.lockReason}` : item.notByUs ? `Not filed by us: ${item.notByUsNote ?? ""}` : `${item.workTypeName} ${item.period}: click to update`}
       className={cn(
         "flex w-full min-w-[7.5rem] items-center gap-1 rounded border px-2 py-1 text-left text-xs font-medium hover:ring-2 hover:ring-primary/40 focus:outline-none focus:ring-2 focus:ring-primary",
         statusClasses(item),

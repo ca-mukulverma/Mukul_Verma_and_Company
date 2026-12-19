@@ -277,6 +277,22 @@ a return is filed, its window compares the filed figures with the workings.
 **Training** sessions run the same tools on practice periods. See
 [GST_CHAIN.md](GST_CHAIN.md).
 
+## Not filed by us
+
+A return the client (or someone else) filed, not the firm, e.g. October filed
+by the client and November by us. In the period's window, **Not filed by us**
+asks for a short remark (who filed it and why) and, when known, the filing
+date and ARN. The period is then closed: completed, no bill (a draft bill
+made for it is removed; one already in billing must be marked not billable
+first), no reminders, no sign-off. The sheet shows it as **Not by us** (the
+remark on hover) and the client's export puts the remark under *Filed by*.
+Its return files can still be uploaded, and their figures go into the GST
+working, the reconciliation and GSTR-9 as any other period's. **Undo** sets
+it back to filed (completed and billed as usual) or open.
+
+The next period's GSTR-1 / GSTR-3B (or TDS) window shows the periods just
+before it that we didn't file, with their remarks, so whoever files it knows.
+
 ## GSTR-1A
 
 Upload the GSTR-1A PDF (Upload documents, or the GSTR-1 item's window): it marks

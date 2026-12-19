@@ -613,7 +613,8 @@ export async function completeIfReady(itemId: string, userId: string): Promise<b
 
   const wt = item.workType;
   const label = periodLabel(item.frequency, item.periodStart);
-  const billing = wt.billable && !item.historical && !item.billId;
+  // A return the client filed (not by us) is never billed
+  const billing = wt.billable && !item.historical && !item.notByUs && !item.billId;
   const fee = billing ? await suggestedFee(item) : null;
   const type = billing ? await defaultBillType(wt.company, item.clientId) : null;
 
