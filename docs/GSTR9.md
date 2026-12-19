@@ -230,7 +230,8 @@ the Rate-wise tab.
 **Take the books from the returns** (Books tab): where the books match the
 returns, one click fills them (every period, or the year's total when typed
 for the year): sales, notes and exempt from GSTR-1 + 1A (earlier years'
-amendments left out), ITC (4A less 4B), ITC reversed (4B) and RCM (3.1(d))
+amendments left out), ITC other than RCM (4A less 4B), ITC reversed (4B),
+RCM output (3.1(d), taxable value and tax) and RCM input (4A(2) + 4A(3))
 from GSTR-3B. The books typed before are replaced (asked first); the books
 are marked as taken from the returns.
 
@@ -320,8 +321,16 @@ input and the final summary.
 - **DIFF. SALES & CDNR SEPARATE**: GSTR-1 (+1A) vs books, sales and CDNR.
 - **DIFFERENCE SALES total**: GSTR-1 vs 3B (with amendments), GSTR-1 vs books,
   GSTR-3B vs books.
-- **DIFFERENCE ITC**: GSTR-3B vs books (ITC and RCM), with previous year's ITC
-  taken this year and this year's ITC taken next year, to the net difference.
+- **DIFFERENCE ITC**: GSTR-3B vs books (ITC other than RCM), with previous
+  year's ITC taken this year and this year's ITC taken next year, to the net
+  difference.
+- **RCM, output and input apart, everywhere** (returns, books, differences,
+  GSTR 9 summary, Excel): *RCM output* is the liability on reverse charge,
+  with its **taxable value** (GSTR-3B 3.1(d), GSTR-9 4G, the books' RCM
+  payable); *RCM input* is the ITC taken on it, tax only (GSTR-3B 4A(2) +
+  4A(3), GSTR-9 6C + 6D + 6F, the books' input tax debited in the RCM
+  entry). RCM input is kept out of the ITC other than RCM. Books saved before
+  the split keep their RCM as RCM output.
 - **GSTR 9 BASE WORKING**: adjusted output and input (3B ± previous-year
   adjustments) vs books; the input part also shows 6B by inputs, capital
   goods and input services, their total (= 8B) and the difference 6B – books.
@@ -419,7 +428,8 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    such a ledger one way only is corrected on reading (with a warning); and a
    saved mapping like that is shown in red on the Books from Tally tab and in
    the mapping, with a one-click fix, and asked about before filling.
-3. **Worked out**: month by month (sales, notes, exempt, ITC, RCM), by rate,
+3. **Worked out**: month by month (sales, notes, exempt, ITC, RCM output,
+   RCM input), by rate,
    ITC by type (6B; capital goods and input services of bills found in the
    year's GSTR-2B go to 6B, the balance is inputs), HSN from stock items where stock is kept; unmapped
    ledgers and vouchers to look at (tax matching no rate, tax with no sale,
@@ -438,7 +448,10 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    or debit note (for example the journal reversing ITC) reduces the books'
    ITC and is shown as *ITC reversed by journal*, compared with GSTR-3B 4B
    and table 7. A sale, credit or debit note passed as a journal is taken as
-   one. RCM and its ITC booked in one journal are both taken. A set-off or
+   one. In a voucher with RCM payable, the RCM payable is *RCM output*, its
+   taxable value the voucher's purchase / expense lines (else worked out from
+   the RCM ledger's rate, else flagged), and the input tax debited in it is
+   *RCM input* (ITC on RCM), not ITC on purchases or 6B. A set-off or
    tax payment (GST ledgers only, against each other or bank) is left out.
    The *Review* panel lists the journals, the set-offs left out and the
    decisions; staff can take, leave or retake a voucher as a sale or a note.
@@ -474,7 +487,9 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
   less 6A1, add back last year's 12, less 12, add 13; against the books;
   reversed by journal; 6B by inputs, capital goods and input services, its
   total, less 12, add 13 = **6B of the year**, against the books; 8A, 8D),
-  RCM and tax paid (table 9, 14). Head by head. Each line knows what it is
+  RCM output (3.1(d) and 4G against the books, with the taxable value), RCM
+  input (4A(2) + 4A(3) and 6C + 6D + 6F against the books; the input above is
+  other than RCM) and tax paid (table 9, 14). Head by head. Each line knows what it is
   made of (`baseWorkingFull`: sources and terms), which the Excel turns into
   formulas. A **comment** box against every difference (amber while a
   difference has none) is kept with the working (`baseNotes`) and printed on

@@ -199,8 +199,11 @@ test("books worked out: one tax ledger, rate-wise ledgers, notes, ITC through ex
   assert.equal(apr["5"].sales.taxable, 200);
   assert.equal(apr["18"].sales.cgst, 90 + 81);
   assert.equal(res.months["2025-05"].notes.taxable, 100);
-  assert.equal(res.months["2025-05"].itc.igst, 230, "the RCM journal books its input tax too: both are taken");
-  assert.equal(res.months["2025-05"].rcm.igst, 50);
+  assert.equal(res.months["2025-05"].itc.igst, 180, "the RCM journal's input tax is ITC on RCM, not ITC on purchases");
+  assert.equal(res.months["2025-05"].rcmOut.igst, 50);
+  assert.equal(res.months["2025-05"].rcmIn.igst, 50);
+  assert.equal(res.months["2025-05"].rcmOut.taxable, 0, "no expense line and no rate: taxable value not known");
+  assert.ok(res.vouchers.find((v) => v.no === "J2").flags.some((f) => f.startsWith("RCM: taxable value not found")));
   assert.equal(res.itcByType.is.igst, 180);
   assert.equal(res.months["2025-06"].exempt, 300);
   assert.equal(res.leftOut.transfers, 1);

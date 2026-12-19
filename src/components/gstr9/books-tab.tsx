@@ -18,7 +18,7 @@ import { AmountInput, money } from "./cells";
 
 type HeadKey = keyof Heads;
 interface Group {
-  key: Exclude<keyof BookMonth, "exempt">;
+  key: Exclude<keyof BookMonth, "exempt" | "rcm">;
   label: string;
   heads: HeadKey[];
 }
@@ -27,7 +27,8 @@ const GROUPS: Group[] = [
   { key: "sales", label: "Sales (before credit notes)", heads: ["taxable", "igst", "cgst", "sgst", "cess"] },
   { key: "notes", label: "Credit notes less debit notes", heads: ["taxable", "igst", "cgst", "sgst", "cess"] },
   { key: "itc", label: "ITC booked (other than RCM)", heads: ["igst", "cgst", "sgst", "cess"] },
-  { key: "rcm", label: "RCM tax paid", heads: ["igst", "cgst", "sgst", "cess"] },
+  { key: "rcmOut", label: "RCM output: liability on reverse charge", heads: ["taxable", "igst", "cgst", "sgst", "cess"] },
+  { key: "rcmIn", label: "RCM input: ITC on RCM", heads: ["igst", "cgst", "sgst", "cess"] },
   { key: "itcReversed", label: "Of the ITC above: reversed by journal", heads: ["igst", "cgst", "sgst", "cess"] },
 ];
 
@@ -90,7 +91,7 @@ export function BooksTab({
     const keys = Object.keys(fromReturns);
     if (!keys.length) return;
     const typed = yearly ? (state.booksYear && Object.keys(state.booksYear).length ? 1 : 0) : rows.filter((r) => bookOf(r.key)).length;
-    const ask = `Take the books from the returns${yearly ? " (the year's total)" : ""}?\n\nSales, notes and exempt from GSTR-1 + 1A; ITC, ITC reversed and RCM from GSTR-3B. Use this only where the books match the returns.${
+    const ask = `Take the books from the returns${yearly ? " (the year's total)" : ""}?\n\nSales, notes and exempt from GSTR-1 + 1A; ITC and ITC reversed from GSTR-3B; RCM output from 3.1(d) and RCM input from 4A(2) + 4A(3). Use this only where the books match the returns.${
       typed ? `\n\nThe books typed${state.booksSource?.kind === "tally" ? " or filled from Tally" : ""} for ${yearly ? "the year" : `${typed} period(s)`} are replaced.` : ""
     }`;
     if (!confirm(ask)) return;
@@ -132,14 +133,14 @@ export function BooksTab({
           ))}
         </div>
         {!readOnly && (
-          <Button size="sm" variant="outline" onClick={fillFromReturns} disabled={!Object.keys(fromReturns).length} title="Sales from GSTR-1 + 1A; ITC and RCM from GSTR-3B">
+          <Button size="sm" variant="outline" onClick={fillFromReturns} disabled={!Object.keys(fromReturns).length} title="Sales from GSTR-1 + 1A; ITC, RCM output and RCM input from GSTR-3B">
             <Copy className="mr-1 h-3.5 w-3.5" /> Take the books from the returns
           </Button>
         )}
         {state.booksSource?.kind === "returns" && (
           <span className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
             Taken from the returns on {new Date(state.booksSource.at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
-            {state.booksSource.by ? ` by ${state.booksSource.by}` : ""} (sales, notes, exempt, ITC and RCM; advances are not taken); changes typed since are yours
+            {state.booksSource.by ? ` by ${state.booksSource.by}` : ""} (sales, notes, exempt, ITC, RCM output and RCM input; advances are not taken); changes typed since are yours
           </span>
         )}
         {state.booksSource?.kind === "tally" && (
@@ -149,7 +150,7 @@ export function BooksTab({
         )}
       </div>
       <p className="text-sm text-muted-foreground">
-        {yearly ? "Type the year's totals from the books (sales and credit notes with their tax, exempt sales, ITC and RCM). The differences with the returns are then for the year only." : "Type the books month by month (sales and credit notes with their tax, exempt sales, ITC and RCM). Totals and differences with the returns update as you type."}
+        {yearly ? "Type the year's totals from the books (sales and credit notes with their tax, exempt sales, ITC other than RCM, RCM output with its taxable value and RCM input). The differences with the returns are then for the year only." : "Type the books month by month (sales and credit notes with their tax, exempt sales, ITC other than RCM, RCM output with its taxable value and RCM input). Totals and differences with the returns update as you type."}
       </p>
       <div className="overflow-x-auto rounded-md border">
         <table className="text-xs">
@@ -435,7 +436,7 @@ export function DifferencesTab({ comparisons, periodNames }: { comparisons: Comp
             <tbody>
               {c.lines.map((l) => (
                 <Fragment key={l.key}>
-                  {COLS.filter((h) => h === "taxable" || [l.total, ...l.values].some((v) => v && Math.abs(v[h]) >= 0.01)).map((h, i) => (
+                  {COLS.filter((h) => (h === "taxable" ? c.taxable !== false : [l.total, ...l.values].some((v) => v && Math.abs(v[h]) >= 0.01))).map((h, i) => (
                     <tr key={h} className={cn(i === 0 && "border-t", l.difference && "bg-amber-50/60 dark:bg-amber-950/20")}>
                       <td className="sticky left-0 z-10 bg-inherit px-2 py-0.5 font-medium">{i === 0 ? l.label : ""}</td>
                       <td className="px-2 py-0.5 text-muted-foreground">{HEAD_LABEL[h]}</td>

@@ -63,7 +63,7 @@ const mapping = {
     "Input CGST": { role: "in_cgst" },
     "Input SGST": { role: "in_sgst" },
     "Input IGST": { role: "in_igst" },
-    "RCM IGST Payable": { role: "rcm_igst" },
+    "RCM IGST Payable": { role: "rcm_igst", rate: 18 },
     "Local Party": { role: "ignore" },
     "Outside Party": { role: "ignore" },
   },
@@ -74,8 +74,10 @@ test("journals: ITC reversed, set-off left out, RCM with ITC, sale as journal", 
   assert.equal(res.months["2025-05"].itcReversed.cgst, 20);
   assert.equal(res.months["2025-05"].itc.cgst, -20, "the reversal reduces the ITC of the books");
   assert.equal(res.leftOut.setoffs, 1);
-  assert.equal(res.months["2025-06"].rcm.igst, 30);
-  assert.equal(res.months["2025-06"].itc.igst, 30);
+  assert.equal(res.months["2025-06"].rcmOut.igst, 30);
+  assert.equal(res.months["2025-06"].rcmOut.taxable, 166.67, "taxable value from the RCM ledger's rate");
+  assert.equal(res.months["2025-06"].rcmIn.igst, 30);
+  assert.equal(res.months["2025-06"].itc, undefined, "ITC on RCM is kept out of the ITC");
   assert.equal(res.months["2025-06"].sales.taxable, 500);
   assert.ok(res.vouchers.find((v) => v.no === "J4").journal);
   // CGST + SGST on an inter-state sale

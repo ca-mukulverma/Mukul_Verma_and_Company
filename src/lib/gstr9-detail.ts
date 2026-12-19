@@ -185,13 +185,14 @@ export interface R9cRow {
   books: Heads;
 }
 
+// rcm: the books' RCM output (liability), with its taxable value
 export function r9cTable9(books: RateTable | null, rcm: Heads): R9cRow[] {
   const rows: R9cRow[] = [];
   for (const key of sortRateKeys(Object.keys(books ?? {}))) {
     if (!isTaxedKey(key)) continue;
     rows.push({ key, label: `${key}%`, books: netOf(books![key]) });
   }
-  rows.push({ key: "rcm", label: "Reverse charge (tax paid by the firm as recipient)", books: { ...rcm, taxable: 0 } });
+  rows.push({ key: "rcm", label: "Reverse charge: RCM output (tax payable by the firm as recipient)", books: { ...rcm } });
   return rows;
 }
 

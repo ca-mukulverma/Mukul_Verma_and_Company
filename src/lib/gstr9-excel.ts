@@ -39,8 +39,9 @@ const RETURN_LINES: [RowKey, string][] = [
   ["net_after_1a", "Sales as per GSTR-1 + 1A"],
   ["g3_sales", "Sales as per GSTR-3B"],
   ["diff_sales", "Difference GSTR-1 – GSTR-3B"],
-  ["rcm_out", "RCM paid (3B 3.1 d)"],
-  ["rcm_in", "RCM ITC (3B 4A 3)"],
+  ["rcm_out", "RCM output: liability (3B 3.1 d)"],
+  ["rcm_in", "RCM input: ITC on RCM (3B 4A 2 + 4A 3)"],
+  ["rcm_diff", "RCM output tax – RCM input"],
   ["itc_in", "ITC availed (3B 4A, other than RCM)"],
   ["itc_rev", "ITC reversed (3B 4B)"],
   ["itc_net", "Net ITC (3B)"],
@@ -94,7 +95,8 @@ export function gstr9Sheets(input: Gstr9ExcelInput): SheetData[] {
     ["sales", "Sales"],
     ["notes", "Credit notes less debit notes"],
     ["itc", "ITC (other than RCM)"],
-    ["rcm", "RCM paid"],
+    ["rcmOut", "RCM output: liability (taxable value and tax)"],
+    ["rcmIn", "RCM input: ITC on RCM"],
     ["itcReversed", "Of the ITC: reversed by journal"],
   ];
   const months = periods.flatMap((p) => p.months);

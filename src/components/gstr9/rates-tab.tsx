@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { addHeads, Heads, totalTax } from "@/lib/gst-read/types";
 import { adjustHsn, hsnChecks, hsnToTsv, r9cTable9, rateRows, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
 import { netOf, rateLabel, ROUND_OFF, sortRateKeys } from "@/lib/gstr9-rates";
-import { itcUsed, keyLabel, type BooksYear, type PeriodRates, type RowResult, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
+import { itcUsed, keyLabel, monthLabel, type BooksYear, type PeriodRates, type RowResult, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import type { RateTable } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
 import { AmountInput, money } from "./cells";
@@ -64,9 +64,12 @@ export function RatesTab({
   readOnly,
   reading,
   nilMonths = [],
+  iff = [],
 }: {
   // Months whose GSTR-1 is nil: no JSON exists for them
   nilMonths?: string[];
+  // IFF months whose PDF shows invoices (their JSON is needed for rate-wise)
+  iff?: { month: string; h: Heads }[];
   detail: JobDetail | null;
   periods: WorkPeriod[];
   periodRates: PeriodRates[];
@@ -107,7 +110,7 @@ export function RatesTab({
     return list.every((x) => x === null) ? null : addHeads(...list);
   };
 
-  const t9 = r9cTable9(booksRates, books.total.rcm);
+  const t9 = r9cTable9(booksRates, books.total.rcmOut);
   const p = addHeads(...t9.map((r) => r.books));
   const paid = (code: string) => {
     const v = values.get(code)?.value ?? {};
@@ -129,6 +132,16 @@ export function RatesTab({
               {(() => {
                 const miss = periods.filter((p) => detail.gstr1.missing.includes(p.months[p.months.length - 1]) && !nilMonths.includes(p.months[p.months.length - 1])).map((p) => p.label);
                 return miss.length > 0 && <div className="text-amber-700 dark:text-amber-400">No GSTR-1 JSON for {miss.join(", ")}: download them (Returns tab): they are read by themselves once saved.</div>;
+              })()}
+              {(() => {
+                const open = iff.filter((x) => !detail.gstr1.monthsRead.includes(x.month));
+                if (!open.length) return null;
+                const short = open.reduce((t, x) => t + x.h.taxable, 0);
+                return (
+                  <div className="font-medium text-red-700 dark:text-red-400">
+                    No IFF JSON for {open.map((x) => `${monthLabel(x.month)} (${money(x.h.taxable)})`).join(", ")}: the quarter&apos;s GSTR-1 JSON doesn&apos;t hold the invoices filed by IFF, so rate-wise is short by {money(short)}. Download each IFF month&apos;s JSON from the portal and upload it against its month (Returns tab).
+                  </div>
+                );
               })()}
               {detail.errors.map((e) => (
                 <div key={e} className="text-red-700 dark:text-red-400">
@@ -447,7 +460,7 @@ export function RatesTab({
               <tr key={r.key} className="border-b">
                 <td className="px-2 py-0.5 text-muted-foreground">{String.fromCharCode(65 + i)}</td>
                 <td className="px-2 py-0.5 text-right font-medium">{r.label}</td>
-                <td className="px-2 py-0.5 text-right tabular-nums">{r.key === "rcm" ? "" : money(r.books.taxable)}</td>
+                <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.taxable)}</td>
                 <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.cgst)}</td>
                 <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.sgst)}</td>
                 <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.igst)}</td>

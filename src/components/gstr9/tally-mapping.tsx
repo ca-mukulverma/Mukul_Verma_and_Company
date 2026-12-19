@@ -17,7 +17,7 @@ import { download } from "./tally-pull";
 // Claude with the prompt, bring back Claude's mapping.json), staff check and
 // change it here, and it is saved for the company (and used next year).
 
-const RATED: Role[] = ["sales", "sales_export", "out_igst", "out_cgst", "out_sgst", "gst_igst", "gst_cgst", "gst_sgst"];
+const RATED: Role[] = ["sales", "sales_export", "out_igst", "out_cgst", "out_sgst", "gst_igst", "gst_cgst", "gst_sgst", "rcm_igst", "rcm_cgst", "rcm_sgst"];
 
 export function MappingPanel({
   source,
@@ -284,7 +284,7 @@ export function MappingPanel({
         </table>
       </div>
       <p className="text-xs text-muted-foreground">
-        Rate: only for a sales or output-tax ledger kept for one rate (the full GST rate: 18 for &quot;CGST 9%&quot;). Leave it blank when one ledger carries every rate: each voucher&apos;s rate is then worked out from its tax. A client with one CGST (SGST, IGST) ledger for both sales and purchases: map it &quot;CGST (output and ITC)&quot;, so its credits on sales are output tax and its debits on purchases (and expenses) are ITC.
+        Rate: only for a sales, output-tax or RCM payable ledger kept for one rate (the full GST rate: 18 for &quot;CGST 9%&quot;, 5 for &quot;RCM CGST 2.5%&quot;). An RCM journal without an expense line gets its taxable value from its RCM ledger&apos;s rate; the input tax debited in an RCM entry is taken as ITC on RCM, apart from other ITC. Leave it blank when one ledger carries every rate: each voucher&apos;s rate is then worked out from its tax. A client with one CGST (SGST, IGST) ledger for both sales and purchases: map it &quot;CGST (output and ITC)&quot;, so its credits on sales are output tax and its debits on purchases (and expenses) are ITC.
       </p>
     </div>
   );

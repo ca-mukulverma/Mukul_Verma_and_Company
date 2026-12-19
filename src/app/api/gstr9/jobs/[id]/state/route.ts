@@ -9,7 +9,7 @@ type Params = { params: Promise<{ id: string }> };
 const cell = z.number().min(-1e13).max(1e13);
 const values = z.record(z.enum(COLS), cell.nullable()).transform((v) => Object.fromEntries(Object.entries(v).filter(([, x]) => x != null)));
 const heads = z.object({ taxable: cell, igst: cell, cgst: cell, sgst: cell, cess: cell });
-const month = z.object({ sales: heads.optional(), notes: heads.optional(), exempt: cell.optional(), itc: heads.optional(), rcm: heads.optional(), itcReversed: heads.optional() });
+const month = z.object({ sales: heads.optional(), notes: heads.optional(), exempt: cell.optional(), itc: heads.optional(), rcmOut: heads.optional(), rcmIn: heads.optional(), itcReversed: heads.optional() });
 const rateKey = z.string().max(10);
 const rateTable = z.record(rateKey, z.object({ sales: heads, notes: heads }));
 const hsnLine = z.object({
