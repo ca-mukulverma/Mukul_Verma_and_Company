@@ -14,7 +14,7 @@ import type { Issue, Visit } from "@/lib/audit/types";
 import { call, day, inr, when } from "./api";
 import { FollowUpCard } from "./followup";
 import type { Overview } from "./overview";
-import { ShareBar, WhatsAppDialog } from "./ui";
+import { DateRange, ShareBar, WhatsAppDialog } from "./ui";
 
 type View = "visit" | "open" | "verdict" | "all";
 const STATUS: Record<Issue["status"], string> = { open: "Open", not_done: "Not done", done: "Done – checks confirm", closed: "Closed" };
@@ -27,6 +27,8 @@ export function IssuesTab({ code, o, reload }: { code: string; o: Overview; relo
   const [view, setView] = useState<View>(o.counts.awaitingVerdict && reviewer ? "verdict" : "visit");
   const [area, setArea] = useState("");
   const [kind, setKind] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [shownCount, setShownCount] = useState(60);
   const [list, setList] = useState<Issue[] | null>(null);
   const [visit, setVisit] = useState<Visit | null>(null);
@@ -64,17 +66,21 @@ export function IssuesTab({ code, o, reload }: { code: string; o: Overview; relo
     if (r) { setVisit(null); toast.success(`Visit finished: ${r.visit.checked.length} point(s) marked, ${r.visit.found.length} added`); }
   }
   async function problemList() {
-    const r = await call<{ text: string }>(code, "query", "POST", picked.length ? { ids: picked } : area ? { areas: [area] } : {});
+    const dated = from || to;
+    if (!picked.length && dated && !shown.length) return toast.info("No query on these dates");
+    const r = await call<{ text: string }>(code, "query", "POST", picked.length ? { ids: picked } : dated || kind ? { ids: shown.map((i) => i.id).slice(0, 500) } : area ? { areas: [area] } : {});
     if (r) { setQueryText(r.text); setPicked([]); load(); }
   }
 
-  const inArea = (list ?? []).filter((i) => !area || i.area === area);
+  // the dates chosen: queries on vouchers / bills dated then (a query with no date is left out while dates are chosen)
+  const inDates = (i: Issue) => (!from && !to) || (!!i.date && (!from || i.date >= from) && (!to || i.date <= to));
+  const inArea = (list ?? []).filter((i) => (!area || i.area === area) && inDates(i));
   const kinds = categories(inArea);
   const shown = inArea.filter((i) => !kind || categoryOf(i) === kind);
   const canWrite = role !== "viewer";
   const doc = () => ({
     title: kind ? `Queries: ${kind}` : "Queries to clear",
-    subtitle: `${o.settings.name} · ${shown.length} quer${shown.length === 1 ? "y" : "ies"} · ${day(new Date().toISOString())}`,
+    subtitle: `${o.settings.name} · ${shown.length} quer${shown.length === 1 ? "y" : "ies"}${from || to ? ` · dated ${from && to && from === to ? day(from) : `${from ? day(from) : "start"} to ${to ? day(to) : "today"}`}` : ""} · ${day(new Date().toISOString())}`,
     sections: [{ head: ["#", "Kind", "Query", "Date", "Voucher", "Party", "Amount", "Status"], rows: shown.map((i, n) => [n + 1, categoryOf(i), i.detail ? `${i.title}: ${i.detail}` : i.title, day(i.date), i.voucher ?? "", i.party ?? "", i.amount === undefined ? "" : inr(i.amount), STATUS[i.status] + (i.reason && i.status === "not_done" ? `: ${i.reason}` : "")]) }],
   });
   return (
@@ -97,6 +103,7 @@ export function IssuesTab({ code, o, reload }: { code: string; o: Overview; relo
             <option value="">Every area</option>
             {o.areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
+          <DateRange from={from} to={to} set={(a, b) => { setFrom(a); setTo(b); setShownCount(60); }} label="Any date" />
           {canWrite && <Button size="sm" variant="outline" onClick={() => setAdding((x) => !x)}><Plus className="mr-1 h-4 w-4" />Add a point</Button>}
           {canWrite && <Button size="sm" variant="outline" onClick={problemList}>{picked.length ? `Problem list (${picked.length})` : "Problem list for accounts team"}</Button>}
         </CardContent>

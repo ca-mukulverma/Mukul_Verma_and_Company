@@ -2,13 +2,13 @@
 
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { FileSpreadsheet, FileText, Info, Mail, MessageCircle, PlusCircle, MinusCircle } from "lucide-react";
+import { CalendarRange, FileSpreadsheet, FileText, Info, Mail, MessageCircle, PlusCircle, MinusCircle, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { openChat, savedChatMode } from "@/components/compliance/whatsapp-send";
-import { shareText, type ShareDoc } from "@/lib/audit/share-text";
+import { dateColumn, datesLabel, docInDates, rowsInDates, shareText, type ShareDoc } from "@/lib/audit/share-text";
 import { call } from "./api";
 
 // Shared pieces of the Internal Audit screens (docs/AUDIT_DESK.md): the line at the top of each tab saying what it is
@@ -75,26 +75,64 @@ async function download(code: string, format: "xlsx" | "pdf", doc: ShareDoc) {
   }
 }
 
+/** Choose one date or a range (either end may be left open). Used on its own and in every ShareBar. */
+export function DateRange({ from, to, set, size = "sm", label = "Dates" }: { from: string; to: string; set: (from: string, to: string) => void; size?: "sm" | "xs"; label?: string }) {
+  const [open, setOpen] = useState(false);
+  const on = !!(from || to);
+  const cls = size === "xs" ? "h-7 px-2 text-xs" : "";
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Button size="sm" variant={on ? "secondary" : "outline"} className={cls} onClick={() => setOpen((x) => !x)} title="Choose one date or a range of dates">
+        <CalendarRange className="mr-1.5 h-4 w-4 text-violet-700" />{on ? datesLabel(from, to).replace(/^dates? /, "") : label}
+      </Button>
+      {open && (
+        <span className="flex flex-wrap items-center gap-1 rounded-md border bg-background px-1.5 py-0.5 text-xs">
+          <span className="text-muted-foreground">From</span>
+          <input type="date" className="rounded border bg-background px-1 py-0.5" value={from} max={to || undefined} onChange={(e) => set(e.target.value, to)} />
+          <span className="text-muted-foreground">to</span>
+          <input type="date" className="rounded border bg-background px-1 py-0.5" value={to} min={from || undefined} onChange={(e) => set(from, e.target.value)} />
+          <button className="rounded px-1 text-muted-foreground hover:bg-muted" title="One date: the same day both sides" onClick={() => set(from || to, from || to)}>one day</button>
+        </span>
+      )}
+      {on && <button className="rounded p-0.5 text-muted-foreground hover:bg-muted" title="All dates" onClick={() => { set("", ""); setOpen(false); }}><X className="h-3.5 w-3.5" /></button>}
+    </div>
+  );
+}
+
 /**
  * Excel, PDF, Email and WhatsApp for one table. `doc` is made when a button is pressed (so it is always the table as
- * shown). Email goes from "Audit-CA Mukul Verma" to the client's staff or any party's address; WhatsApp opens with
- * the text ready. Nothing is sent until the person presses Send.
+ * shown). **Dates** cuts every table of the list to one date or a range before it is downloaded or sent (by its date
+ * column; share-text.ts docInDates). Email goes from "Audit-CA Mukul Verma" to the client's staff or any party's
+ * address; WhatsApp opens with the text ready. Nothing is sent until the person presses Send.
  */
-export function ShareBar({ code, doc, contacts, canSend = true, what, size = "sm", only }: { code: string; doc: () => ShareDoc; contacts: Contact[]; canSend?: boolean; what?: string; size?: "sm" | "xs"; only?: ("xlsx" | "pdf" | "mail" | "wa")[] }) {
+export function ShareBar({ code, doc, contacts, canSend = true, what, size = "sm", only, dates = true }: { code: string; doc: () => ShareDoc; contacts: Contact[]; canSend?: boolean; what?: string; size?: "sm" | "xs"; only?: ("xlsx" | "pdf" | "mail" | "wa")[]; dates?: boolean }) {
   const [mode, setMode] = useState<"" | "mail" | "wa">("");
   const [snap, setSnap] = useState<ShareDoc | null>(null);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const made = () => docInDates(doc(), from || undefined, to || undefined);
   const open = (m: "mail" | "wa") => {
-    const d = doc();
-    if (!d.sections.some((s) => s.rows.length)) return toast.info("Nothing in this list to send");
+    const d = made();
+    if (!d.sections.some((s) => s.rows.length)) return toast.info(from || to ? "Nothing in this list on these dates" : "Nothing in this list to send");
     setSnap(d);
     setMode(m);
   };
+  const get = (format: "xlsx" | "pdf") => {
+    const d = made();
+    if ((from || to) && !d.sections.some((s) => s.rows.length)) return toast.info("Nothing in this list on these dates");
+    download(code, format, d);
+  };
+  const count = (from || to) ? (() => { try { return rowsInDates(doc(), from || undefined, to || undefined); } catch { return null; } })() : null;
   const cls = size === "xs" ? "h-7 px-2 text-xs" : "";
   const show = (k: "xlsx" | "pdf" | "mail" | "wa") => !only || only.includes(k);
+  // the Dates button only where some table of the list has a date (or month) column
+  const dated = dates && (() => { try { return doc().sections.some((s) => !!dateColumn(s.head)); } catch { return false; } })();
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {show("xlsx") && <Button size="sm" variant="outline" className={cls} onClick={() => download(code, "xlsx", doc())}><FileSpreadsheet className="mr-1.5 h-4 w-4 text-emerald-700" />Excel</Button>}
-      {show("pdf") && <Button size="sm" variant="outline" className={cls} onClick={() => download(code, "pdf", doc())}><FileText className="mr-1.5 h-4 w-4 text-rose-700" />PDF</Button>}
+    <div className="flex flex-wrap items-center gap-1.5">
+      {dated && <DateRange from={from} to={to} set={(f, t) => { setFrom(f); setTo(t); }} size={size} />}
+      {count && <span className="text-xs text-muted-foreground">{count.kept} of {count.all} row(s){count.undated ? ` · ${count.undated} table(s) without dates kept whole` : ""}</span>}
+      {show("xlsx") && <Button size="sm" variant="outline" className={cls} onClick={() => get("xlsx")}><FileSpreadsheet className="mr-1.5 h-4 w-4 text-emerald-700" />Excel</Button>}
+      {show("pdf") && <Button size="sm" variant="outline" className={cls} onClick={() => get("pdf")}><FileText className="mr-1.5 h-4 w-4 text-rose-700" />PDF</Button>}
       {canSend && show("mail") && <Button size="sm" variant="outline" className={cls} onClick={() => open("mail")}><Mail className="mr-1.5 h-4 w-4 text-sky-700" />Email</Button>}
       {canSend && show("wa") && <Button size="sm" variant="outline" className={cls} onClick={() => open("wa")}><MessageCircle className="mr-1.5 h-4 w-4 text-green-700" />WhatsApp</Button>}
       {snap && mode === "mail" && <MailDialog code={code} doc={snap} contacts={contacts} what={what} close={() => setMode("")} />}

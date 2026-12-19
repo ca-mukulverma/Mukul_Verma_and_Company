@@ -93,26 +93,33 @@ URL hashes (`#issues`, `#gst` …) are unchanged.
 - **Not on this list**: the GST follow-up (2B lists, purchase register vs 2B, filed GSTR-1 / 3B against the books).
   MVC staff clear those on the GST tab and they come in the 15-day report (`OFF_VISIT_LIST`).
 
-**Daily follow-up** (`followup.ts`, `followup-desk.ts`; card at the top of Queries to Clear)
-- Every morning (daily job step `audit-daily-followups`) the desk lists the open queries of the previous day's
-  entries for the client's staff: on the 17th, only queries on vouchers dated the 16th, or on vouchers entered or
-  changed in Tally on the 16th whatever their date (back-dated entries, edits of old vouchers). Which vouchers were
-  entered or changed on a day comes from that day's pulls (`SyncState.touched`, last 14 days; Tally's AlterID). For
-  days before that list was kept, queries found that day stand in. Staff are notified it is ready.
-- Two sections of their own:
-  - **Entries put to Suspense on <day>**: every voucher of that day (dated, entered or changed that day) still in a
-    Suspense ledger. Each entry left in Suspense is a query from its own day (`suspense_entry`, low), and the same
-    query becomes "Suspense entry N days old" after the limit in Client Setup; it closes when the entry is passed
-    to its ledger.
-  - **Marg vs Tally sales – correct Tally as per Marg**: **every** bill where Tally does not agree with Marg yet,
-    whatever its date (section 3A "Marg vs Tally"), back-dated ones first and marked **BACK-DATED**, with the day
-    each was first found. They come in every day's follow-up until Tally is corrected (with how many times asked);
-    corrected ones are listed as done.
-- Staff must open it and press **I have read and checked this list**; only then the **Send by email** / **Send on
-  WhatsApp** buttons appear. Nothing goes by itself.
-- Next day, what was sent and is still open comes again under **NOT DONE YET – asked again**, with how many times
-  it was asked and since when; what was corrected is listed as done. No escalation to the owner: the message itself
-  says it is not done again. Sent points are logged on each query as "asked".
+**Daily report for the client's staff** (`followup.ts`, `followup-desk.ts`; card at the top of Queries to Clear)
+- For **one date or a range of dates** (From / To on the card). Every morning (daily job step
+  `audit-daily-followups`) yesterday's is prepared by itself; staff can prepare any other date or range.
+- It holds **everything that affects the books of those dates, in one place**: every open point on a voucher or bill
+  **dated** in the range, whenever it was found and whatever the check. Points merely found, checked or changed on
+  those days but dated otherwise are not in it: a back-dated entry made later comes in the report of its own date.
+- A summary by kind of point at the top, then the sections:
+  - **Points to correct** (cash, bank, tax on bills …);
+  - **Entries put to Suspense** (once each, even when found from the books and from the bank statement);
+  - **Marg vs Tally sales – correct Tally as per Marg**: the bills of those dates Tally does not agree with,
+    back-dated ones marked **BACK-DATED**, with the day each was first found;
+  - **GST – bills vs GSTR-2B / filed returns**: the GST follow-up of bills of those dates (these stay off the visit
+    list, but are in this report so the date is complete).
+- A point asked in an earlier report shows how many times and since when; points asked before and now corrected
+  are listed as done. Points of **other dates** still not done come in (as **NOT DONE YET from other dates**) only
+  when staff tick "add not done of other dates".
+- Excel and PDF of the report from the card. Staff must open it and press **I have read and checked this list**;
+  only then the **Send by email** / **Send on WhatsApp** buttons appear. Nothing goes by itself. Sent points are
+  logged on each query as "asked".
+
+**Choosing dates on every list** (`ui.tsx` DateRange / ShareBar, `share-text.ts` docInDates)
+- Every Excel / PDF / Email / WhatsApp bar whose list has a date column has a **Dates** button: one date or a range
+  (either end may be left open, "one day" makes both the same). What is downloaded or sent is cut to those dates;
+  the bar shows how many rows are left. The date column is found by its heading ("Date", "Bill date", "When",
+  "First seen" …; a table by month is cut by its month); a table with no date column is kept whole and says so.
+- **Queries to Clear** has the same date choice on the screen: the list, the kinds, the problem list and what is
+  sent are then only the queries on vouchers / bills of those dates.
 
 **Sending and downloading on every tab** (`ui.tsx` ShareBar, `export.ts`, `share.ts`)
 - Every list has **Excel**, **PDF**, **Email** and **WhatsApp**. Excel and PDF are made on the server
