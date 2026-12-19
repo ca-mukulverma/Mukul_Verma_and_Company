@@ -48,11 +48,19 @@ function missingFiles(item: SheetItemRecord) {
   ];
 }
 
+// A period of the client just before this one that we didn't file
+export interface PreviousNotByUs {
+  work: string;
+  period: string;
+  note: string | null;
+}
+
 export function serializeItem(
   item: SheetItemRecord,
   access: ComplianceAccess,
   lockReason: string | null,
-  warning: string | null = null
+  warning: string | null = null,
+  previousNotByUs: PreviousNotByUs[] = []
 ) {
   const today = todayIST();
   const open = item.status === "pending" || item.status === "data_received";
@@ -72,6 +80,11 @@ export function serializeItem(
     // TDS return: challans not paid / payments not closed; filing is allowed
     warning,
     historical: item.historical,
+    // Filed by the client, not by us: closed without a bill
+    notByUs: item.notByUs,
+    notByUsNote: item.notByUsNote,
+    // The client's GST / TDS periods just before this one that we didn't file
+    previousNotByUs,
     filesMissing: item.historical && item.status === "completed" ? missingFiles(item) : [],
     dataReceivedAt: item.dataReceivedAt?.toISOString() ?? null,
     filedAt: item.filedAt ? dateKey(item.filedAt) : null,
@@ -131,8 +144,34 @@ export async function serializeItems(items: SheetItemRecord[], access: Complianc
   const lockable = items
     .filter((i) => !i.historical && (i.status === "pending" || i.status === "data_received"))
     .map((i) => ({ ...i, kind: i.workType.kind }));
-  const [locks, warnings] = await Promise.all([computeLocks(lockable), tdsReturnWarnings(lockable)]);
-  return items.map((item) => serializeItem(item, access, locks.get(item.id) ?? null, warnings.get(item.id) ?? null));
+  const [locks, warnings, before] = await Promise.all([computeLocks(lockable), tdsReturnWarnings(lockable), previousNotByUs(items)]);
+  return items.map((item) => serializeItem(item, access, locks.get(item.id) ?? null, warnings.get(item.id) ?? null, before.get(item.id) ?? []));
+}
+
+// For each item, the client's periods ending the day before it starts that
+// were filed by the client, not by us (GSTR-1 and GSTR-3B of October shown
+// on November's), so whoever files next knows we didn't file the last one
+async function previousNotByUs(items: SheetItemRecord[]): Promise<Map<string, PreviousNotByUs[]>> {
+  const out = new Map<string, PreviousNotByUs[]>();
+  if (!items.length) return out;
+  const marked = await prisma.complianceItem.findMany({
+    where: {
+      notByUs: true,
+      clientId: { in: [...new Set(items.map((i) => i.clientId))] },
+      periodEnd: { in: [...new Set(items.map((i) => i.periodStart.getTime() - 86_400_000))].map((t) => new Date(t)) },
+    },
+    select: { clientId: true, periodStart: true, periodEnd: true, frequency: true, notByUsNote: true, workType: { select: { name: true, kind: true } } },
+  });
+  for (const item of items) {
+    const dayBefore = item.periodStart.getTime() - 86_400_000;
+    // GST works go with GST works, TDS with TDS
+    const gst = (k: string) => k === "GSTR1" || k === "GSTR3B";
+    const list = marked
+      .filter((m) => m.clientId === item.clientId && m.periodEnd.getTime() === dayBefore && gst(m.workType.kind) === gst(item.workType.kind))
+      .map((m) => ({ work: m.workType.name, period: periodLabel(m.frequency, m.periodStart), note: m.notByUsNote }));
+    if (list.length) out.set(item.id, list);
+  }
+  return out;
 }
 
 export async function loadSheetItem(id: string, access: ComplianceAccess) {

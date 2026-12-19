@@ -81,6 +81,15 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("cert_requested"), date: dateString, requestNo: z.string().trim().max(50).optional().nullable() }),
   z.object({ action: z.literal("cert_undo") }),
   z.object({ action: z.literal("reopen") }),
+  // Filed by the client (or someone else), not by us: closed without a bill,
+  // with a remark; the filing date / ARN when known
+  z.object({
+    action: z.literal("not_by_us"),
+    note: z.string().trim().min(3, "Write a short remark: who filed it and why").max(500),
+    filedAt: dateString.optional().nullable(),
+    arn: z.string().trim().max(50).optional().nullable(),
+  }),
+  z.object({ action: z.literal("not_by_us_undo") }),
   z.object({ action: z.literal("fee"), fee: money.nullable() }),
 ]);
 
@@ -405,6 +414,55 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         if (item.bill) await tx.bill.delete({ where: { id: item.bill.id } });
         await logEvent(tx, id, "reopened", userId, item.bill ? "Draft bill removed" : null);
       });
+      break;
+    }
+
+    case "not_by_us": {
+      if (kind === "TDS_PAYMENT") return badRequest("A TDS payment is closed with its challans");
+      if (item.status === "not_required") return badRequest("This period is marked not required");
+      if (item.bill && item.bill.status !== "draft") {
+        return badRequest("Its bill is already being processed in Billing. Ask the billing manager to mark it not billable first");
+      }
+      const filedAt = input.filedAt ? parseDateKey(input.filedAt) : null;
+      if (filedAt && filedAt > todayIST()) return badRequest("The filing date can't be in the future");
+      await prisma.$transaction(async (tx) => {
+        await tx.complianceItem.update({
+          where: { id },
+          data: {
+            notByUs: true,
+            notByUsNote: input.note,
+            status: "completed",
+            completedAt: item.completedAt ?? new Date(),
+            filedAt: filedAt ?? item.filedAt,
+            arn: input.arn || item.arn,
+            billId: null,
+            ...touch,
+          },
+        });
+        // A draft bill made when it was completed as ours is removed
+        if (item.bill) await tx.bill.delete({ where: { id: item.bill.id } });
+        await logEvent(tx, id, "not_by_us", userId, `${input.note}${item.bill ? " · Draft bill removed" : ""}`);
+      });
+      break;
+    }
+
+    case "not_by_us_undo": {
+      if (!item.notByUs) return badRequest("This period isn't marked as not filed by us");
+      await prisma.$transaction(async (tx) => {
+        await tx.complianceItem.update({
+          where: { id },
+          data: {
+            notByUs: false,
+            notByUsNote: null,
+            // Back to filed (it goes through completion, and billing, again) or open
+            status: item.filedAt ? "filed" : item.dataReceivedAt ? "data_received" : "pending",
+            completedAt: null,
+            ...touch,
+          },
+        });
+        await logEvent(tx, id, "not_by_us_undone", userId, item.notByUsNote);
+      });
+      if (item.filedAt) await completeIfReady(id, userId);
       break;
     }
 
