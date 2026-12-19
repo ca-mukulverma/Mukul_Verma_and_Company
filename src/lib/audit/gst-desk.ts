@@ -13,7 +13,7 @@ import { materiality, matUsed } from "./materiality";
 import { partyFindings, partyReview, type PartyRow } from "./parties";
 import { registerBills } from "./registers";
 import type { FileEntry } from "./report";
-import { fileIndex, K, loadBooks, read, settingsOf, update } from "./server";
+import { auditFrom, fileIndex, K, loadBooks, read, settingsOf, update } from "./server";
 import { readJsonFile, readSheets } from "./sheets";
 import { recipients } from "./auto";
 import { mailDoc } from "./share";
@@ -27,7 +27,7 @@ const prevMonth = (ym: string) => { const [y, m] = ym.split("-").map(Number); re
 async function syncSeparate(code: string, s: AuditSettings, findings: Finding[], keys: string[], areas: Issue["area"][], from: string, to: string) {
   let counts = { opened: 0, reopened: 0, closed: 0 };
   await update<Issue[]>(K.issues(code), () => [], (issues) => {
-    const r = syncFindings(issues, findings, { areas, from, to, keys }, s.staff ? { id: s.staff.id, name: s.staff.name } : null);
+    const r = syncFindings(issues, findings, { areas, from, to, keys, since: auditFrom(s) }, s.staff ? { id: s.staff.id, name: s.staff.name } : null);
     counts = { opened: r.opened, reopened: r.reopened, closed: r.closed };
     return r.issues;
   });
@@ -259,7 +259,7 @@ async function margChangesSince(code: string, s: AuditSettings, f: FileEntry, do
   await update<{ at: string; changes: MargChange[] }[]>(K.margChanges(code), () => [], (list) => [{ at: f.at, changes: ch }, ...list].slice(0, 60));
   const findings = margChangeFindings(ch, f.at);
   // add only: a change stays a point until staff close it (it is not "found again" by later files)
-  await update<Issue[]>(K.issues(code), () => [], (issues) => syncFindings(issues, findings, { areas: ["gst"], from: "2000-01-01", to: "2999-12-31", keys: [] }, s.staff ?? null).issues);
+  await update<Issue[]>(K.issues(code), () => [], (issues) => syncFindings(issues, findings, { areas: ["gst"], from: "2000-01-01", to: "2999-12-31", keys: [], since: auditFrom(s) }, s.staff ?? null).issues);
   const { to, from } = await recipients(s);
   if (from) for (const id of to) await createNotification({ title: `${s.name}: ${ch.length} Marg bill(s) changed after the day`, content: ch.slice(0, 5).map((c) => `${c.no} of ${c.date}: ${c.what}`).join("\n") + "\nSee the GST tab: update Tally (and GSTR-1 if filed).", sentById: from, sentToId: id });
 }

@@ -40,7 +40,7 @@ export async function autoCheck(code: string, opts: { force?: boolean; now?: Dat
   await import("./margtally-desk").then((m) => m.refreshMargTally(code, DESK, to)).catch(() => null);
   const run: AutoRun = { at: start, from, to, ...r.sync, problems: r.run.problems };
   await writeJson(K.auto(code), run, undefined);
-  const points = newPoints(await issuesOf(code), start);
+  const points = newPoints(await issuesOf(code, { settings: s }), start);
   const problems = r.run.problems.filter((p) => !(last?.problems ?? []).includes(p)); // each unreadable file once
   if (points.length || problems.length) {
     const m = message(s, points, problems);

@@ -6,8 +6,8 @@ import { redis } from "@/lib/redis";
 import { askLink, heartbeat, latestAgent, LOCK_SECONDS, PC_RE, releaseLock, syncClientVersion, takeLock, updateFor } from "@/lib/audit/agent";
 import { autoCheckSoon } from "@/lib/audit/auto";
 import { onMargFile } from "@/lib/audit/gst-desk";
-import { FILE_KINDS, kindOfFolder } from "@/lib/audit/report";
-import { addFile, fileIndex, K, markFullDone, read, settingsOf, storeMasters, storeSweep, storeVouchers, syncState } from "@/lib/audit/server";
+import { FILE_KINDS, kindOfFolder, type FileEntry } from "@/lib/audit/report";
+import { addFile, fileIndex, K, markFullDone, read, settingsOf, storeMasters, storeSweep, storeVouchers, syncState, update } from "@/lib/audit/server";
 import { validVoucher } from "@/lib/audit/sync";
 import { Tree, normName } from "@/lib/audit/books";
 import { guessMonth, safeName } from "@/lib/audit/files";
@@ -153,14 +153,22 @@ async function handle(request: NextRequest, action: string) {
 
   if (action === "file" || action === "file-done") {
     const name = String(b.name ?? "").slice(0, 200);
-    const folder = String(b.folder ?? "").slice(0, 300);
+    const folder = String(b.folder ?? "").slice(0, 300).replace(/^\.$/, ""); // "." = the folder itself
     const sha256 = String(b.sha256 ?? "");
     const size = Number(b.size) || 0;
     if (!name || !/^[a-f0-9]{64}$/.test(sha256) || size <= 0 || size > 50 * 1024 * 1024) return bad("Bad file");
     const kind = kindOfFolder(folder);
     const key = `audit/${code}/files/${kind}/${sha256.slice(0, 16)}-${safeName(name)}`;
     if (action === "file") {
-      if ((await fileIndex(code)).some((f) => f.sha256 === sha256)) return NextResponse.json({ skip: true });
+      const same = (await fileIndex(code)).find((f) => f.sha256 === sha256);
+      if (same) {
+        // the same file again (another name or sub-folder): noted on the one kept, so the register shows it was seen
+        const sub = folder.replace(/\\/g, "/");
+        if (same.name !== name || (same.folder ?? "") !== sub)
+          await update<FileEntry[]>(K.files(code), () => [], (list) => list.map((f) => (f.sha256 !== sha256 || (f.copies ?? []).some((c) => c.name === name && (c.folder ?? "") === sub) ? f
+            : { ...f, copies: [...(f.copies ?? []), { name, folder: sub || undefined, at: new Date().toISOString() }].slice(-10) }))).catch(() => null);
+        return NextResponse.json({ skip: true });
+      }
       const type = /\.json$/i.test(name) ? "application/json" : "application/octet-stream";
       return NextResponse.json({ skip: false, key, url: await uploadUrl(key, type, false), contentType: type });
     }
@@ -171,7 +179,8 @@ async function handle(request: NextRequest, action: string) {
       const m = await read<Masters | null>(K.masters(code), null);
       bank = m?.ledgers.find((l) => safeName(l.name) === sub || normName(l.name) === normName(sub))?.name;
     }
-    const entry = { key, name, kind, month: guessMonth(name, String(b.modified ?? "")), bank, size, sha256, from: `agent:${pc}`, at: new Date().toISOString() };
+    const modified = b.modified && !isNaN(Date.parse(String(b.modified))) ? new Date(String(b.modified)).toISOString() : undefined;
+    const entry: FileEntry = { key, name, kind, month: guessMonth(name, String(b.modified ?? "")), bank, size, sha256, from: `agent:${pc}`, at: new Date().toISOString(), folder: folder.replace(/\\/g, "/") || undefined, modified };
     await addFile(code, entry);
     if (kind === "marg") await onMargFile(code, entry).catch(() => null); // back-dated changes since the last Marg file
     return NextResponse.json({ ok: true });

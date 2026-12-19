@@ -12,7 +12,7 @@ import { act, isOpen, syncFindings, type Actor } from "./issues";
 import { billKey, billsFromDocs, compareMargTally, margTallyFindings, readSalesSheet, trackMargTally, type MargBill, type MargChangeNote, type MtCompare, type MtItem } from "./marg";
 import { registerBills } from "./registers";
 import type { FileEntry } from "./report";
-import { fileIndex, K, loadBooks, read, settingsOf, syncState, update } from "./server";
+import { auditFrom, fileIndex, K, loadBooks, read, settingsOf, syncState, update } from "./server";
 import { readSheets } from "./sheets";
 import type { Issue } from "./types";
 
@@ -52,6 +52,17 @@ export async function readMargBills(f: FileEntry): Promise<{ bills: MargBill[]; 
 
 export async function margTallyOf(code: string) {
   return read<MargTallyState | null>(K.margTally(code), null);
+}
+
+/** For the screens: only the bills dated from the client's "Audit from" day (earlier ones are not queries). */
+export function margTallyFrom(st: MargTallyState | null, since: string): MargTallyState | null {
+  if (!st) return st;
+  const items = st.items.filter((i) => i.date >= since);
+  const open = items.filter((i) => i.status === "open");
+  return {
+    ...st, items, waiting: st.waiting.filter((r) => r.date >= since), days: st.days.filter((d) => d.date >= since),
+    summary: { ...st.summary, open: open.length, backdated: open.filter((i) => i.backdated).length },
+  };
 }
 
 /** Marg's own back-dated changes by bill (kind|billKey), the latest of each, from the Marg files compared so far. */
@@ -113,7 +124,7 @@ export async function refreshMargTally(code: string, who: { name: string } = DES
   // the differences onto the query list (opened, kept, or closed once Tally agrees)
   const openBills = new Set(done.items.filter((i) => i.status === "open").map((i) => `${i.kind}|${billKey(i.no)}`));
   await update<Issue[]>(K.issues(code), () => [], (issues) => {
-    const r = syncFindings(issues, margTallyFindings(done.items), { areas: ["sales"], from: "2000-01-01", to: "2999-12-31", keys: ["marg:tally:"] }, s.staff ? { id: s.staff.id, name: s.staff.name } : null);
+    const r = syncFindings(issues, margTallyFindings(done.items), { areas: ["sales"], from: "2000-01-01", to: "2999-12-31", keys: ["marg:tally:"], since: auditFrom(s) }, s.staff ? { id: s.staff.id, name: s.staff.name } : null);
     // Marg's back-dated change points of the days compared: closed once Tally agrees with Marg for that bill
     return r.issues.map((i) => {
       if (!i.key.startsWith("gst:marg:") || !isOpen(i) || !i.date || i.date < period.from || i.date > period.to) return i;

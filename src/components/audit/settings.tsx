@@ -61,6 +61,10 @@ export function SettingsTab({ code, o, reload }: { code: string; o: Overview; re
         <CardContent className="space-y-3 text-sm">
           <label className="block space-y-1"><span className="text-xs text-muted-foreground">Name</span><Input disabled={!admin} value={s.name} onChange={(e) => set("name", e.target.value)} /></label>
           <label className="block space-y-1"><span className="text-xs text-muted-foreground">Company name exactly as in Tally</span><Input disabled={!admin} value={s.tallyCompany} onChange={(e) => set("tallyCompany", e.target.value)} /></label>
+          <label className="block space-y-1">
+            <span className="text-xs text-muted-foreground">Audit from: queries are raised and shown only for vouchers / bills dated from this day (the books before it were taken only to learn the software). Points of earlier dates stay stored but unseen; move the day back to see them.</span>
+            <Input type="date" disabled={!admin} value={s.auditFrom ?? "2026-04-01"} onChange={(e) => e.target.value && set("auditFrom", e.target.value)} />
+          </label>
           <label className="block space-y-1"><span className="text-xs text-muted-foreground">GSTIN</span><Input disabled={!admin} value={s.gstin} onChange={(e) => set("gstin", e.target.value.toUpperCase())} /></label>
           <div className="grid grid-cols-2 gap-2">
             <label className="space-y-1"><span className="text-xs text-muted-foreground">Kind</span>
