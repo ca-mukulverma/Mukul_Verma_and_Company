@@ -1,4 +1,4 @@
-import { addHeads, addPayments, Gstr2bRead, Gstr3bRead, Heads, isNil, Payment3b, paymentUsable, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
+import { addHeads, addPayments, Gstr2bRead, Gstr3bRead, Heads, isNil, netSales, Payment3b, paymentUsable, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
 import { buildPeriod, DocRead, monthLabel, PeriodResult, RowKey, sumRows } from "@/lib/gst-read/working";
 import { bookRatesOf, claimedTotal, gstr1Rates, YEAR_KEY, type BookRates, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
 import type { AmendLine } from "@/lib/gst-read/detail";
@@ -362,6 +362,10 @@ export interface YearReturns {
   // Months whose GSTR-1 is a nil return (its PDF shows nil, or marked so):
   // no GSTR-1 JSON exists on the portal for them
   nilGstr1?: string[];
+  // IFF months (a quarterly filer's first two months) whose IFF PDF shows
+  // invoices: their JSON is needed for rate-wise, as the quarter's GSTR-1
+  // JSON holds only the invoices of its own return
+  iff?: { month: string; h: Heads }[];
 }
 
 export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearReturns {
@@ -402,6 +406,7 @@ export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearRetur
     missing3b: periods.filter((p) => !p.files.some((f) => f.kind === "GSTR3B_PDF" && f.docId)).map((p) => p.start),
     missing2b: periods.filter((p) => p.files.some((f) => f.kind === "GSTR2B_JSON" && !f.docId)).map((p) => p.start),
     nilGstr1: periods.flatMap((p) => p.files.filter((f) => f.kind === "GSTR1_JSON" && f.nilReturn).map((f) => f.month)),
+    iff: iffMonths(periods, docs),
     amendments: periods.map((p) => ({
       start: p.start,
       months: p.months,
@@ -409,6 +414,23 @@ export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearRetur
       pdfMonths: p.files.filter((f) => f.kind === "GSTR1_PDF" && f.state === "ok").map((f) => f.month),
     })),
   };
+}
+
+// The IFF PDFs of the year's months with invoices in them (latest read of a
+// month), net of notes
+function iffMonths(periods: PeriodResult[], docs: DocRead[]): { month: string; h: Heads }[] {
+  const months = new Set(periods.flatMap((p) => p.months));
+  const latest = new Map<string, DocRead>();
+  for (const d of docs) {
+    const r = d.read;
+    if (r.form !== "IFF" || r.source !== "PDF" || !months.has(r.month)) continue;
+    const was = latest.get(r.month);
+    if (!was || was.createdAt < d.createdAt) latest.set(r.month, d);
+  }
+  return [...latest.entries()]
+    .map(([month, d]) => ({ month, h: d.read.form === "IFF" ? netSales(d.read.rows) : { ...ZERO } }))
+    .filter((x) => !isNil(x.h, 0.01))
+    .sort((a, b) => a.month.localeCompare(b.month));
 }
 
 // ── Amendments by the year of the document amended ──
@@ -860,6 +882,16 @@ export function gstr9Checks(
       const nil = new Set(y.nilGstr1 ?? []);
       const missing = needed.filter((n) => d.gstr1.missing.includes(n.month) && !nil.has(n.month));
       if (missing.length) checks.push({ level: "warn", text: `GSTR-1 JSON not saved for ${missing.map((n) => label(n.key)).join(", ")}: rate-wise and HSN are incomplete` });
+      // IFF: the quarter's GSTR-1 JSON doesn't hold the invoices filed by
+      // IFF in its first two months; each IFF month's own JSON does
+      const iffOpen = (y.iff ?? []).filter((x) => !d.gstr1.monthsRead.includes(x.month));
+      if (iffOpen.length) {
+        const short = addHeads(...iffOpen.map((x) => x.h));
+        checks.push({
+          level: "warn",
+          text: `IFF JSON not saved for ${iffOpen.map((x) => `${monthLabel(x.month)} (${rupees(x.h.taxable)})`).join(", ")}: their invoices are not in the quarter's GSTR-1 JSON, so rate-wise is short by ${rupees(short.taxable)} (tax ${rupees(totalTax(short))}). Download each IFF month's JSON from the portal, upload it against its month and read again`,
+        });
+      }
       if (d.gstr1.later.length) checks.push({ level: "warn", text: `${d.gstr1.later.length} document(s) in this year's GSTR-1 are dated after the year: check their dates` });
     }
     checks.push(...amendChecks(amendSplit(y, d), label));

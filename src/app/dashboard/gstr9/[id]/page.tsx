@@ -612,6 +612,7 @@ function JobPage() {
         <TabsContent value="rates">
           <RatesTab
             nilMonths={job.year.nilGstr1 ?? []}
+            iff={job.year.iff ?? []}
             detail={detail}
             periods={periods}
             periodRates={rates}
