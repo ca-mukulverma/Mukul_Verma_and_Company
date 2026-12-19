@@ -17,7 +17,7 @@ import { logSent, mailDoc } from "@/lib/audit/share";
 import { pulledOn, validVoucher } from "@/lib/audit/sync";
 import { allBalances, balanceOn, monthsBetween, normName, r2, Tree } from "@/lib/audit/books";
 import { cashCountDifference, cashLedgers } from "@/lib/audit/cash";
-import { LEDGER_PROMPT, ledgerAnswer, ledgerRequest, queryList } from "@/lib/audit/claude";
+import { LEDGER_PROMPT, ledgerAnswer, ledgerRequest, queryIssues, queryList } from "@/lib/audit/claude";
 import { guessMonth, safeName } from "@/lib/audit/files";
 import { allowed, awaitingVerdict, handover, manualIssue, newId, syncFindings, visitOrder, type Action, type HandoverSheet } from "@/lib/audit/issues";
 import { checklist, FILE_KINDS, missingFiles, type FileEntry, type FileKind, type Report15 } from "@/lib/audit/report";
@@ -453,10 +453,13 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       case "query": {
         const p = z.object({ areas: z.array(z.string()).optional(), ids: z.array(z.string()).optional() }).safeParse(b ?? {});
         const issues = (await issuesOf(code)).filter(onVisitList);
-        const text = queryList(issues, s, { areas: p.success ? p.data.areas : undefined, ids: p.success ? p.data.ids : undefined, by: who.name });
-        const ids = p.success && p.data.ids?.length ? p.data.ids : [];
-        if (ids.length) await actOn(code, ids, { kind: "ask", whom: s.contacts[0]?.name ?? "Accounts team", note: "Sent in the problem list" }, who);
-        return NextResponse.json({ text });
+        const opts = { areas: p.success ? p.data.areas : undefined, ids: p.success ? p.data.ids : undefined };
+        // Every point in the list is marked as asked, not only picked ones
+        const ids = queryIssues(issues, opts).map((i) => i.id);
+        if (!ids.length) return bad("No open points to put in the problem list");
+        const text = queryList(issues, s, { ...opts, by: who.name });
+        await actOn(code, ids, { kind: "ask", whom: s.contacts[0]?.name ?? "Accounts team", note: "Sent in the problem list" }, who);
+        return NextResponse.json({ text, count: ids.length });
       }
       case "export": {
         const p = z.object({ format: z.enum(["xlsx", "pdf"]), doc: DOC }).safeParse(b);

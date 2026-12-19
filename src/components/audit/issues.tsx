@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Check, ClipboardCopy, Plus, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { categories, categoryOf } from "@/lib/audit/categories";
 import type { Issue, Visit } from "@/lib/audit/types";
-import { call, day, inr, when } from "./api";
+import { call, day, inr, todayIst, when } from "./api";
 import { FollowUpCard } from "./followup";
 import type { Overview } from "./overview";
 import { ShareBar, WhatsAppDialog } from "./ui";
@@ -34,6 +34,10 @@ export function IssuesTab({ code, o, reload }: { code: string; o: Overview; relo
   const [adding, setAdding] = useState(false);
   const [queryText, setQueryText] = useState<string | null>(null);
   const [wa, setWa] = useState(false);
+  const [busy, setBusy] = useState("");
+  // The add form and the problem list open right under the buttons; scrolled to so the tap visibly does something
+  const panel = useRef<HTMLDivElement>(null);
+  const showPanel = () => setTimeout(() => panel.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
 
   const load = useCallback(() => {
     call<{ issues: Issue[] }>(code, "issues", "GET", undefined, { view }).then((d) => setList(d?.issues ?? []));
@@ -41,7 +45,8 @@ export function IssuesTab({ code, o, reload }: { code: string; o: Overview; relo
   useEffect(load, [load]);
   useEffect(() => {
     call<{ visits: Visit[] }>(code, "visit").then((d) => {
-      const v = d?.visits.find((x) => !x.finished && x.byId === o.who.id && x.date === new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10));
+      // My visit still open: today's, or an earlier one never finished (so it can still be finished)
+      const v = d?.visits.find((x) => !x.finished && x.byId === o.who.id);
       setVisit(v ?? null);
     });
   }, [code, o.who.id]);
@@ -54,18 +59,32 @@ export function IssuesTab({ code, o, reload }: { code: string; o: Overview; relo
     return true;
   }
   async function startVisit() {
+    if (busy) return;
+    setBusy("start");
     const r = await call<{ visit: Visit }>(code, "visit", "POST", {});
+    setBusy("");
     if (r) { setVisit(r.visit); toast.success("Visit started – mark each point Done or Not done"); }
   }
   async function finishVisit() {
-    if (!visit) return;
-    const note = prompt("Anything to note about this visit? (optional)") ?? undefined;
-    const r = await call<{ visit: Visit }>(code, "visit", "POST", { id: visit.id, finish: true, note });
-    if (r) { setVisit(null); toast.success(`Visit finished: ${r.visit.checked.length} point(s) marked, ${r.visit.found.length} added`); }
+    if (!visit || busy) return;
+    // Cancel on the note box keeps the visit on
+    const note = prompt("Finish this visit? Anything to note about it (optional):", "");
+    if (note === null) return;
+    setBusy("finish");
+    const r = await call<{ visit: Visit }>(code, "visit", "POST", { id: visit.id, finish: true, note: note.trim() || undefined });
+    setBusy("");
+    if (r) { setVisit(null); reload(); toast.success(`Visit finished: ${r.visit.checked.length} point(s) marked, ${r.visit.found.length} added`); }
   }
   async function problemList() {
-    const r = await call<{ text: string }>(code, "query", "POST", picked.length ? { ids: picked } : area ? { areas: [area] } : {});
-    if (r) { setQueryText(r.text); setPicked([]); load(); }
+    if (busy) return;
+    // Picked points, else what is on screen for a chosen kind, else the chosen area, else every open point
+    const onScreen = kind ? shown.filter((i) => i.status !== "closed").map((i) => i.id) : [];
+    const body = picked.length ? { ids: picked } : onScreen.length ? { ids: onScreen } : area ? { areas: [area] } : {};
+    if (kind && !picked.length && !onScreen.length) return toast.error("No open points of this kind");
+    setBusy("query");
+    const r = await call<{ text: string; count: number }>(code, "query", "POST", body);
+    setBusy("");
+    if (r) { setQueryText(r.text); setPicked([]); setAdding(false); load(); reload(); showPanel(); toast.success(`Problem list ready: ${r.count} point(s)`); }
   }
 
   const inArea = (list ?? []).filter((i) => !area || i.area === area);
@@ -83,24 +102,42 @@ export function IssuesTab({ code, o, reload }: { code: string; o: Overview; relo
         <CardContent className="flex flex-wrap items-center gap-2 pt-6">
           {canWrite && (visit ? (
             <>
-              <Badge>Visit on since {when(visit.started)}</Badge>
-              <Button size="sm" variant="outline" onClick={finishVisit}>Finish visit</Button>
+              <Badge>{visit.date === todayIst() ? "Visit on" : "Visit not finished"} since {when(visit.started)}</Badge>
+              <Button size="sm" variant="outline" disabled={!!busy} onClick={finishVisit}>{busy === "finish" ? "Finishing…" : "Finish visit"}</Button>
             </>
-          ) : <Button size="sm" onClick={startVisit}>Start today&apos;s visit</Button>)}
-          <select className="rounded border bg-background px-2 py-1.5 text-sm" value={view} onChange={(e) => setView(e.target.value as View)}>
+          ) : <Button size="sm" disabled={!!busy} onClick={startVisit}>{busy === "start" ? "Starting…" : "Start today’s visit"}</Button>)}
+          <select className="rounded border bg-background px-2 py-1.5 text-sm" value={view} onChange={(e) => { setView(e.target.value as View); setList(null); setShownCount(60); }}>
             <option value="visit">Visit order</option>
             <option value="open">All open</option>
             {reviewer && <option value="verdict">Reasons to judge</option>}
             <option value="all">All, also closed</option>
           </select>
-          <select className="rounded border bg-background px-2 py-1.5 text-sm" value={area} onChange={(e) => setArea(e.target.value)}>
+          <select className="rounded border bg-background px-2 py-1.5 text-sm" value={area} onChange={(e) => { setArea(e.target.value); setKind(""); setPicked([]); setShownCount(60); }}>
             <option value="">Every area</option>
             {o.areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
-          {canWrite && <Button size="sm" variant="outline" onClick={() => setAdding((x) => !x)}><Plus className="mr-1 h-4 w-4" />Add a point</Button>}
-          {canWrite && <Button size="sm" variant="outline" onClick={problemList}>{picked.length ? `Problem list (${picked.length})` : "Problem list for accounts team"}</Button>}
+          {canWrite && <Button size="sm" variant="outline" onClick={() => { setAdding((x) => { if (!x) showPanel(); return !x; }); }}><Plus className="mr-1 h-4 w-4" />{adding ? "Close the form" : "Add a point"}</Button>}
+          {canWrite && <Button size="sm" variant="outline" disabled={!!busy} onClick={problemList}>{busy === "query" ? "Preparing…" : picked.length ? `Problem list (${picked.length})` : kind ? `Problem list: ${kind}` : "Problem list for accounts team"}</Button>}
         </CardContent>
       </Card>
+
+      <div ref={panel} className="scroll-mt-4 space-y-4">
+        {adding && <AddIssue code={code} o={o} area={area} visitId={visit?.id} close={() => setAdding(false)} done={() => { setAdding(false); load(); reload(); }} />}
+
+        {queryText && (
+          <Card>
+            <CardContent className="space-y-2 pt-6">
+              <p className="text-sm text-muted-foreground">Copy it, or send it on WhatsApp to {o.settings.contacts[0]?.name ?? "the accounts team"}. Nothing goes to the client unless you send it. The points in it are marked as asked.</p>
+              <Textarea value={queryText} readOnly rows={10} className="font-mono text-xs" />
+              <div className="flex gap-2">
+                <Button size="sm" onClick={() => { navigator.clipboard.writeText(queryText).then(() => toast.success("Copied"), () => toast.error("Could not copy – select the text and copy it")); }}><ClipboardCopy className="mr-1 h-4 w-4" />Copy</Button>
+                <Button size="sm" variant="outline" onClick={() => setWa(true)}>WhatsApp</Button>
+                <Button size="sm" variant="ghost" onClick={() => setQueryText(null)}>Close</Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+      </div>
 
       <FollowUpCard code={code} o={o} />
 
@@ -121,23 +158,7 @@ export function IssuesTab({ code, o, reload }: { code: string; o: Overview; relo
         </CardContent>
       </Card>
 
-      {queryText && (
-        <Card>
-          <CardContent className="space-y-2 pt-6">
-            <p className="text-sm text-muted-foreground">Copy it, or send it on WhatsApp to {o.settings.contacts[0]?.name ?? "the accounts team"}. Nothing goes to the client unless you send it. The points are marked as asked.</p>
-            <Textarea value={queryText} readOnly rows={10} className="font-mono text-xs" />
-            <div className="flex gap-2">
-              <Button size="sm" onClick={() => { navigator.clipboard.writeText(queryText); toast.success("Copied"); }}><ClipboardCopy className="mr-1 h-4 w-4" />Copy</Button>
-              <Button size="sm" variant="outline" onClick={() => setWa(true)}>WhatsApp</Button>
-              <Button size="sm" variant="ghost" onClick={() => setQueryText(null)}>Close</Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
       {wa && queryText && <WhatsAppDialog code={code} text={queryText} contacts={o.settings.contacts} what="Problem list" close={() => setWa(false)} />}
-
-      {adding && <AddIssue code={code} o={o} visitId={visit?.id} done={() => { setAdding(false); load(); reload(); }} />}
 
       {!list ? <Skeleton className="h-48" /> : !shown.length ? <p className="text-sm text-muted-foreground">Nothing here.</p> : (
         <div className="space-y-3">
@@ -233,12 +254,19 @@ function IssueCard({ i, o, reviewer, canWrite, marked, picked, pick, act }: { i:
   );
 }
 
-function AddIssue({ code, o, visitId, done }: { code: string; o: Overview; visitId?: string; done: () => void }) {
-  const [f, setF] = useState({ area: "cash", severity: "medium", title: "", detail: "", date: "", voucher: "", party: "", amount: "" });
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+function AddIssue({ code, o, area, visitId, close, done }: { code: string; o: Overview; area: string; visitId?: string; close: () => void; done: () => void }) {
+  const [f, setF] = useState({ area: area || (o.areas.some((a) => a.id === "cash") ? "cash" : o.areas[0]?.id ?? ""), severity: "medium", title: "", detail: "", date: "", voucher: "", party: "", amount: "" });
+  const [saving, setSaving] = useState(false);
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((cur) => ({ ...cur, [k]: e.target.value }));
   async function save() {
-    const r = await call(code, "issues", "PUT", { area: f.area, severity: f.severity, title: f.title, detail: f.detail || undefined, date: f.date || undefined, voucher: f.voucher || undefined, party: f.party || undefined, amount: f.amount ? Number(f.amount) : undefined, visitId });
-    if (r) { toast.success("Added"); done(); }
+    if (saving) return;
+    if (f.title.trim().length < 3) return toast.error("Write what the problem is");
+    const amount = f.amount.trim() ? Number(f.amount) : undefined;
+    if (amount !== undefined && !Number.isFinite(amount)) return toast.error("The amount is not a number");
+    setSaving(true);
+    const r = await call(code, "issues", "PUT", { area: f.area, severity: f.severity, title: f.title.trim(), detail: f.detail.trim() || undefined, date: f.date || undefined, voucher: f.voucher.trim() || undefined, party: f.party.trim() || undefined, amount, visitId });
+    setSaving(false);
+    if (r) { toast.success(visitId ? "Added to this visit" : "Added"); done(); }
   }
   return (
     <Card>
@@ -251,7 +279,10 @@ function AddIssue({ code, o, visitId, done }: { code: string; o: Overview; visit
         <Input placeholder="Voucher no." value={f.voucher} onChange={set("voucher")} />
         <Input placeholder="Party" value={f.party} onChange={set("party")} />
         <Input type="number" inputMode="decimal" placeholder="Amount" value={f.amount} onChange={set("amount")} />
-        <Button className="sm:col-span-2" onClick={save}>Add</Button>
+        <div className="flex gap-2 sm:col-span-2">
+          <Button className="flex-1" disabled={saving} onClick={save}>{saving ? "Adding…" : "Add"}</Button>
+          <Button variant="ghost" onClick={close}>Cancel</Button>
+        </div>
       </CardContent>
     </Card>
   );

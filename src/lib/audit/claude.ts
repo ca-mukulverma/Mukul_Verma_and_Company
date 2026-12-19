@@ -72,12 +72,17 @@ export function ledgerAnswer(text: string, m: Masters): { findings: Finding[]; n
 // ------------------------------------------------------------------ 2. the problem list for the client's accounts team (plan C-6)
 
 /** A message MVC staff send to the accounts team (WhatsApp / print). Hinglish, as the team is used to. */
-export function queryList(issues: Issue[], s: AuditSettings, opts: { areas?: string[]; ids?: string[]; by: string }): string {
-  const list = issues
+/** The open points a problem list covers: the picked ones, else those of the chosen areas, else all. */
+export function queryIssues(issues: Issue[], opts: { areas?: string[]; ids?: string[] }): Issue[] {
+  return issues
     .filter(isOpen)
     .filter((i) => (opts.ids?.length ? opts.ids.includes(i.id) : true))
     .filter((i) => (opts.areas?.length ? opts.areas.includes(i.area) : true))
     .sort((a, b) => a.area.localeCompare(b.area) || (a.date ?? "").localeCompare(b.date ?? ""));
+}
+
+export function queryList(issues: Issue[], s: AuditSettings, opts: { areas?: string[]; ids?: string[]; by: string }): string {
+  const list = queryIssues(issues, opts);
   const to = s.contacts[0]?.name ?? "Accounts team";
   const lines = list.map((i, n) => {
     const ref = [i.date, i.voucher ? `Vch ${i.voucher}` : "", i.party, i.amount ? inr(i.amount) : ""].filter(Boolean).join(", ");
