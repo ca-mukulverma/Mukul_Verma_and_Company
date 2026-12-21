@@ -8,7 +8,7 @@ import { loadPeriods } from "@/lib/gst-working";
 import { paymentUsable, type GstRead } from "@/lib/gst-read/types";
 import type { DocRead, PeriodResult } from "@/lib/gst-read/working";
 import { buildPartyPeriods, year2b, yearReturns } from "@/lib/gstr9-working";
-import { allFiled, allMonths, billDescription, FILE_KINDS, files9c, fyLabel, isMonthlyKind, stageOf, type Gstr9FileKind } from "@/lib/gstr9";
+import { allFiled, allMonths, billDescription, FILE_KINDS, files9c, fyLabel, isMonthlyKind, readFilingQuarters, stageOf, type Gstr9FileKind } from "@/lib/gstr9";
 import { defaultBillType, getBillingManagerIds, notifyBillingUsers } from "@/lib/billing";
 import { readDetail } from "@/lib/gstr9-detail";
 import { readJobBooks } from "@/lib/gstr9-books";
@@ -101,18 +101,21 @@ export interface JobReturns {
   source: "client" | "job";
 }
 
-export async function jobReturns(job: { id: string; clientId: string | null; financialYear: number }) {
+export async function jobReturns(job: { id: string; clientId: string | null; financialYear: number; filingQuarters?: unknown }) {
   const fy = job.financialYear;
+  // Quarters set by hand: those quarterly, every other month monthly
+  const quarters = readFilingQuarters(job.filingQuarters, fy);
+  const set = quarters ? (month: string) => (quarters.includes(month) ? ("QUARTERLY" as const) : ("MONTHLY" as const)) : undefined;
   let periods: PeriodResult[];
   let docs: DocRead[];
   if (job.clientId) {
     [periods, docs] = await Promise.all([
-      loadPeriods([job.clientId], fyStart(fy), fyEnd(fy)).then((m) => m.get(job.clientId!) ?? []),
+      loadPeriods([job.clientId], fyStart(fy), fyEnd(fy), set).then((m) => m.get(job.clientId!) ?? []),
       clientDocs(job.clientId, fy),
     ]);
   } else {
     docs = await jobDocs(job.id);
-    periods = buildPartyPeriods(docs, `${fy}-04`, `${fy + 1}-03`);
+    periods = buildPartyPeriods(docs, `${fy}-04`, `${fy + 1}-03`, quarters);
   }
   return { periods, year: yearReturns(periods, docs), itc2b: year2b(periods, docs), source: job.clientId ? ("client" as const) : ("job" as const) };
 }
@@ -168,6 +171,7 @@ export async function loadJob(id: string) {
     select: {
       ...jobListSelect,
       prevYearAato: true,
+      filingQuarters: true,
       state: true,
       detail: true,
       books: true,
@@ -217,6 +221,8 @@ export async function loadJob(id: string) {
   return {
     ...jobRow(job),
     prevYearAato: num(job.prevYearAato),
+    // Quarters filed quarterly, set by hand (null: from the returns)
+    filingQuarters: readFilingQuarters(job.filingQuarters, job.financialYear),
     state: job.state,
     version: job.version,
     detail: readDetail(job.detail),

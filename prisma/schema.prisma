@@ -1856,6 +1856,10 @@ model Gstr9Job {
   panTurnover    Decimal?     @db.Decimal(15, 2)
   prevYearAato   Decimal?     @db.Decimal(15, 2)
   gstr9cMode     Gstr9cMode   @default(optional_not_filing)
+  // Filing frequency set by hand (a QRMP filer for some quarters of the
+  // year, monthly now): the quarters filed quarterly, by their first month
+  // ["2025-04", "2025-07"]. null: decided from the returns, as usual
+  filingQuarters Json?
   // The working: books typed, overrides, remarks (lib/gstr9-working.ts).
   // version goes up on every save; a save on an older version is refused.
   state          Json?

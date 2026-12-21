@@ -67,7 +67,14 @@ const monthsOf = (start: Date, count: number) => Array.from({ length: count }, (
 // Every client's periods from one month to another (a quarter is included
 // when it starts in the range). The GST items decide monthly or quarterly;
 // the client's GST work, or the uploaded 3B, for periods without items.
-export async function loadPeriods(clientIds: string[], from: Date, to: Date): Promise<Map<string, PeriodResult[]>> {
+// set: the frequency set by hand for some months (a GSTR-9 whose party was a
+// quarterly filer that year), over the items and the client's GST work
+export async function loadPeriods(
+  clientIds: string[],
+  from: Date,
+  to: Date,
+  set?: (month: string) => ComplianceFrequency | null
+): Promise<Map<string, PeriodResult[]>> {
   const result = new Map<string, PeriodResult[]>();
   if (clientIds.length === 0) return result;
   const until = periodEndOf("QUARTERLY", to);
@@ -99,7 +106,9 @@ export async function loadPeriods(clientIds: string[], from: Date, to: Date): Pr
       const startsHere = mine.filter((i) => i.periodStart.getTime() === m.getTime());
       const quarterStart = [4, 7, 10, 1].includes(m.getUTCMonth() + 1);
       let frequency: ComplianceFrequency = "MONTHLY";
-      if (startsHere.length) frequency = startsHere.some((i) => i.frequency === "QUARTERLY") ? "QUARTERLY" : "MONTHLY";
+      const byHand = set?.(key) ?? null;
+      if (byHand) frequency = byHand;
+      else if (startsHere.length) frequency = startsHere.some((i) => i.frequency === "QUARTERLY") ? "QUARTERLY" : "MONTHLY";
       else if (mySub) frequency = frequencyAt(mySub, m);
       else if (myDocs.some((d) => d.read.form === "GSTR3B" && d.read.quarterly && d.read.month === monthKey(addMonths(m, 2)))) frequency = "QUARTERLY";
       const quarterly = frequency === "QUARTERLY" && quarterStart;
@@ -110,8 +119,9 @@ export async function loadPeriods(clientIds: string[], from: Date, to: Date): Pr
           months,
           quarterly,
           docs: myDocs.filter((d) => months.includes(d.read.month)),
-          gstr1: info(startsHere.find((i) => i.workType.kind === "GSTR1")),
-          gstr3b: info(startsHere.find((i) => i.workType.kind === "GSTR3B")),
+          // Set by hand: only an item of the same frequency is this period's
+          gstr1: info(startsHere.find((i) => i.workType.kind === "GSTR1" && (!byHand || (i.frequency === "QUARTERLY") === quarterly))),
+          gstr3b: info(startsHere.find((i) => i.workType.kind === "GSTR3B" && (!byHand || (i.frequency === "QUARTERLY") === quarterly))),
         })
       );
       m = addMonths(m, months.length);
