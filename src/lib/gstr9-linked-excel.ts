@@ -205,7 +205,7 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
   // ── Last year's GSTR-9 (tables 8C, 10–13) ──
   const prevRows = state.portal?.prev?.rows ?? null;
   const prevRow = new Map<string, number>();
-  const PREV_COLS: Col[] = ["taxable", "central", "state", "integrated", "cess"];
+  const PREV_COLS: Col[] = ["taxable", "integrated", "central", "state", "cess"];
   if (prevRows) {
     const ws = add(PREV);
     ws.getCell(1, 1).value = `Last year's GSTR-9 as filed (read from ${state.portal?.prev?.fileName ?? "the PDF"} or typed)`;

@@ -89,7 +89,7 @@ function toHeads(amounts: number[] | null): Heads {
   return { ...ZERO, taxable: amounts[0] };
 }
 
-type Part = "b2b" | "b2bRcm" | "b2c" | "exports" | "taxFree" | "amend" | "notes" | "notesAmend" | "advIn" | "advOut" | "advInAmend" | "advOutAmend" | "end";
+type Part = "b2b" | "b2bRcm" | "b2c" | "exports" | "taxFree" | "amend" | "amendB2c" | "notes" | "notesAmend" | "advIn" | "advOut" | "advInAmend" | "advOutAmend" | "end";
 
 const SECTIONS: [RegExp, Part][] = [
   [/^4A\s*[-–]/, "b2b"],
@@ -101,7 +101,7 @@ const SECTIONS: [RegExp, Part][] = [
   [/^9A\s*[-–]/, "amend"],
   [/^9B\s*[-–]/, "notes"],
   [/^9C\s*[-–]/, "notesAmend"],
-  [/^10\s*[-–]/, "amend"],
+  [/^10\s*[-–]/, "amendB2c"],
   [/^11A\(1\)/, "advIn"],
   [/^11B\(1\)/, "advOut"],
   [/^11A\s*[-–]/, "advInAmend"],
@@ -117,6 +117,7 @@ const VALUE_LINE: Record<Exclude<Part, "end">, RegExp> = {
   exports: /^Total\b/,
   taxFree: /^Total\b/,
   amend: /^Net differential amount/i,
+  amendB2c: /^Net differential amount/i,
   notes: /^Total - Net off/i,
   notesAmend: /^Net differential amount/i,
   advIn: /^Total\b/,
@@ -139,7 +140,7 @@ export function readSalesPdf(lines: string[]): SalesRead | null {
   if (!when || !gstin) return null;
 
   const parts: Record<Exclude<Part, "end">, Heads> = {
-    b2b: { ...ZERO }, b2bRcm: { ...ZERO }, b2c: { ...ZERO }, exports: { ...ZERO }, taxFree: { ...ZERO }, amend: { ...ZERO },
+    b2b: { ...ZERO }, b2bRcm: { ...ZERO }, b2c: { ...ZERO }, exports: { ...ZERO }, taxFree: { ...ZERO }, amend: { ...ZERO }, amendB2c: { ...ZERO },
     notes: { ...ZERO }, notesAmend: { ...ZERO }, advIn: { ...ZERO }, advOut: { ...ZERO }, advInAmend: { ...ZERO }, advOutAmend: { ...ZERO },
   };
   let current: Exclude<Part, "end"> | null = null;
@@ -149,6 +150,8 @@ export function readSalesPdf(lines: string[]): SalesRead | null {
     if (section) {
       if (section[1] === "end") break;
       current = section[1];
+      // 9A to unregistered persons (B2CL) is B2C: the heading can run on
+      if (current === "amend" && /unregistered|B2CL/i.test(`${lines[i]} ${lines[i + 1] ?? ""}`)) current = "amendB2c";
       taken = false;
       continue;
     }
@@ -164,7 +167,8 @@ export function readSalesPdf(lines: string[]): SalesRead | null {
     b2c: parts.b2c,
     exports: parts.exports,
     taxFree: parts.taxFree,
-    amendments: addHeads(parts.amend, parts.notesAmend),
+    amendments: addHeads(parts.amend, parts.amendB2c, parts.notesAmend),
+    amendB2c: parts.amendB2c,
     // Netted (debit notes – credit notes) in the PDF: kept as net credit notes
     creditNotes: subHeads(ZERO, notesNet),
     advances: subHeads(addHeads(parts.advIn, parts.advInAmend), addHeads(parts.advOut, parts.advOutAmend)),
@@ -175,7 +179,7 @@ export function readSalesPdf(lines: string[]): SalesRead | null {
   let unbalanced = false;
   if (total >= 0) {
     const stated = toHeads(amountsAfter(lines, total, 5));
-    const read = addHeads(parts.b2b, parts.b2c, parts.exports, parts.amend, parts.notes, parts.notesAmend, parts.advIn, parts.advInAmend);
+    const read = addHeads(parts.b2b, parts.b2c, parts.exports, parts.amend, parts.amendB2c, parts.notes, parts.notesAmend, parts.advIn, parts.advInAmend);
     const minusAdjusted = subHeads(read, addHeads(parts.advOut, parts.advOutAmend));
     // The stated total may or may not take in nil / exempt / non-GST supplies
     const off = (x: Heads) => Math.abs(round2(x.taxable - stated.taxable)) >= 1;

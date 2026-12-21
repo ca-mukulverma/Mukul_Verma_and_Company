@@ -561,6 +561,15 @@ it are kept, and the cell is marked). Later a **Portal auto-filled** and a
 | 17 | HSN outward: HSN, description, UQC, quantity, taxable value, concessional rate (Y/N), rate, taxes | GSTR-1 table 12 summed over the year, corrected as in the working's HSN sheet |
 | 18 | HSN inward | Typed (optional) |
 
+**GSTR-1A amendments go into 4A / 4B, not 4K / 4L**, as the portal does:
+the 1A PDF's B2C amendments (9A to unregistered persons, table 10) are netted
+into 4A, the rest (9A, 9C) into 4B (`oneAAmend`). 4K / 4L hold only the
+amendments made through GSTR-1. A 1A PDF read before the B2C part was kept
+counts in 4B, with a check to read it again.
+
+**Tax heads are always shown IGST, CGST, SGST, cess** (screens, Excel and the
+GSTR-9 PDF), though the portal's own PDF is read in its order.
+
 **Amendments (4K / 4L) by the year of the document amended.** An amendment
 belongs to the year of the invoice or note it amends. This year's go to 4K (+)
 / 4L (−), net by head; an earlier year's stay out of table 4, as the portal

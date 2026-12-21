@@ -92,11 +92,11 @@ export function unreadFile(list: FileRow[], read: { fileName: string; at: string
 }
 
 const PREV_ROWS: { code: string; label: string; cols: Col[] }[] = [
-  { code: "8C", label: "8C: ITC of last year taken this year (as shown last year)", cols: ["central", "state", "integrated", "cess"] },
-  { code: "10", label: "10: last year's supplies declared in this year's returns (+)", cols: ["taxable", "central", "state", "integrated", "cess"] },
-  { code: "11", label: "11: last year's supplies reduced in this year's returns (−)", cols: ["taxable", "central", "state", "integrated", "cess"] },
-  { code: "12", label: "12: last year's ITC reversed in this year's GSTR-3B", cols: ["central", "state", "integrated", "cess"] },
-  { code: "13", label: "13: last year's ITC taken in this year's GSTR-3B (→ 6A1)", cols: ["central", "state", "integrated", "cess"] },
+  { code: "8C", label: "8C: ITC of last year taken this year (as shown last year)", cols: ["integrated", "central", "state", "cess"] },
+  { code: "10", label: "10: last year's supplies declared in this year's returns (+)", cols: ["taxable", "integrated", "central", "state", "cess"] },
+  { code: "11", label: "11: last year's supplies reduced in this year's returns (−)", cols: ["taxable", "integrated", "central", "state", "cess"] },
+  { code: "12", label: "12: last year's ITC reversed in this year's GSTR-3B", cols: ["integrated", "central", "state", "cess"] },
+  { code: "13", label: "13: last year's ITC taken in this year's GSTR-3B (→ 6A1)", cols: ["integrated", "central", "state", "cess"] },
 ];
 
 export function PortalPdfs({ files, state, onChange, readOnly }: { files: FileRow[]; state: WorkingState; onChange: (next: WorkingState) => void; readOnly: boolean }) {
@@ -145,7 +145,7 @@ export function PortalPdfs({ files, state, onChange, readOnly }: { files: FileRo
             <thead>
               <tr className="border-b text-muted-foreground">
                 <th className="px-2 py-1 text-left font-medium">Table</th>
-                {(["taxable", "central", "state", "integrated", "cess"] as Col[]).map((c) => (
+                {(["taxable", "integrated", "central", "state", "cess"] as Col[]).map((c) => (
                   <th key={c} className="px-2 py-1 text-right font-medium">
                     {COL_LABELS[c]}
                   </th>
@@ -156,7 +156,7 @@ export function PortalPdfs({ files, state, onChange, readOnly }: { files: FileRo
               {PREV_ROWS.map((r) => (
                 <tr key={r.code} className="border-b">
                   <td className="px-2 py-0.5">{r.label}</td>
-                  {(["taxable", "central", "state", "integrated", "cess"] as Col[]).map((c) => (
+                  {(["taxable", "integrated", "central", "state", "cess"] as Col[]).map((c) => (
                     <td key={c} className="px-1 py-0.5">
                       {r.cols.includes(c) ? <AmountInput value={state.portal?.prev?.rows[r.code]?.[c] ?? null} disabled={readOnly} onCommit={(n) => setPrev(r.code, c, n)} /> : null}
                     </td>

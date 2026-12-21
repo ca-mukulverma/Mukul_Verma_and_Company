@@ -16,6 +16,10 @@ export interface SalesRows {
   b2b: Heads;
   b2c: Heads;
   amendments: Heads;
+  // The part of amendments that is B2C (PDF tables 9A to unregistered
+  // persons and 10): GSTR-1A's go to GSTR-9 4A, the rest to 4B. Missing in a
+  // file read before it was kept
+  amendB2c?: Heads;
   creditNotes: Heads;
   debitNotes: Heads;
   taxFree: Heads;

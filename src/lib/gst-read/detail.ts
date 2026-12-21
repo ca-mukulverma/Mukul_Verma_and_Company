@@ -90,6 +90,8 @@ export interface AmendLine {
   // now – was; null when the original isn't read (the difference is then
   // only in the GSTR-1 PDF's table 9A / 9C / 10)
   change: Heads | null;
+  // Amended through GSTR-1A (GSTR-9 nets these into 4A / 4B, not 4K / 4L)
+  oneA?: boolean;
 }
 
 export interface HsnLine {
@@ -264,7 +266,7 @@ function readReturn(f: ReturnFile, docs: Map<string, Doc>, hsnByReturn: Map<stri
     if (amends.has(id)) return;
     const now = signed(d, docTotal(d));
     const was = before ? signed(before, docTotal(before)) : null;
-    amends.set(id, { sec: d.sec, gstin: d.gstin, num: d.num, orig, date: origDate ?? before?.date ?? d.date, filed, was, now, change: was ? subHeads(now, was) : null });
+    amends.set(id, { sec: d.sec, gstin: d.gstin, num: d.num, orig, date: origDate ?? before?.date ?? d.date, filed, was, now, change: was ? subHeads(now, was) : null, ...(isGstr1A(f) && { oneA: true }) });
   };
 
   for (const amend of [false, true]) {

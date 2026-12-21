@@ -20,16 +20,16 @@ export interface Gstr9PdfInput {
 // Column headings as in the form
 const HEAD: Record<Col, string> = {
   taxable: "Taxable Value",
+  integrated: "Integrated Tax",
   central: "Central Tax",
   state: "State Tax / UT Tax",
-  integrated: "Integrated Tax",
   cess: "Cess",
   payable: "Tax Payable",
   cash: "Paid through cash",
   itc: "Paid through ITC",
+  itcIntegrated: "ITC: Integrated Tax",
   itcCentral: "ITC: Central Tax",
   itcState: "ITC: State / UT Tax",
-  itcIntegrated: "ITC: Integrated Tax",
   itcCess: "ITC: Cess",
   paid: "Paid",
   interest: "Interest",
@@ -207,9 +207,9 @@ export function gstr9Pdf(input: Gstr9PdfInput): ArrayBuffer {
     { head: "Total Quantity", w: 18, get: (l) => String(l.qty ?? 0), right: true },
     { head: "Taxable Value", w: 29, get: (l) => indian(l.taxable), right: true },
     { head: "Rate of Tax", w: 12, get: (l) => `${l.rate}`, right: true },
+    { head: "Integrated Tax", w: 25, get: (l) => indian(l.igst), right: true },
     { head: "Central Tax", w: 25, get: (l) => indian(l.cgst), right: true },
     { head: "State Tax / UT Tax", w: 25, get: (l) => indian(l.sgst), right: true },
-    { head: "Integrated Tax", w: 25, get: (l) => indian(l.igst), right: true },
     { head: "Cess", w: 27, get: (l) => indian(l.cess), right: true },
   ];
   const hsnTable = (title: string, lines: Hsn17Line[]) => {
