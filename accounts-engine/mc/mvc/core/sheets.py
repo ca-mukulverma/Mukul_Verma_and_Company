@@ -54,7 +54,34 @@ def tables(path: str) -> list[tuple[str, list[list]]]:
         return [(os.path.basename(path), _csv_rows(path))]
     if ext in (".htm", ".html"):
         return [(os.path.basename(path), _html_rows(path))]
-    raise SheetError("Use the sheet as Excel (.xlsx / .xls) or CSV. A scanned PDF must first be turned into Excel.")
+    if ext == ".pdf":
+        return [(os.path.basename(path), pdf_rows(path))]
+    raise SheetError("Use the sheet as Excel (.xlsx / .xls), CSV or a PDF with a table (a scanned PDF must first be "
+                     "turned into Excel).")
+
+
+def pdf_rows(path: str) -> list[list]:
+    """The tables of a text PDF (e.g. a lender's repayment schedule), all pages one after the other. Cells that
+    wrap inside a table cell are joined ('4,50,60,0' + '00.00')."""
+    import pdfplumber
+    rows = []
+    with pdfplumber.open(path) as pdf:
+        for page in pdf.pages:
+            for t in page.extract_tables():
+                rows += [[(c or "").replace("\n", "") for c in r] for r in t]
+    if not rows:
+        raise SheetError("No table could be read from this PDF (a scanned PDF must first be turned into Excel).")
+    return rows
+
+
+def excel_date(v) -> dt.date | None:
+    """A date cell: a real date, text like 01.09.2026, or an Excel day number such as 46295 (= 30-Sep-2026)."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and 30000 < v < 80000:
+        return dt.date(1899, 12, 30) + dt.timedelta(days=int(v))
+    d = pdate(v)
+    if d is None and isinstance(v, str):
+        d = pdate(v.strip().replace(".", "/")) or date_in_text(v)
+    return d
 
 
 def match_columns(row: list, want: dict[str, list[str]]) -> dict[str, int]:
@@ -95,31 +122,51 @@ def date_in_text(t: str) -> dt.date | None:
 
 def records(path: str, want: dict[str, list[str]], need: tuple[str, ...] = (), any_of: tuple[str, ...] = ()) \
         -> list[dict]:
+    """Rows under every heading row of every sheet. A sheet may hold more than one table (e.g. a salary sheet with
+    a table for staff without PF and another for EPF staff): each new heading row starts a new table, and its
+    records carry the title written above it ('_title') and the table's number ('_table')."""
     out = []
     found_header = False
+
+    def is_header(row):
+        if any(isinstance(x, (int, float, dt.date)) and not isinstance(x, bool) for x in row):
+            return None                                   # a heading row has words only
+        if sum(1 for x in row if x not in (None, "")) < 2:
+            return None
+        c = match_columns(row, want)
+        exact = {f for f, i in c.items() if norm(row[i]) in {norm(n) for n in want[f]}}
+        if not exact:                                     # at least one heading must be a heading word exactly
+            return None
+        ok = all(k in c for k in need) and (not any_of or any(k in c for k in any_of)) and len(c) >= 2
+        return c if ok else None
     for name, rows in tables(path):
-        hdr, cols = None, {}
-        for i, row in enumerate(rows[:40]):
-            c = match_columns(row, want)
-            if all(k in c for k in need) and (not any_of or any(k in c for k in any_of)) and len(c) >= 2:
-                hdr, cols = i, c
-                break
-        if hdr is None:
-            continue
-        found_header = True
         hint = date_in_text(name)
-        for row in rows[:hdr]:
-            for cell in row:
-                if isinstance(cell, (dt.date, dt.datetime)):
-                    hint = pdate(cell)
-                elif cell and not hint:
-                    hint = date_in_text(str(cell))
-        for j, row in enumerate(rows[hdr + 1:], start=hdr + 2):
+        cols, title, table, last_text = None, "", 0, ""
+        for j, row in enumerate(rows, start=1):
             if not any(c not in (None, "") for c in row):
+                continue
+            c = is_header(row)
+            if c:
+                cols, title, table = c, last_text, table + 1
+                found_header = True
+                continue
+            filled = [x for x in row if x not in (None, "")]
+            if cols is None:
+                for cell in filled:
+                    if isinstance(cell, (dt.date, dt.datetime)):
+                        hint = pdate(cell)
+                    elif not hint:
+                        hint = date_in_text(str(cell))
+                if len(filled) == 1 and isinstance(filled[0], str):
+                    last_text = s(filled[0])
+                continue
+            if len(filled) == 1 and isinstance(filled[0], str) and len(filled[0].strip()) > 3:
+                last_text = s(filled[0])                      # a title line between two tables
                 continue
             rec = {f: (row[k] if k < len(row) else None) for f, k in cols.items()}
             rec["_sheet"], rec["_row"], rec["_date_hint"] = name, j, hint
-            rec["_text"] = " ".join(s(c) for c in row if c not in (None, ""))
+            rec["_title"], rec["_table"] = title, table
+            rec["_text"] = " ".join(s(x) for x in filled)
             out.append(rec)
     if not found_header:
         names = ", ".join(f"'{v[0]}'" for v in want.values() if v)

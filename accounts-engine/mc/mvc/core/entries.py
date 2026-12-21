@@ -142,6 +142,9 @@ class EntryModule(WorkModule):
         """Add or replace the draft with this key. Returns 'added' | 'replaced' | 'posted' (already in Tally)."""
         db, code = self.s.db, self.s.code
         key = payload["key"]
+        start = db.get(f"books_from:{code}") or ""
+        if start and payload.get("date") and payload["date"] < start:
+            return "old"                                  # before the year the desk works on (Settings)
         for i, v in enumerate(payload["vouchers"], 1):
             v["tag"] = tag(self.key, key, i)
             if v["tag"] in posted_tags:
@@ -166,11 +169,15 @@ class EntryModule(WorkModule):
     def entries_of(self, v: dict, m: dict | None = None, leds: list[dict] | None = None) -> list[dict]:
         m = self._map() if m is None else m
         leds = MS.get(self.s)["ledgers"] if leds is None else leds
-        out = []
-        for e in v["entries"]:
+        out: dict[tuple[str, str], dict] = {}
+        for e in v["entries"]:                            # one line per ledger and side (e.g. staff -> salary payable)
             led = e.get("ledger") or self.resolve(e["head"], m, leds)[0]
-            out.append({"ledger": led, "side": e["side"], "amount": r2(e["amount"])})
-        return out
+            k = (led, e["side"])
+            if k in out:
+                out[k]["amount"] = r2(out[k]["amount"] + e["amount"])
+            else:
+                out[k] = {"ledger": led, "side": e["side"], "amount": r2(e["amount"])}
+        return list(out.values())
 
     def assess(self, row: dict) -> str:
         """Status colour and reason (Standard part 5)."""
@@ -402,6 +409,12 @@ class EntryModule(WorkModule):
         raise ValueError(f"{self.name}: no report '{what}'")
 
     # ------------------------------------------------------------------ helpers for modules
+    def old_note(self, res) -> str:
+        """Words for entries left out because they are before the year the desk works on."""
+        n = res.get("old", 0) if hasattr(res, "get") else 0
+        start = self.s.db.get(f"books_from:{self.s.code}") or ""
+        return f" {n} dated before {start} left out (the desk works from {start})." if n else ""
+
     def books_upto(self) -> str:
         return self.s.db.get(f"upto:{self.s.code}:{self.key}") or ""
 

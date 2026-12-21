@@ -15,7 +15,7 @@ const skip = !ready && "set GK_PYODIDE_DIR and GK_WHEELS_DIR";
 let tally, store, rt;
 
 function sheet(kind) {
-  const out = path.join(os.tmpdir(), `adv-${kind}-${process.pid}.xlsx`);
+  const out = path.join(os.tmpdir(), `adv-${kind}-${process.pid}.${kind === "rps" ? "pdf" : "xlsx"}`);
   execFileSync(PYTHON, [path.join(root, "tests/accounts/advitiya_make_sheets.py"), out, kind]);
   return new Uint8Array(fs.readFileSync(out));
 }
@@ -74,4 +74,12 @@ test("reports are files in R2", { skip }, async () => {
   const r = await rt.call("mod_report", ["purchases", "template", {}]);
   assert.ok(r.files.some((f) => f.startsWith("AIM/reports/")), JSON.stringify(r.files));
   assert.ok([...store.files.keys()].some((k) => k.includes("Voucher_template")));
+});
+
+test("a lender's PDF schedule is read in the window; only this year's instalments", { skip }, async () => {
+  const p = await rt.putFile("AIM/inbox/rps.pdf", sheet("rps"));
+  const r = await rt.call("mod_bring_in", ["loans", p], { lender: "Bajaj Finance Loan" });
+  assert.match(r.value.message, /1 instalment\(s\) before 2026-04-01 not taken/, r.value.message);
+  const rows = (await rt.call("mod_rows", ["loans"])).value;
+  assert.deepEqual(rows.map((x) => [x.date, x.amount]), [["2026-09-02", 2900]]);
 });

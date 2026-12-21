@@ -46,6 +46,7 @@ def state(s) -> dict:
         "contact": p.contact, "contacts": [list(c) for c in p.contacts], "future": list(p.future),
         "entry_modules": [k for k, c in p.registry.items() if issubclass(c, EntryModule)],
         "tally_names": {c.code: s.db.get(f"tally_name:{c.code}") or "" for c in p.companies},
+        "books_from": {c.code: s.db.get(f"books_from:{c.code}") or "" for c in p.companies},
     }
 
 
@@ -85,6 +86,16 @@ def set_option(s, key: str, value) -> None:
     if key not in ("ask_company_at_start",):
         raise ValueError("unknown option")
     s.db.set(key, value)
+
+
+def set_books_from(s, code: str, date: str) -> dict:
+    """The first date the desk enters for a company (earlier years are only read to learn)."""
+    import datetime as _dt
+    if date:
+        _dt.date.fromisoformat(date)
+    s.db.set(f"books_from:{code}", date or None)
+    s.db.log(code, "settings", "Work from", date or "(any date)")
+    return state(s)
 
 
 def set_tally_name(s, code: str, name: str) -> dict:

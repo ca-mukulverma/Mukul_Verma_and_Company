@@ -74,6 +74,8 @@ PACK = ClientPack(
         ("reports", "FY 2025-26: the expense increase made while finalising the audit is one lump – break it into "
                     "small parts (needs the audited ledgers and a Tally backup)", ""),
     ),
+    # The work is on FY 2026-27 only; FY 2025-26 (Tally) is read to learn ledgers and habits, never entered again.
+    books_from="2026-04-01",
     future=(
         "Start asking the client for advance tax payments (15 Jun, 15 Sep, 15 Dec, 15 Mar).",
         "Discuss with the client: take the sales and purchase data twice a month instead of once.",

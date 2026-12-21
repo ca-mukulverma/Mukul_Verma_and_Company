@@ -29,7 +29,7 @@ from ..core import masters as MS
 from ..core import standard as S
 from ..core.entries import EntryModule
 from ..core.modules import StepText
-from ..core.sheets import SheetError, is_total, month_range, num, records
+from ..core.sheets import SheetError, excel_date, is_total, month_range, num, records
 from ..core.bankread import pdate, s
 from ..core.vouchers import r2
 
@@ -40,8 +40,10 @@ WANT = {
     "remark": ["remark", "remarks", "mode", "paymentmode", "paymode", "modeofpayment", "narration", "payment"],
     "cash": ["cash", "cashamount", "cash amt", "cashrecd", "cashreceived"],
     "upi": ["upi", "paytm", "upiamount", "paytmamount", "online", "onlineamount", "upi amt", "gpay"],
-    "name": ["patientname", "patient", "name", "patient name", "party", "particulars", "referredby"],
-    "bill": ["billno", "bill no", "receiptno", "receipt no", "regno", "srno", "sno", "sr no", "billnumber"],
+    "name": ["patientname", "patient", "name", "patient name", "ptname", "pt. name", "party", "particulars",
+             "referredby"],
+    "bill": ["billno", "bill no", "receiptno", "receipt no", "rno", "r .no", "regno", "srno", "sno", "sr no",
+             "billnumber"],
 }
 UPI_WORDS = r"PAYTM|\bUPI\b|G ?PAY|PHONE ?PE|BHIM|\bQR\b|ONLINE|GOOGLE ?PAY|BHARAT ?PE|CARD|SWIPE|NEFT|IMPS"
 NUM = r"(\d[\d,]*(?:\.\d+)?)"
@@ -55,6 +57,13 @@ def classify(remark: str, amount: float, credit_parties: dict[str, str]) -> dict
     for word, party in credit_parties.items():
         if word and word.upper() in r:
             return {**out, "kind": "CREDIT", "party": party, "why": f"credit: {party}"}
+    due = re.search(r"(\d[\d,]*)\s*/?-?\s*DUE\b", r)
+    if due:                                  # '4600 DUE': the bill's balance still to come; PAID is what came now
+        rest = re.sub(r"(\d[\d,]*)\s*/?-?\s*DUE\b", "", r).strip()
+        c = classify(rest, amount, credit_parties)
+        if c["kind"]:
+            return {**c, "due": num(due.group(1)),
+                    "why": f"{c['why']}; {num(due.group(1)):,.0f} still due from the patient (booked when paid)"}
     has_upi = bool(re.search(UPI_WORDS, r))
     has_cash = bool(re.search(r"\bCASH\b", r))
     if has_upi and has_cash:
@@ -73,7 +82,9 @@ def classify(remark: str, amount: float, credit_parties: dict[str, str]) -> dict
                     "why": f"cash {cash:,.2f} + UPI {upi:,.2f} is not the bill {amount:,.2f}"}
         return {**out, "kind": "SPLIT", "cash": cash, "upi": upi, "why": "cash + UPI"}
     if has_upi:
-        return {**out, "kind": "UPI", "upi": amount, "why": "remark says UPI / Paytm"}
+        card = bool(re.search(r"CARD|SWIPE", r))
+        return {**out, "kind": "UPI", "upi": amount,
+                "why": "card payment – taken with UPI (same machine / settlement)" if card else "remark says UPI / Paytm"}
     if not r or has_cash or r in ("-", "NIL", "0"):
         return {**out, "kind": "CASH", "cash": amount, "why": "remark blank = cash" if not r else "cash"}
     if re.search(r"\b(FREE|DISCOUNT|STAFF|CONCESSION|CANCEL)", r):
@@ -111,7 +122,7 @@ class SalesModule(EntryModule):
         no_date = 0
         last_on_sheet: dict[str, dt.date] = {}
         for r in recs:
-            d = pdate(r.get("date")) or (r["_date_hint"] if not r.get("date") else None)
+            d = excel_date(r.get("date")) or (r["_date_hint"] if not r.get("date") else None)
             if is_total(r):
                 d = d or last_on_sheet.get(r["_sheet"])          # 'Total' written in the date column
                 if d:
@@ -169,7 +180,7 @@ class SalesModule(EntryModule):
         msg = (f"{sum(len(i['lines']) for i in days.values())} bills on {len(days)} day(s), "
                f"{first:%d-%b-%Y} to {last:%d-%b-%Y}: {res['added']} new, {res['replaced']} brought in again"
                + (f", {res['posted']} already posted (kept)" if res["posted"] else "")
-               + (f". {no_date} line(s) without a date were left out." if no_date else "."))
+               + (f". {no_date} line(s) without a date were left out." if no_date else ".") + self.old_note(res))
         self.s.db.log(self.s.code, self.key, "Day Sheet brought in", msg)
         return {"message": msg}
 

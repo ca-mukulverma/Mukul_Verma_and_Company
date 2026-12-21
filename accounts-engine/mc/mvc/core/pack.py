@@ -48,6 +48,7 @@ class ClientPack:
     contacts: tuple = ()           # (name, phone, what for) shown on Reports & Send
     pending: tuple = ()            # (module, text) where the books stood when MVC took the work over
     future: tuple = ()             # points to take up with the client later (shown on Home)
+    books_from: str = ""           # 'YYYY-MM-DD': the desk enters nothing dated before this (earlier years only teach)
 
     def __post_init__(self):
         bad = [m for m in self.modules if m not in S.MENU_KEYS]

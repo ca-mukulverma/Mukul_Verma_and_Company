@@ -45,6 +45,7 @@ export interface McState {
   future?: string[];
   entry_modules?: string[];
   tally_names?: Record<string, string>;
+  books_from?: Record<string, string>;
 }
 export interface McTally {
   state: "loaded" | "not_loaded" | "no_tally";

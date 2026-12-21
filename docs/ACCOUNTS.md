@@ -280,3 +280,25 @@ voucher after a person clicks; never Alter / Delete; only the company named.
 - `node --test tests/tally-extension/desk-windows.test.mjs` covers the 1.8.0 rule.
 - First run on 21-Dec-2026: all of the above passed, and the Mangalnath & Clump tests still pass (7 engine tests,
   window end to end). Not yet tried on the MVC PC with Advitiya's real Tally, Day Sheet or vouchers.
+
+### 6.1 Fitted to the client's real files (September 2026 pack, 21-Dec-2026)
+
+The September pack from the client (Day Sheet, salary sheet, TDS sheet, Bajaj Finance repayment schedule and the
+scanned cash vouchers) was run through the engine. The client's files are not in this repository; the tests use
+made-up copies of the same layouts. What the files showed, and what the desk now does:
+
+| File | Layout | Desk |
+|---|---|---|
+| `DAY SHEET <MONTH> M.xls` | One sheet: DATE (as `01.09.2026`), R.NO, PT. NAME, PAID, REMARK. Remarks are blank or PAYTM; a few are `PAYTMN`, `CARD PAYMENT`, `PAYTM +CARD PAYMENT`, `4600 DUE`. | All read (September: 1,324 bills, 30 days). Card is taken with UPI and says so. "x DUE" means the PAID amount came now (cash or UPI as written) and the balance is booked when it is paid. A patient name containing a heading word (e.g. MAMTA has "amt") can no longer be mistaken for a heading row. |
+| `SALARY SHEET <MONTH> … NEFT+EPF.xls` | Two tables in one sheet. (1) Staff without PF: GROSS = month's rate, DAYS, NET = rate × days / 30, `CASH` written beside some. (2) EPF staff: SALARY AMOUNT, employer and employee contribution, ADVANCE (spelt ADAVNCE), Net Salary (after both PF shares), PAYABLE SALARY (after the employee's share and advance), `HOLD`. | Both tables read; the month comes from the title. Salary expense = payable + employee PF + advance; the employer PF is a second journal. Staff marked CASH get a cash Payment; HOLD is booked as payable and flagged. The sheet's own arithmetic is checked per person. Lines to the same ledger are merged into one. |
+| `AIMS PVT-LTD TDS <Month> - 2026.xls` | No Section column. A heading row per section (`94A-10% COMPANY`, `194I-10%`, `94J-10%`, `94C - 2% COMPANY`) with the parties below. DATE is an Excel day number (46295 = 30-Sep-2026). Some PANs are blank. | Read by section headings. The client's `94A` / `94J` / `94C` are 194A / 194J / 194C. Blank PANs are amber. September: 8 lines, all at the usual rates. The 194A line (Bajaj, ₹1,86,802) is instalment 42's interest in the schedule. |
+| `RPS FY 25-26.pdf` (Bajaj Finance) | Text PDF, 84 instalments: Due Date, Instl.Amt, Principal, Interest, Closing Principal. | Loans reads the PDF directly (also in the window). |
+| `Expense vouchers.pdf` | 82 scanned, handwritten "SANKET IMAGING CENTER – CASH VOUCHER" slips, sideways (the ones seen are August 2026, e.g. cash paid to Gabbar Ambulance for a patient). | They cannot be read by machine. The Claude prompt on Purchases ① is written for this slip (date, debit line, Total Rs., "By cash paid", party, page no.). Check the Excel against the paper, then bring it in. |
+
+**Work from 1-Apr-2026.** The work is on FY 2026-27 only. The desk enters nothing dated before Settings → **Work
+from** (pack default 2026-04-01). Earlier lines in a file are counted and left out; for example, a loan schedule
+brings in only this year's instalments. FY 2025-26 in Tally is still read to learn: the bank memory and the
+"already in Tally" checks.
+
+Tests: `advitiya_engine_test.py` now has 16 tests (the four client layouts added). `advitiya-engine.test.mjs` has 5
+(a PDF schedule read inside Pyodide). Both windows still work end to end.

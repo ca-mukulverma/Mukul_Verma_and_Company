@@ -19,10 +19,10 @@ import datetime as dt
 import re
 
 from ..core import masters as MS
-from ..core.bankread import pdate, s
+from ..core.bankread import s
 from ..core.entries import EntryModule
 from ..core.modules import StepText
-from ..core.sheets import SheetError, fy_quarter, is_total, num, quarter_range, records
+from ..core.sheets import SheetError, excel_date, fy_quarter, is_total, match_columns, num, quarter_range, records, tables
 from ..core.vouchers import r2
 
 WANT = {
@@ -41,16 +41,53 @@ USUAL = {"194A": (10,), "194C": (1, 2), "194J": (2, 10), "194I": (2, 10), "194H"
 DUE = {1: "31-Jul", 2: "31-Oct", 3: "31-Jan", 4: "31-May"}
 
 
+SEC_HEAD = re.compile(r"^\s*1?9\s*([2-6])\s*([A-Z]{0,2})\b")
+
+
 def section_of(v) -> str:
+    """'194J', '194 J', '194-J(b)', and the client's own '94A-10% COMPANY' / '94C - 2% COMPANY' -> 194A / 194C."""
     t = s(v).upper().replace(" ", "").replace("-", "")
     m = re.search(r"(19[2-6][A-Z]{0,2})", t)
-    return m.group(1) if m else t
+    if m:
+        return m.group(1)
+    m = SEC_HEAD.match(s(v).upper().replace("-", " "))
+    return f"19{m.group(1)}{m.group(2)}" if m else t
+
+
+def section_heading_rows(path: str) -> list[dict]:
+    """The client's TDS sheet (seen Sep-2026): no Section column; a heading row per section ('94A-10% COMPANY |
+    PAN | DATE | AMOUNT | TDS | CODE | PAID', or only '194I-10%') with the parties below it in the same column."""
+    out = []
+    want = {k: v for k, v in WANT.items() if k not in ("party", "section")}
+    for name, rows in tables(path):
+        sec, pcol, cols = "", None, {}
+        for j, row in enumerate(rows, start=1):
+            cells = [x for x in row]
+            head = next(((i, x) for i, x in enumerate(cells) if isinstance(x, str) and SEC_HEAD.match(
+                x.upper().replace("-", " ")) and "%" in x), None)
+            if head:
+                sec, pcol = section_of(head[1]), head[0]
+                c = match_columns(cells, want)
+                if "tds" in c:
+                    cols = c
+                continue
+            if pcol is None or not cols:
+                continue
+            party = s(cells[pcol]) if pcol < len(cells) else ""
+            rec = {f: (cells[k] if k < len(cells) else None) for f, k in cols.items()}
+            if not party or not num(rec.get("tds")):
+                continue                                   # totals and blank lines
+            rec.update(party=party, section=sec, _sheet=name, _row=j, _date_hint=None, _title="", _table=0,
+                       _text=" ".join(str(x) for x in cells if x not in (None, "")))
+            out.append(rec)
+    return out
 
 
 class TdsModule(EntryModule):
     key = "tds"
     texts = StepText(
-        bring_in="Bring in the TDS sheet (Excel): party, PAN, section, amount, TDS. Entries follow the sheet exactly.",
+        bring_in="Bring in the TDS sheet (Excel) as Dr. Rajeev Misra gives it: a heading per section (94A, 194I, 94J, "
+                 "94C …) with the parties under it, or a Section column. Entries follow the sheet exactly.",
         check="Amber: a rate that is not the usual one for the section, or a PAN missing / not in the right form – "
               "check with the sheet; ask Rajeev Sir if the sheet itself is wrong. Never change a section or rate.",
         post="Each line: Journal Party Dr / TDS payable (its section) Cr.",
@@ -61,7 +98,9 @@ class TdsModule(EntryModule):
         try:
             recs = records(path, WANT, need=("party", "tds"), any_of=("section",))
         except SheetError as e:
-            raise ValueError(f"TDS sheet: {e}") from e
+            recs = section_heading_rows(path)
+            if not recs:
+                raise ValueError(f"TDS sheet: {e}") from e
         MS.refresh(self.s)
         rows, no_date = [], 0
         seen = collections.Counter()
@@ -72,7 +111,7 @@ class TdsModule(EntryModule):
             party = s(r.get("party"))
             if not tds or not party:
                 continue
-            d = pdate(r.get("date")) or r["_date_hint"]
+            d = excel_date(r.get("date")) or r["_date_hint"]
             if not d:
                 no_date += 1
                 continue
@@ -96,7 +135,7 @@ class TdsModule(EntryModule):
             res[self.add(x, tags)] += 1
         msg = (f"{len(rows)} TDS line(s) {d1:%d-%b-%Y} to {d2:%d-%b-%Y}: {res['added']} new, {res['replaced']} again"
                + (f", {res['posted']} posted before" if res["posted"] else "")
-               + (f". {no_date} line(s) without a date left out." if no_date else "."))
+               + (f". {no_date} line(s) without a date left out." if no_date else ".") + self.old_note(res))
         self.s.db.log(self.s.code, self.key, "TDS sheet brought in", msg)
         return {"message": msg}
 
@@ -133,7 +172,7 @@ class TdsModule(EntryModule):
 
     def add_challan(self, date: str, section: str, amount: float, bsr: str = "", number: str = "",
                     note: str = "") -> int:
-        d = pdate(date)
+        d = excel_date(date)
         if not d or float(amount or 0) <= 0:
             raise ValueError("Challan date and amount are needed")
         ch = self.challans()

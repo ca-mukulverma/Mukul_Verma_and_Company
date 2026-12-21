@@ -224,7 +224,7 @@ class Advitiya(unittest.TestCase):
         api.mod_bring_in(self.s, "payroll", path, month="2026-11")
         row = self.rows("payroll")[0]
         self.assertEqual(row["status"], "amber")
-        self.assertTrue(any("Sita Devi: no PF" in p["text"] for p in row["problems"]))
+        self.assertTrue(any("without PF" in p["text"] and "Sita Devi" in p["text"] for p in row["problems"]))
         sal = row["vouchers"][0]["entries"]
         by = {(e["ledger"], e["side"]): e["amount"] for e in sal}
         self.assertEqual(by[("Salary", "Dr")], 23000.0)
@@ -268,6 +268,83 @@ class Advitiya(unittest.TestCase):
         self.assertIn("3 deductee line(s)", r["message"])
         self.assertIn("194J: TDS 5,300.00, challans 5,000.00 – DIFFERENCE 300.00", r["message"])
         self.assertTrue(os.path.exists(r["files"][0]))
+
+    # ------------------------------------------------------------------------------------------------ the client's own
+    # layouts (as in the September 2026 files; made-up names and amounts)
+    def test_client_day_sheet_layout(self):
+        path = xlsx(self.f("ds.xlsx"), {"Sheet1": [
+            ["DATE", "R .NO ", "PT. NAME ", "PAID", "REMARK"],
+            ["01.09.2026", 101, "MRS A", 200, "PAYTM"], ["01.09.2026", 102, "MRS MAMTA", 500, "PAYTM"],
+            ["01.09.2026", 103, "MR B", 3000, "4600 DUE"], ["01.09.2026", 104, "MR C", 7000, "CARD PAYMENT"],
+            ["01.09.2026", 105, "MRS D", 1000, "PAYTMN"], ["02.09.2026", 106, "MR E", 800, ""],
+            ["15.03.2026", 99, "OLD", 100, ""]]})
+        r = api.mod_bring_in(self.s, "sales", path)
+        self.assertIn("1 dated before 2026-04-01 left out", r["message"])
+        rows = {x["date"]: x for x in self.rows("sales")}
+        self.assertEqual(set(rows), {"2026-09-01", "2026-09-02"})
+        d1 = rows["2026-09-01"]
+        self.assertEqual((d1["cash"], d1["upi"]), (3000.0, 8700.0))   # 'MAMTA' + PAYTM is a bill, not a heading
+        why = {l["bill"]: l["why"] for l in d1["lines"]}
+        self.assertIn("4,600 still due", why["103"])
+        self.assertIn("card", why["104"])
+
+    def test_client_salary_layout(self):
+        path = xlsx(self.f("sal.xlsx"), {"Sheet1": [
+            ["SANKET IMAGING CENTER"], ["SALARY SHEET MONTH -SEPTEMBER  2026"],
+            ["S.NO.", "NAME", "POST", "DAYS", "GROSS SALARY", "OVER TIME", "ADVANCE", "NET SALARY", "", ""],
+            [1, "MR A", "TYPIST", 20, 7000, None, None, 4667, None],
+            [2, "MS B", "LAB", 30, 10000, None, None, 10000, "CASH"],
+            [None, None, None, None, 17000, None, None, 14667],
+            [], ["EPF SALARY SHEET MONTH -SEPTEMBER  2026"],
+            ["S.NO.", "NAME", "SALARY AMOUNT", "Employer Contribution", "Employee Contribution", "Total EPF Payable",
+             "ADAVNCE", "Net Salary", "PAYABLE SALARY ", ""],
+            [1, "Ramesh Kumar", 40000, 3000, 3000, 6000, 20000, 14000, 17000, "HOLD "],
+            [2, "MR C", 9500, 1140, 1140, 2280, None, 7220, 8360],
+            [None, "TOTAL", 49500, 4140, 4140, 8280, 20000, 21220, 25360],
+            [None, "ADAVANCE ", "Ramesh Kumar", 50000]]})
+        r = api.mod_bring_in(self.s, "payroll", path)            # the month comes from the sheet's title
+        self.assertIn("Salary September 2026: 4 staff", r["message"])
+        row = self.rows("payroll")[0]
+        self.assertEqual(row["status"], "amber")
+        txt = " | ".join(p["text"] for p in row["problems"])
+        self.assertIn("2 staff without PF", txt)
+        self.assertIn("HOLD: Ramesh Kumar", txt)
+        self.assertIn("CASH", txt)
+        sal = {(e["ledger"], e["side"]): e["amount"] for e in row["vouchers"][0]["entries"]}
+        self.assertEqual(sal[("Salary", "Dr")], 4667 + 10000 + 40000 + 9500)
+        self.assertEqual(sal[("Ramesh Kumar", "Cr")], 17000.0)           # payable salary, not 'Net Salary'
+        adv = [e["amount"] for e in row["vouchers"][0]["entries"] if e["head"] == "SALARY_ADVANCE"]
+        self.assertEqual(adv, [20000.0])
+        self.assertEqual([v["vch_type"] for v in row["vouchers"]], ["Journal", "Journal", "Payment"])
+        api.mod_accept(self.s, "payroll", [row["id"]])
+        api.ledger_map_set(self.s, "SALARY_ADVANCE", "Salary Payable")
+        self.assertEqual(api.mod_post(self.s, "payroll", [row["id"]])["posted"], 1)
+        body = next(b for b in self.posted() if "Salary for September" in b)
+        self.assertEqual(body.count("<LEDGERNAME>Salary Payable</LEDGERNAME>"), 1)   # same ledger: one line
+
+    def test_client_tds_layout(self):
+        path = xlsx(self.f("tds2.xlsx"), {"Sheet1": [
+            [None, "AIMS PVT.LTD (TAN)"], [None, "TDS-FY-2026-2027"],
+            [None, "94A-10% COMPANY", "PAN", "DATE", "AMOUNT", "TDS", "CODE", "PAID"],
+            [None, "Bajaj Finance Loan", None, 46295, 186802, 18680, 1022, "COMPANY"],
+            [None, "194I-10%"], [None, "Dr. Anil Sharma", "ABCDE1234F", 46295, 98003, 9801, 1009, 88202],
+            [None, "94J-10%"], [None, "Dr. Anil Sharma", "ABCDE1234F", 46295, 3700, 370, None, 3330],
+            [None, None, None, None, 3700, 370], [None, "94C - 2% COMPANY"],
+            [None, "Dr. Anil Sharma", None, 46295, 150000, 3000, 1024, 147000]]})
+        api.mod_bring_in(self.s, "tds", path)
+        rows = sorted((r["section"], r["date"], r["amount"]) for r in self.rows("tds"))
+        self.assertEqual(rows, [("194A", "2026-09-30", 18680.0), ("194C", "2026-09-30", 3000.0),
+                                ("194I", "2026-09-30", 9801.0), ("194J", "2026-09-30", 370.0)])
+
+    def test_loans_only_current_year(self):
+        path = xlsx(self.f("rps.xlsx"), {"S": [
+            ["Inst. No", "Due Date", "Opening Principal", "Instl.Amt", "Principal", "Interest", "TDS Amount",
+             "Closing Principal"],
+            ["30", "02/09/2025", "1,00,000.00", "10,000.00", "7,000.00", "3,000.00", "0.00", "93,000.00"],
+            ["42", "02/09/2026", "93,000.00", "10,000.00", "7,100.00", "2,900.00", "0.00", "85,900.00"]]})
+        r = api.mod_bring_in(self.s, "loans", path, lender="Bajaj Finance Loan")
+        self.assertIn("1 instalment(s) before 2026-04-01 not taken", r["message"])
+        self.assertEqual([x["date"] for x in self.rows("loans")], ["2026-09-02"])
 
     # ------------------------------------------------------------------------------------------------ other
     def test_ledger_map_and_questions(self):

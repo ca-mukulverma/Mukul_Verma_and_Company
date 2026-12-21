@@ -34,6 +34,9 @@ class Session:
         if not allowed:
             raise PermissionError(f"{db.user} is not allowed to open any company of {pack.app_name}")
         self.allowed = allowed
+        for c in codes:                # the pack's starting date, until Settings changes it
+            if pack.books_from and not db.get(f"books_from:{c}"):
+                db.set(f"books_from:{c}", pack.books_from)
         last = db.get("last_company")
         self.code = last if last in allowed else allowed[0]
 

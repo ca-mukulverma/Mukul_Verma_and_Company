@@ -18,17 +18,18 @@ import datetime as dt
 import re
 
 from ..core import masters as MS
-from ..core.bankread import pdate, s
+from ..core.bankread import s
 from ..core.entries import EntryModule
 from ..core.modules import StepText
-from ..core.sheets import SheetError, is_total, num, records
+from ..core.sheets import SheetError, excel_date, is_total, num, records
 from ..core.vouchers import r2
 
 WANT = {
     "date": ["duedate", "due date", "emidate", "emi date", "installmentdate", "instalmentdate", "date", "dueon",
              "repaymentdate", "paymentdate"],
-    "no": ["installmentno", "instalmentno", "emino", "no", "srno", "sno", "inst"],
-    "emi": ["emi", "emiamount", "installment", "instalment", "installmentamount", "instalmentamount", "amount"],
+    "no": ["installmentno", "instalmentno", "instno", "inst. no", "emino", "no", "srno", "sno", "inst"],
+    "emi": ["emi", "emiamount", "instlamt", "instl.amt", "installment", "instalment", "installmentamount",
+            "instalmentamount", "amount"],
     "principal": ["principal", "principalcomponent", "principalamount", "prin", "principalpaid"],
     "interest": ["interest", "interestcomponent", "interestamount", "int", "interestpaid"],
     "balance": ["closingprincipal", "closingbalance", "principaloutstanding", "outstanding", "balance", "closing",
@@ -40,7 +41,8 @@ LOAN_GROUPS = ("Loans (Liability)", "Secured Loans", "Unsecured Loans")
 class LoansModule(EntryModule):
     key = "loans"
     texts = StepText(
-        bring_in="Bring in the lender's repayment schedule or loan statement (Excel) and choose the loan ledger. "
+        bring_in="Bring in the lender's repayment schedule or loan statement (Excel, or the lender's PDF such as Bajaj "
+                 "Finance's RPS) and choose the loan ledger. "
                  "Instalments up to today are taken. No schedule, no entry – never guess the break-up.",
         check="One line per instalment: interest Dr / loan Cr. Grey: the interest is already in Tally. The EMI "
               "itself is booked from the Bank screen (Loan Dr / Bank Cr).",
@@ -69,7 +71,7 @@ class LoansModule(EntryModule):
         for r in recs:
             if is_total(r):
                 continue
-            d = pdate(r.get("date"))
+            d = excel_date(r.get("date"))
             interest = num(r.get("interest"))
             if not d or interest <= 0:
                 continue
@@ -80,7 +82,9 @@ class LoansModule(EntryModule):
             raise ValueError("No instalment with a date and an interest amount was found in this schedule.")
         self.s.db.set(f"loan_schedule:{self.s.code}:{lender}",
                       [{**x, "date": x["date"].isoformat()} for x in rows])
-        due = [x for x in rows if x["date"] <= last]
+        start = self.s.db.get(f"books_from:{self.s.code}") or ""
+        older = [x for x in rows if start and x["date"].isoformat() < start and x["date"] <= last]
+        due = [x for x in rows if x["date"] <= last and x not in older]
         if not due:
             msg = f"Schedule kept for {lender} ({len(rows)} instalments); none is due up to {last:%d-%b-%Y}."
             self.s.db.log(self.s.code, self.key, "Loan schedule brought in", msg)
@@ -111,7 +115,9 @@ class LoansModule(EntryModule):
             res[self.add(row, tags)] += 1
         msg = (f"{lender}: {len(rows)} instalments in the schedule, {len(due)} due up to {last:%d-%b-%Y}: "
                f"{res['added']} new, {res['replaced']} again" + (f", {res['posted']} posted before" if res["posted"]
-                                                                 else "") + ".")
+                                                                 else "") + "."
+               + (f" {len(older)} instalment(s) before {start} not taken (the desk works from {start})."
+                  if older else ""))
         self.s.db.log(self.s.code, self.key, "Loan schedule brought in", msg)
         return {"message": msg}
 

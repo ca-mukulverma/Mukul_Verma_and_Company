@@ -25,6 +25,17 @@ elif kind == "vouchers":
     rows = [["Date", "Voucher No", "Description", "Amount", "Paid by", "Party"],
             [dt.date(2026, 8, 3), "11", "Petrol for ambulance car", 500, "Cash", None],
             [dt.date(2026, 8, 5), "13", "X-ray films", 12500, "Bank", "Shree Medical Agencies"]]
+elif kind == "rps":                         # a lender's repayment schedule as a PDF table (Bajaj-like layout)
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle
+    data = [["Inst. No", "Due Date", "Opening Principal", "Instl.Amt", "Principal", "Interest", "TDS Amount",
+             "Closing Principal"],
+            ["30", "02/09/2025", "1,00,000.00", "10,000.00", "7,000.00", "3,000.00", "0.00", "93,000.00"],
+            ["42", "02/09/2026", "93,000.00", "10,000.00", "7,100.00", "2,900.00", "0.00", "85,900.00"]]
+    t = Table(data)
+    t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, (0, 0, 0))]))
+    SimpleDocTemplate(out, pagesize=landscape(A4)).build([t])
+    sys.exit(0)
 else:
     rows = [["Name", "Gross Salary", "EPF", "Employer PF", "Net Salary"], ["Ramesh Kumar", 15000, 1800, 1800, 13200]]
 for r in rows:

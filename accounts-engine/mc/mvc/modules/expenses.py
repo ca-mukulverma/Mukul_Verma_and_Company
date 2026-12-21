@@ -23,10 +23,10 @@ import datetime as dt
 import re
 
 from ..core import masters as MS
-from ..core.bankread import pdate, s
+from ..core.bankread import s
 from ..core.entries import EntryModule
 from ..core.modules import StepText
-from ..core.sheets import SheetError, is_total, num, records
+from ..core.sheets import SheetError, excel_date, is_total, num, records
 from ..core.vouchers import r2
 
 WANT = {
@@ -58,14 +58,18 @@ HEAD_WORDS = [
     ("Office Expenses", r"OFFICE|PUJA|POOJA|FLOWER|LOCK|KEY\b|BULB|TUBE ?LIGHT|BATTERY"),
 ]
 TDS_HINT = r"PROFESSIONAL|CONSULT|FEE|RENT|CONTRACT|COMMISSION|REPORTING"
-PROMPT = """Read every voucher in the attached scanned PDF and make an Excel table with exactly these columns:
-Date | Voucher No | Description | Amount | Paid by | Party
-- One row per voucher, in the order of the PDF. Date as DD-MM-YYYY.
-- Description: write it as on the voucher (what the money was spent on).
-- Amount: the voucher's total in rupees (numbers only).
-- Paid by: Cash, Bank or Credit, as written on the voucher (blank if not written).
-- Party: the shop / person paid, if written (blank for a plain cash expense).
-- Where something cannot be read, write ??? in that cell. Do not guess amounts.
+PROMPT = """The attached PDF has scanned, handwritten "SANKET IMAGING CENTER – CASH VOUCHER" slips (a unit of Advitiya
+Imaging), one per page, often turned sideways. Read every page and make an Excel table with exactly these columns:
+Date | Voucher No | Description | Amount | Paid by | Party | Page
+- One row per voucher, in the order of the PDF. Date as DD-MM-YYYY (the 'Date' at the top right; year 2026).
+- Voucher No: as written at 'VOUCHER NO' (blank if not written).
+- Description: the DEBIT line(s) as written, in English, e.g. "Being amount cash paid to Gabbar Ambulance, Pt. Name
+  Narmda Bai, CT Head". Keep the patient name and the test if written.
+- Amount: 'Total Rs.' in rupees, numbers only. Check it against 'Rupees … only' in words; if they differ write ???.
+- Paid by: from the CREDIT line: "By cash paid" -> Cash; cheque / NEFT / bank / UPI -> Bank; not paid yet -> Credit.
+- Party: who was paid (e.g. Gabbar Ambulance), if written; blank for a plain cash expense with no name.
+- Page: the page number of the PDF, so each row can be checked against the paper.
+- Where something cannot be read, write ??? in that cell. Never guess an amount.
 Give the table as an .xlsx file."""
 
 
@@ -122,7 +126,7 @@ class ExpensesModule(EntryModule):
             if is_total(r):
                 continue
             amt = num(r.get("amount"))
-            d = pdate(r.get("date")) or r["_date_hint"]
+            d = excel_date(r.get("date")) or r["_date_hint"]
             if not amt:
                 skipped += 1
                 continue
@@ -136,7 +140,7 @@ class ExpensesModule(EntryModule):
         res = collections.Counter(self.add(x, tags) for x in rows)
         msg = (f"{len(rows)} voucher(s): {res['added']} new, {res['replaced']} brought in again"
                + (f", {res['posted']} already posted (kept)" if res["posted"] else "")
-               + (f". {skipped} line(s) without an amount left out." if skipped else "."))
+               + (f". {skipped} line(s) without an amount left out." if skipped else ".") + self.old_note(res))
         self.s.db.log(self.s.code, self.key, "Vouchers brought in", msg)
         return {"message": msg}
 
@@ -168,7 +172,7 @@ class ExpensesModule(EntryModule):
             vs.append(self.voucher("Journal", day, narr, [{"head": dr_head, "side": "Dr", "amount": amt},
                                                           {"head": f"PARTY:{party}", "side": "Cr", "amount": amt}], vno))
             if mode == "CASH":
-                pd = pdate(r.get("paydate")) or d
+                pd = excel_date(r.get("paydate")) or d
                 vs.append(self.voucher("Payment", pd.isoformat() if pd else day, f"Paid in cash: {narr}",
                                        [{"head": f"PARTY:{party}", "side": "Dr", "amount": amt},
                                         {"head": "CASH", "side": "Cr", "amount": amt}], vno))

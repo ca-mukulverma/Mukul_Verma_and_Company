@@ -219,6 +219,7 @@ function AdvSettings() {
   const { engine, st, setSt, company } = useMc();
   const { run, toast } = React.useContext(DeskContext)!;
   const [name, setName] = useState(st.tally_names?.[company.code] ?? "");
+  const [from, setFrom] = useState(st.books_from?.[company.code] ?? "");
   const [map, setMap] = useState<MapRow[]>([]);
   const [ledgers, setLedgers] = useState<string[]>([]);
   const [vt, setVt] = useState<Record<string, string>>({});
@@ -244,6 +245,23 @@ function AdvSettings() {
             kind="primary"
             onClick={async () => {
               const s = await run("Saving …", () => engine.call("set_tally_name", [company.code, name]));
+              if (s) {
+                setSt(s as typeof st);
+                toast("Saved");
+              }
+            }}
+          />
+        </Row>
+      </Card>
+      <Card title="Work from (current year only)">
+        <span className="gk-muted">The desk enters nothing dated before this day. Earlier years in Tally are only read to learn the ledgers (bank memory, entries already made).</span>
+        <Row>
+          <Text value={from} onChange={setFrom} width={140} placeholder="YYYY-MM-DD" />
+          <Btn
+            text="Save"
+            kind="primary"
+            onClick={async () => {
+              const s = await run("Saving …", () => engine.call("set_books_from", [company.code, from.trim()]));
               if (s) {
                 setSt(s as typeof st);
                 toast("Saved");
