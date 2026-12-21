@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { deskByCode, deskLevel } from "@/lib/accounts/desks";
 import { AccountsAllotment } from "@/components/accounts/allotment";
 import { openDeskWindow } from "@/components/accounts/open-desk";
-import { deskExtensionVersion, downloadTallyExtension, extensionCanGk, extensionCanMc, tallyExtensionVersion } from "@/components/billing/tally-extension";
+import { deskExtensionVersion, downloadTallyExtension, extensionCanDesk, tallyExtensionVersion } from "@/components/billing/tally-extension";
 import { useEffect, useState } from "react";
 
 // One client's desk in Accounts: open its window; Admin allots it (docs/ACCOUNTS.md)
@@ -42,7 +42,7 @@ export default function AccountsDeskPage() {
           </div>
           <p className="text-sm text-muted-foreground">
             Posting into Tally works on the PC where TallyPrime runs, in Google Chrome with the MV Company Tally extension {deskExtensionVersion(desk.code)} or later. On this computer:{" "}
-            {ext ? `version ${ext}${(desk.code === "mc" ? extensionCanMc(ext) : extensionCanGk(ext)) ? "" : " – please update"}` : "not installed"}.{" "}
+            {ext ? `version ${ext}${extensionCanDesk(desk.code, ext) ? "" : " – please update"}` : "not installed"}.{" "}
             <button className="underline" onClick={() => downloadTallyExtension()}>
               Download the extension
             </button>

@@ -10,7 +10,7 @@ export const DeskContext = createContext<SgDesk | null>(null);
 // The SG Desk engine; the screen draws again whenever it changes
 export function useDesk(): SgDesk {
   const desk = useContext(DeskContext);
-  if (!desk) throw new Error("SG Desk is not loaded");
+  if (!desk) throw new Error("The desk is not loaded");
   useSyncExternalStore(desk.subscribe, desk.getVersion, desk.getVersion);
   return desk;
 }

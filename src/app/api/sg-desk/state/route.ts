@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { objectSize, readJson, viewUrl } from "@/lib/r2";
-import { DOCS, MASTERS, key, readIndex, run } from "@/lib/sg-desk/server";
+import { DOCS, key, mastersKey, readIndex, run } from "@/lib/sg-desk/server";
 
 export const dynamic = "force-dynamic";
 
@@ -9,12 +9,12 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   return run(async (user) => {
     const docs = await Promise.all(DOCS.filter((d) => d !== "profile_learned").map(async (d) => [d, (await readJson(key(`${d}.json`)))?.data ?? null] as const));
-    const masters = (await objectSize(MASTERS)) !== null;
+    const masters = (await objectSize(mastersKey())) !== null;
     return NextResponse.json({
       me: { name: user.name, isAdmin: user.isAdmin },
       ...Object.fromEntries(docs),
       index: await readIndex(),
-      mastersUrl: masters ? await viewUrl(MASTERS, "application/json") : null,
+      mastersUrl: masters ? await viewUrl(mastersKey(), "application/json") : null,
     });
   });
 }

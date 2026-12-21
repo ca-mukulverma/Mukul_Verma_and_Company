@@ -5,14 +5,14 @@ import { MAX_EMAIL_ATTACHMENT_BYTES } from "@/lib/bill-files";
 import { sendComplianceEmails } from "@/lib/compliance-email";
 import { deleteObject, downloadUrl, objectSize, readJson, readObject, uploadUrl } from "@/lib/r2";
 import { PACK_SLOTS, Pack, PackFile, SLOT_NAMES, emails, emptyPack } from "@/lib/sg-desk/pack";
-import { PREFIX, Refused, bad, run, update } from "@/lib/sg-desk/server";
+import { prefix, Refused, bad, run, update } from "@/lib/sg-desk/server";
 import { newId } from "@/lib/sg-desk/util";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const MONTH = /^\d{4}-\d{2}$/;
-const packKey = (month: string) => `${PREFIX}pack/${month}.json`;
+const packKey = (month: string) => `${prefix()}pack/${month}.json`;
 const TYPES: Record<string, string> = {
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   zip: "application/zip",
@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
     const parsed = body.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return bad("Bad request");
     const input = parsed.data;
-    const folder = `${PREFIX}pack/${input.month}/`;
+    const folder = `${prefix()}pack/${input.month}/`;
 
     if (input.op === "upload") {
       const name = safeName(input.name);

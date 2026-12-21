@@ -5,9 +5,12 @@
 // the desktop app's services did, saves to the portal (Cloudflare R2) and
 // talks to SG's TallyPrime through the MV Company Tally extension on the
 // Tally PC. Nothing goes to Tally without a person clicking.
-import axios from "axios";
+import axios, { type AxiosInstance } from "axios";
 import { askTallyExtension, extensionCanSg, sgExtensionVersionNeeded, tallyExtensionVersion } from "@/components/billing/tally-extension";
-import { CASH_MEMO_PROMPT, memoToBill, parseJsonReply } from "@/lib/sg-desk/cashmemo";
+import { CASH_MEMO_PROMPT, memoPrompt, memoToBill, parseJsonReply } from "@/lib/sg-desk/cashmemo";
+import { amrapaliSales } from "@/lib/sg-desk/amrapali";
+import { DESK_HEADER, type DeskClient, type DeskCode, deskClient } from "@/lib/sg-desk/clients";
+import { readExcelQuick } from "@/lib/sg-desk/xlsx-lite";
 import * as D from "@/lib/sg-desk/desk";
 import { finalise, gstr1Bills, readSheets } from "@/lib/sg-desk/excel";
 import * as H from "@/lib/sg-desk/hsn";
@@ -26,6 +29,7 @@ import { tallyFolder, zipFolder } from "./tally-folder";
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 export const DeskError = D.DeskError;
+// SG's cash memo prompt; a desk's own is desk.prompt
 export const PROMPT = CASH_MEMO_PROMPT;
 
 const errText = (e: unknown) =>
@@ -34,6 +38,18 @@ const errText = (e: unknown) =>
 type Listener = () => void;
 
 export class SgDesk {
+  // the client this desk is for (SG, Amrapali ...) and its requests, which carry it (x-desk)
+  readonly client: DeskClient;
+  readonly api: AxiosInstance;
+  constructor(code: DeskCode = "sg") {
+    this.client = deskClient(code);
+    this.api = axios.create({ headers: { [DESK_HEADER]: this.client.code } });
+    this.settings = { ...this.settings, seller: { ...this.client.seller } };
+    this.purchase = new PurchaseDesk(this);
+  }
+  get prompt() {
+    return memoPrompt(this.client.code);
+  }
   me = { name: "", isAdmin: false };
   settings: Settings = structuredClone(D.DEFAULT_SETTINGS) as Settings;
   profile: Profile | null = null;
@@ -48,7 +64,7 @@ export class SgDesk {
   loaded = false;
   version = 0;
   // purchase bills and the GSTR-2B reconciliation (purchase-client.ts)
-  purchase: PurchaseDesk = new PurchaseDesk(this);
+  purchase!: PurchaseDesk;
   private listeners = new Set<Listener>();
 
   // ── change notices for React (useSyncExternalStore) ──
@@ -73,10 +89,10 @@ export class SgDesk {
   // ── loading ─────────────────────────────────────────────────────────────
 
   async load() {
-    const { data } = await axios.get("/api/sg-desk/state");
+    const { data } = await this.api.get("/api/sg-desk/state");
     this.me = data.me;
-    this.settings = { ...D.DEFAULT_SETTINGS, ...(data.settings ?? {}), seller: { ...D.DEFAULT_SELLER, ...(data.settings?.seller ?? {}) } };
-    this.profile = data.profile;
+    this.settings = { ...D.DEFAULT_SETTINGS, ...(data.settings ?? {}), seller: { ...this.client.seller, ...(data.settings?.seller ?? {}) } };
+    this.profile = this.withRule(data.profile);
     this.memory = { party: {}, item: {}, hsn: {}, ...(data.memory ?? {}) };
     this.syncInfo = data.sync_info;
     this.existing = data.existing ?? {};
@@ -90,15 +106,26 @@ export class SgDesk {
     this.rebuild();
   }
 
+  // The client's stock rule (Amrapali) in a pattern that has none yet: both sides, sales and handwritten bills
+  withRule<T extends Profile | null>(p: T): T {
+    const rule = this.client.stockRule;
+    if (!p || !rule) return p;
+    for (const side of ["credit", "cash"]) {
+      const s = (p as any)[side];
+      if (s && !("stock_rule" in s)) s.stock_rule = structuredClone(rule);
+    }
+    return p;
+  }
+
   async refreshIndex() {
-    const { data } = await axios.get("/api/sg-desk/batches");
+    const { data } = await this.api.get("/api/sg-desk/batches");
     this.index = data.index;
     this.rebuild();
   }
 
   async batch(id: string, reload = false): Promise<Batch> {
     if (!reload && this.batches.has(id)) return this.batches.get(id)!;
-    const { data } = await axios.get(`/api/sg-desk/batches/${id}`);
+    const { data } = await this.api.get(`/api/sg-desk/batches/${id}`);
     this.batches.set(id, data.batch);
     this.changed();
     return data.batch;
@@ -107,7 +134,7 @@ export class SgDesk {
   private async patch(id: string, ops: any[]): Promise<Bill[]> {
     let res;
     try {
-      res = (await axios.patch(`/api/sg-desk/batches/${id}`, { ops })).data;
+      res = (await this.api.patch(`/api/sg-desk/batches/${id}`, { ops })).data;
     } catch (e) {
       throw new D.DeskError(errText(e));
     }
@@ -132,20 +159,20 @@ export class SgDesk {
   }
 
   async log(entries: Omit<LogEntry, "by" | "ts">[]) {
-    await axios.post("/api/sg-desk/log", { entries }).catch(() => undefined);
+    await this.api.post("/api/sg-desk/log", { entries }).catch(() => undefined);
   }
 
   async readLog(month: string): Promise<LogEntry[]> {
-    return (await axios.get("/api/sg-desk/log", { params: { month } })).data.log;
+    return (await this.api.get("/api/sg-desk/log", { params: { month } })).data.log;
   }
 
   async remember(kind: "party" | "item" | "hsn", entries: Record<string, any>) {
     Object.assign(this.memory[kind], entries);
-    await axios.post("/api/sg-desk/doc", { op: "remember", kind, entries }).catch(() => undefined);
+    await this.api.post("/api/sg-desk/doc", { op: "remember", kind, entries }).catch(() => undefined);
   }
 
   async putDoc(name: string, data: any) {
-    await axios.post("/api/sg-desk/doc", { op: "put", name, data });
+    await this.api.post("/api/sg-desk/doc", { op: "put", name, data });
   }
 
   // ── a bill on screen ────────────────────────────────────────────────────
@@ -229,7 +256,7 @@ export class SgDesk {
 
   async deleteBatch(id: string) {
     try {
-      await axios.delete(`/api/sg-desk/batches/${id}`);
+      await this.api.delete(`/api/sg-desk/batches/${id}`);
     } catch (e) {
       throw new D.DeskError(errText(e));
     }
@@ -240,46 +267,64 @@ export class SgDesk {
 
   // ── bringing in bills ───────────────────────────────────────────────────
 
-  async upload(file: File, type: "xlsx" | "pdf"): Promise<string> {
-    const { data } = await axios.post("/api/sg-desk/files", { type });
+  async upload(file: File, type: "xlsx" | "xls" | "pdf"): Promise<string> {
+    const { data } = await this.api.post("/api/sg-desk/files", { type });
     const res = await fetch(data.url, { method: "PUT", body: file, headers: { "Content-Type": data.contentType } });
     if (!res.ok) throw new D.DeskError("The file could not be uploaded. Try again.");
     return data.key;
   }
 
-  // Look at a GSTR-1 Excel before bringing it in
-  async creditInspect(file: File) {
-    if (!/\.xlsx$|\.xlsm$/i.test(file.name)) throw new D.DeskError("Please choose the GSTR-1 Excel (.xlsx). An old .xls: open it in Excel and save it as .xlsx.");
+  private excelType = (file: File): "xls" | "xlsx" => (/\.xls$/i.test(file.name) ? "xls" : "xlsx");
+
+  // Look at the sales Excel before bringing it in: SG's GSTR-1 Excel; Amrapali's Party wise GSTR1 Summary
+  // (.xls or .xlsx) with, optionally, the month's GSTR-1 offline-tool Excel (rates of B2B bills, B2C rate totals, HSN)
+  async creditInspect(file: File, gstr1File: File | null = null) {
+    const earlier = new Set(this.index.filter((b) => b.kind === "credit").flatMap((b) => b.nos));
+    if (this.client.salesExcel === "party-summary") {
+      if (!/\.xlsx$|\.xlsm$|\.xls$/i.test(file.name)) throw new D.DeskError("Please choose the Party wise GSTR1 Summary Excel (.xls or .xlsx).");
+      if (gstr1File && !/\.xlsx$|\.xlsm$/i.test(gstr1File.name)) throw new D.DeskError("The GSTR-1 Excel (offline tool workbook) must be an .xlsx file.");
+      const sheets = await readExcelQuick(await file.arrayBuffer());
+      const g1 = gstr1File ? await readExcelQuick(await gstr1File.arrayBuffer(), (n) => !/help|master/i.test(n)) : null;
+      const a = amrapaliSales(sheets, g1, this.settings.seller.state || "Madhya Pradesh");
+      if (!a) throw new D.DeskError("This is not the Party wise GSTR1 Summary: no sheet with the headings 'Invoice Number', 'Bill Amount', 'Taxable Amount' and 'Tax Amount' was found.");
+      if (gstr1File && !a.template) throw new D.DeskError("The second file is not the GSTR-1 Excel of the offline tool (sheets b2b, b2cs, hsn(b2b), hsn(b2c)).");
+      const dupes = a.bills.filter((b) => earlier.has(String(b.bill_no).toLowerCase())).map((b) => b.bill_no);
+      return { bills: a.bills, sheet: a.sheet, dupes, hsn: a.template?.hsn ?? null, period: a.period, report: a.report, docs: a.template?.docs ?? null, gstr1File };
+    }
+    if (!/\.xlsx$|\.xlsm$|\.xls$/i.test(file.name)) throw new D.DeskError("Please choose the GSTR-1 Excel (.xlsx or .xls).");
     const sheets = await readSheets(await file.arrayBuffer());
     const g = gstr1Bills(sheets);
     if (!g) throw new D.DeskError("This is not the GSTR-1 Excel of the billing software: no sheet with the headings 'Invoice Number' and 'Invoice Value' was found.");
-    const earlier = new Set(this.index.filter((b) => b.kind === "credit").flatMap((b) => b.nos));
     const dupes = g.bills.filter((b) => earlier.has(String(b.bill_no).toLowerCase())).map((b) => b.bill_no);
-    return { bills: g.bills, sheet: g.sheet, dupes, hsn: H.readHsn(sheets) };
+    return { bills: g.bills, sheet: g.sheet, dupes, hsn: H.readHsn(sheets), period: null, report: null, docs: null, gstr1File: null as File | null };
   }
 
   async creditImport(file: File, seen: Awaited<ReturnType<SgDesk["creditInspect"]>>, includeDuplicates = false) {
     const dupes = new Set(seen.dupes);
     const bills = includeDuplicates ? seen.bills : seen.bills.filter((b) => !dupes.has(b.bill_no));
     if (!bills.length) throw new D.DeskError("All these bills were already brought in earlier.");
-    const key = await this.upload(file, "xlsx");
-    const info: any = { count: bills.length, format: "GSTR-1", skipped_already_imported: includeDuplicates ? [] : seen.dupes };
+    const key = await this.upload(file, this.excelType(file));
+    const party = this.client.salesExcel === "party-summary";
+    const info: any = { count: bills.length, format: party ? "Party wise GSTR1 Summary" : "GSTR-1", skipped_already_imported: includeDuplicates ? [] : seen.dupes };
+    if (seen.report) info.rate_split = seen.report;
+    if (seen.period) info.period = seen.period;
+    if (seen.docs) info.gstr1_docs = seen.docs;
     if (seen.hsn) {
       info.hsn = seen.hsn;
-      info.hsn_file = key;
+      info.hsn_file = seen.gstr1File ? await this.upload(seen.gstr1File, "xlsx") : key;
       if (dupes.size && !includeDuplicates) info.skipped_totals = H.billTotals(seen.bills.filter((b) => dupes.has(b.bill_no)));
     }
     for (const b of bills) D.refresh(this.ctx, b);
-    const { data } = await axios.post("/api/sg-desk/batches", { kind: "credit", filename: file.name, file: key, info, bills });
+    const { data } = await this.api.post("/api/sg-desk/batches", { kind: "credit", filename: file.name, file: key, info, bills });
     this.batches.set(data.batch.id, data.batch);
     await this.refreshIndex();
     return { id: data.batch.id as string, count: bills.length, skipped: includeDuplicates ? [] : seen.dupes };
   }
 
   async cashUpload(file: File) {
-    if (!/\.pdf$/i.test(file.name)) throw new D.DeskError("Please choose the scanned cash memos PDF.");
+    if (!/\.pdf$/i.test(file.name)) throw new D.DeskError(`Please choose the scanned ${this.client.memoWord} PDF.`);
     const key = await this.upload(file, "pdf");
-    const { data } = await axios.post("/api/sg-desk/batches", { kind: "cash", filename: file.name, file: key, info: { state: "uploaded" }, bills: [] });
+    const { data } = await this.api.post("/api/sg-desk/batches", { kind: "cash", filename: file.name, file: key, info: { state: "uploaded" }, bills: [] });
     this.batches.set(data.batch.id, data.batch);
     await this.refreshIndex();
     return data.batch.id as string;
@@ -310,14 +355,15 @@ export class SgDesk {
   }
 
   async fileUrl(key: string): Promise<string> {
-    return (await axios.get("/api/sg-desk/files", { params: { key } })).data.url;
+    return (await this.api.get("/api/sg-desk/files", { params: { key } })).data.url;
   }
 
   // ── HSN ─────────────────────────────────────────────────────────────────
 
   async loadHsnSheet(batchId: string, file: File) {
     if (!/\.xlsx$|\.xlsm$/i.test(file.name)) throw new D.DeskError("Please choose the Excel (.xlsx) that has the HSN sheet.");
-    const h = H.readHsn(await readSheets(await file.arrayBuffer()));
+    const quick = this.client.salesExcel === "party-summary";
+    const h = H.readHsn(quick ? await readExcelQuick(await file.arrayBuffer(), (n) => /hsn/i.test(n)) : await readSheets(await file.arrayBuffer()));
     if (!h) throw new D.DeskError("No HSN sheet found in that Excel. The sheet name must have 'HSN' in it, with the headings HSN and Taxable Value.");
     const key = await this.upload(file, "xlsx");
     await this.patch(batchId, [{ op: "info", info: { hsn: h, hsn_file: key } }]);
@@ -349,19 +395,19 @@ export class SgDesk {
   // ── the month pack to the client ─────────────────────────────────────────
 
   async pack(month: string): Promise<{ pack: Pack; links: Record<string, string>; mailReady: boolean }> {
-    return (await axios.get("/api/sg-desk/pack", { params: { month } })).data;
+    return (await this.api.get("/api/sg-desk/pack", { params: { month } })).data;
   }
 
   async packPut(month: string, slot: PackSlot, blob: Blob, name: string, progress: (m: string) => void = () => undefined): Promise<Pack> {
-    const { data } = await axios.post("/api/sg-desk/pack", { op: "upload", month, slot, name });
+    const { data } = await this.api.post("/api/sg-desk/pack", { op: "upload", month, slot, name });
     progress(`Saving ${name} (${(blob.size / 1024 / 1024).toFixed(1)} MB)`);
     const up = await fetch(data.url, { method: "PUT", body: blob, headers: { "Content-Type": data.contentType } });
     if (!up.ok) throw new D.DeskError(`${name} could not be saved (storage said ${up.status}). Try again.`);
-    return (await axios.post("/api/sg-desk/pack", { op: "done", month, slot, key: data.key, name })).data.pack;
+    return (await this.api.post("/api/sg-desk/pack", { op: "done", month, slot, key: data.key, name })).data.pack;
   }
 
   async packRemove(month: string, slot: PackSlot): Promise<Pack> {
-    return (await axios.post("/api/sg-desk/pack", { op: "remove", month, slot })).data.pack;
+    return (await this.api.post("/api/sg-desk/pack", { op: "remove", month, slot })).data.pack;
   }
 
   async packHsn(month: string) {
@@ -417,7 +463,7 @@ export class SgDesk {
   }
 
   async packMail(month: string, mail: { to: string[]; cc: string[]; subject: string; text: string }) {
-    return (await axios.post("/api/sg-desk/pack", { op: "mail", month, ...mail })).data;
+    return (await this.api.post("/api/sg-desk/pack", { op: "mail", month, ...mail })).data;
   }
 
   // ── Tally ───────────────────────────────────────────────────────────────
@@ -441,7 +487,7 @@ export class SgDesk {
 
   async tallyCompanies() {
     const c = await this.tally().companies();
-    if (!c.length) throw new D.DeskError("Tally answered but no company is open. Open the SG company in TallyPrime and try again.");
+    if (!c.length) throw new D.DeskError(`Tally answered but no company is open. Open ${this.client.short}'s company in TallyPrime and try again.`);
     return c;
   }
 
@@ -476,7 +522,7 @@ export class SgDesk {
     const vtypes = await t.voucherTypes();
     const masters: Masters = { at: Date.now(), company: t.company ?? "", groups, ledgers, items, units, godowns, vtypes };
     progress("Saving what was read");
-    const { data } = await axios.post("/api/sg-desk/masters");
+    const { data } = await this.api.post("/api/sg-desk/masters");
     const gz = new Blob([JSON.stringify(masters)]).stream().pipeThrough(new CompressionStream("gzip"));
     const body = await new Response(gz).arrayBuffer();
     const up = await fetch(data.url, { method: "PUT", body, headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" } });
@@ -510,8 +556,8 @@ export class SgDesk {
     }
     const existing: Record<string, string[]> = {};
     for (const v of vouchers) (existing[v.voucher_type.toLowerCase()] ??= []).push(String(v.number).toLowerCase());
-    progress("Learning how SG enters sales");
-    const prof = learn(groups, ledgers, vtypes, vouchers, comp);
+    progress(`Learning how ${this.client.short} enters sales`);
+    const prof = this.withRule(learn(groups, ledgers, vtypes, vouchers, comp));
     const old = this.profile;
     let keep: Profile = prof;
     if (old?.learned_from?.sales && !prof.learned_from.sales) {
@@ -565,7 +611,7 @@ export class SgDesk {
   }
 
   async resetProfile() {
-    const { data } = await axios.get("/api/sg-desk/doc", { params: { name: "profile_learned" } });
+    const { data } = await this.api.get("/api/sg-desk/doc", { params: { name: "profile_learned" } });
     if (!data.data) throw new D.DeskError("Nothing learned yet - press 'Read everything from Tally' first.");
     await this.saveProfile(data.data);
   }
@@ -601,24 +647,35 @@ export class SgDesk {
       tax_rate: 0,
       new_gst_format: nf,
     };
-    await axios.post("/api/sg-desk/doc", { op: "master", type: "ledger", row });
+    await this.api.post("/api/sg-desk/doc", { op: "master", type: "ledger", row });
     this.added.ledgers.push(row);
     this.rebuild();
     if (billId) await this.setLedger(billId, info.name);
   }
 
-  async createItem(info: any, billId: string, index: number) {
+  // A new stock item in Tally (from a bill, or the stock rule's items)
+  async createStockItem(info: any, billId: string | null = null) {
     if (!info.name?.trim()) throw new D.DeskError("Item name is required.");
+    info.name = info.name.trim();
     if (this.ctx.items.has(info.name)) throw new D.DeskError("This stock item is already in Tally - select it instead.");
     const { text, result } = await this.tally().importData("All Masters", V.itemXml(info));
     const ok = result.created >= 1 && !result.errors;
     await this.log([{ bill_id: billId, action: `Create item ${info.name}`, ok, message: result.messages.join("; "), response: text }]);
     if (!ok) throw new D.DeskError("Tally did not create the item: " + (result.messages.join("; ") || text.slice(0, 300)));
     const row = { name: info.name, aliases: [], parent: info.parent ?? "", unit: info.unit || "Nos", hsn: info.hsn ?? "", gst_rate: Number(info.gst_rate) || 0 };
-    await axios.post("/api/sg-desk/doc", { op: "master", type: "item", row });
+    await this.api.post("/api/sg-desk/doc", { op: "master", type: "item", row });
     this.added.items.push(row);
     this.rebuild();
+  }
+
+  async createItem(info: any, billId: string, index: number) {
+    await this.createStockItem(info, billId);
     await this.setItem(billId, index, info.name);
+  }
+
+  // The units read from Tally (for the stock rule's new items)
+  unitNames(): string[] {
+    return [...new Set((this.ctx.masters?.units ?? []).map((u: any) => String(u.name ?? u)).filter(Boolean))].sort();
   }
 
   // ── entering in Tally ───────────────────────────────────────────────────
@@ -1008,5 +1065,5 @@ export { errText };
 // The extension refused this page: it is older than this window needs, or it
 // was downloaded from another address of the app (e.g. with/without www)
 function extensionTooOld(version: string | null) {
-  return `The MV Company Tally extension on this computer (version ${version ?? "unknown"}) does not accept requests from this SG Desk window. Download the latest extension (${sgExtensionVersionNeeded()} or later) from this same address of the app (SG Desk → Tally, or the Tally extension card), unzip it over the old folder, press Reload on chrome://extensions, then reload this window and try again.`;
+  return `The MV Company Tally extension on this computer (version ${version ?? "unknown"}) does not accept requests from this desk window. Download the latest extension (${sgExtensionVersionNeeded()} or later) from this same address of the app (the desk's Tally & Pattern tab, or the Tally extension card), unzip it over the old folder, press Reload on chrome://extensions, then reload this window and try again.`;
 }

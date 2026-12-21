@@ -10,6 +10,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const user = await sgUser();
   if (!user?.isAdmin) return bad("Only Admin allots SG Desk", 403);
+  if (user.desk.code !== "sg") return bad(`${user.desk.short} Desk is allotted on Accounts → ${user.desk.name}`, 400);
   const people = await prisma.user.findMany({
     where: { isActive: true, role: { not: "ADMIN" } },
     select: { id: true, name: true, email: true, role: true, canUseSgDesk: true },
@@ -21,6 +22,7 @@ export async function GET() {
 export async function PUT(req: NextRequest) {
   const user = await sgUser();
   if (!user?.isAdmin) return bad("Only Admin allots SG Desk", 403);
+  if (user.desk.code !== "sg") return bad(`${user.desk.short} Desk is allotted on Accounts → ${user.desk.name}`, 400);
   const parsed = z.object({ userId: z.string().min(1).max(60), allowed: z.boolean() }).safeParse(await req.json().catch(() => null));
   if (!parsed.success) return bad("Bad request");
   await prisma.user.update({ where: { id: parsed.data.userId }, data: { canUseSgDesk: parsed.data.allowed } });
