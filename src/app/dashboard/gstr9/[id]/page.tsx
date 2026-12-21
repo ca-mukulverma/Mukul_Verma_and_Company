@@ -189,7 +189,9 @@ function JobPage() {
 
         // 2. The JSONs invoice by invoice (rate-wise, HSN, 8A, next year)
         const jsonKey = `json|${fresh.jsons.count}|${fresh.jsons.latestAt}`;
-        const stale = !fresh.detail || (!!fresh.jsons.latestAt && fresh.jsons.latestAt > fresh.detail.builtAt);
+        // A detail read before HSN was kept month by month is read again (the
+        // HSN reader changed with it)
+        const stale = !fresh.detail || !fresh.detail.gstr1.hsnMonths || (!!fresh.jsons.latestAt && fresh.jsons.latestAt > fresh.detail.builtAt);
         if (fresh.jsons.count && (all || (stale && !tried.current.has(jsonKey)))) {
           tried.current.add(jsonKey);
           setReadingText("Reading the GSTR-1 / 2B JSONs invoice by invoice…");

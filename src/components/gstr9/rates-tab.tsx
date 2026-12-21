@@ -6,7 +6,7 @@ import { ClipboardCopy, Loader2, Plus, RotateCcw, Trash2, Wand2 } from "lucide-r
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { addHeads, Heads, totalTax } from "@/lib/gst-read/types";
-import { adjustHsn, hsnChecks, hsnToTsv, r9cTable9, rateRows, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
+import { adjustHsn, hsnChecks, hsnCoverage, hsnShortMonths, hsnToTsv, r9cTable9, rateRows, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
 import { addRateTables, netOf, rateLabel, ROUND_OFF, sortRateKeys } from "@/lib/gstr9-rates";
 import { itcUsed, keyLabel, monthLabel, type OneAWorking, type BooksYear, type PeriodRates, type RowResult, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import type { RateTable } from "@/lib/gstr9-rates";
@@ -90,6 +90,8 @@ export function RatesTab({
   const hsnLines: Hsn17Line[] = useMemo(() => state.hsn ?? detail?.gstr1.hsn ?? [], [state.hsn, detail]);
   const rows = useMemo(() => rateRows(detail, booksRates, hsnLines, oneA), [detail, booksRates, hsnLines, oneA]);
   const checks = useMemo(() => hsnChecks(hsnLines, aato, rows), [hsnLines, aato, rows]);
+  const hsnMonths = useMemo(() => hsnCoverage(detail), [detail]);
+  const hsnShort = useMemo(() => hsnShortMonths(hsnMonths), [hsnMonths]);
   const [rate, setRate] = useState<string>("");
   const monthKeys = sortRateKeys(periodRates.flatMap((p) => Object.keys(p.gstr1 ?? {})));
   const shownRate = rate || monthKeys[0] || "";
@@ -279,6 +281,19 @@ export function RatesTab({
         </div>
       )}
 
+      {/* HSN read month by month: a gap here makes table 17 (and Claude's) wrong */}
+      {hsnShort.length > 0 && (
+        <div className="rounded-md border border-red-300 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+          <div className="font-semibold">HSN summary missing or short in GSTR-1 for {hsnShort.length} month(s)</div>
+          <div className="mt-1">
+            {hsnShort.map((m) => `${monthLabel(m.month)}: sales ${money(m.sales)}, HSN ${money(m.hsn ?? 0)}`).join(" · ")}
+          </div>
+          <div className="mt-1">
+            Table 17 can&apos;t be right until this is filled: check the month&apos;s GSTR-1 (table 12) on the portal, download its JSON again and upload it (Returns tab), or bring HSN from the books (Tally stock items). Claude is told about these months and won&apos;t load their sales onto other codes.
+          </div>
+        </div>
+      )}
+
       {/* Table 17 by Claude, at the very end */}
       <ClaudeExchange
         title="HSN (table 17) checked by Claude: the last step"
@@ -292,7 +307,7 @@ export function RatesTab({
           for (const code of ["4A", "4B", "4C", "4D", "4E", "4F", "4G", "4H", "4I", "4J", "4K", "4L", "4M", "4N", "5A", "5B", "5C", "5D", "5E", "5F", "5G", "5M", "5N", "10", "11"]) gstr9[code] = values.get(code)?.value ?? {};
           const target: Record<string, Heads> = {};
           for (const row of rows) target[row.key] = row.books ?? row.corrected;
-          return hsnRequest({ client, aato, final: state.final ?? null, gstr9, target, rates: rows, gstr1Hsn: detail?.gstr1.hsn ?? [], booksHsn: state.booksHsn ?? null, table17Now: hsnLines });
+          return hsnRequest({ client, aato, final: state.final ?? null, gstr9, target, rates: rows, gstr1Hsn: detail?.gstr1.hsn ?? [], booksHsn: state.booksHsn ?? null, table17Now: hsnLines, hsnByMonth: hsnMonths });
         }}
         onAnswer={(text) => {
           const a = readHsnAnswer(text);
