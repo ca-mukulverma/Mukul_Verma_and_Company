@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import axios from "axios";
 import { toast } from "sonner";
 import { format } from "date-fns";
@@ -26,6 +26,8 @@ const fmtTime = (iso: string) => timeFormat.format(new Date(iso));
 
 // "Mark attendance" on Today: one tap a day; the server keeps the time.
 // Hidden for people who don't mark attendance, and on Sundays.
+// The tap first asks "Mark attendance now?": only Yes marks it, so a stray
+// tap (or a double tap landing on the dialog) marks nothing.
 // Marked after 11:35 AM (11:30 + 5 minutes' grace): a message they must close
 // says how late they are, and the card stays amber for the day.
 export function AttendanceCard({ attendance }: { attendance: AttendanceToday | undefined }) {
@@ -33,8 +35,23 @@ export function AttendanceCard({ attendance }: { attendance: AttendanceToday | u
   const [markedAt, setMarkedAt] = useState<string | null>(attendance?.markedAt ?? null);
   const [busy, setBusy] = useState(false);
   const [lateNotice, setLateNotice] = useState<{ title: string; body: string } | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  // When the question opened: a tap a moment after it is the same stray
+  // double tap, not a Yes
+  const openedAt = useRef(0);
 
   if (!attendance?.required || attendance.sunday) return null;
+
+  const ask = () => {
+    openedAt.current = Date.now();
+    setConfirming(true);
+  };
+
+  const confirmMark = () => {
+    if (Date.now() - openedAt.current < 600) return;
+    setConfirming(false);
+    void mark();
+  };
 
   const mark = async () => {
     setBusy(true);
@@ -104,23 +121,51 @@ export function AttendanceCard({ attendance }: { attendance: AttendanceToday | u
     );
   }
 
+  const question = (
+    <AlertDialog open={confirming} onOpenChange={setConfirming}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="flex items-center gap-2">
+            <Fingerprint className="h-5 w-5 shrink-0 text-primary" />
+            {t("Mark attendance now?")}
+          </AlertDialogTitle>
+          <AlertDialogDescription className="text-base">
+            {t("Your attendance for today will be marked at the current time. It cannot be changed afterwards.")}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <Button variant="outline" onClick={() => setConfirming(false)} className="w-full sm:w-auto">
+            {t("No, cancel")}
+          </Button>
+          <Button onClick={confirmMark} className="w-full sm:w-auto">
+            <CheckCircle2 className="mr-2 h-4 w-4" />
+            {t("Yes, mark attendance")}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+
   return (
-    <Card className="border-l-4 border-l-primary" data-showme="mark-attendance">
-      <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <Fingerprint className="h-6 w-6 shrink-0 text-primary" />
-          <div>
-            <p className="font-semibold">{t("Mark your attendance for today")}</p>
-            <p className="text-sm text-muted-foreground">
-              {format(new Date(), "EEEE, d MMMM")} · {t("office time")} {OFFICE_START_LABEL}
-            </p>
+    <>
+      {question}
+      <Card className="border-l-4 border-l-primary" data-showme="mark-attendance">
+        <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3">
+            <Fingerprint className="h-6 w-6 shrink-0 text-primary" />
+            <div>
+              <p className="font-semibold">{t("Mark your attendance for today")}</p>
+              <p className="text-sm text-muted-foreground">
+                {format(new Date(), "EEEE, d MMMM")} · {t("office time")} {OFFICE_START_LABEL}
+              </p>
+            </div>
           </div>
-        </div>
-        <Button size="lg" onClick={mark} disabled={busy} className="w-full sm:w-auto">
-          {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}
-          {t("Mark attendance")}
-        </Button>
-      </CardContent>
-    </Card>
+          <Button size="lg" onClick={ask} disabled={busy} className="w-full sm:w-auto">
+            {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}
+            {t("Mark attendance")}
+          </Button>
+        </CardContent>
+      </Card>
+    </>
   );
 }
