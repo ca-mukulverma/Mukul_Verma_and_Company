@@ -40,8 +40,11 @@ def months(d1: dt.date, d2: dt.date):
 
 
 def same_company(a: str, b: str) -> bool:
-    """Tally ignores case; names may come escaped (&amp;) and with stray spaces."""
-    norm = lambda s: re.sub(r"\s+", " ", html.unescape(s or "")).strip().upper()
+    """Tally ignores case; names may come escaped (&amp;) and with stray spaces. A company split by period shows as
+    'NAME - (from 1-Apr-25)': the period part is left out of the comparison."""
+    def norm(s):
+        s = re.sub(r"\s+", " ", html.unescape(s or "")).strip().upper()
+        return re.sub(r"\s*-\s*\(FROM [^)]*\)\s*$", "", s)
     return norm(a) == norm(b)
 
 
@@ -139,8 +142,10 @@ class Tally:
 
     def require_loaded(self) -> None:
         names = loaded_companies(self.url)
-        if not any(same_company(n, self.company) for n in names):
+        hit = next((n for n in names if same_company(n, self.company)), None)
+        if not hit:
             raise CompanyNotLoaded(self.company, names)
+        self.company = hit                    # every request names the company exactly as Tally has it loaded
 
     # ----------------------------------------------------------------- reads
     def post(self, xml: str) -> ET.Element:

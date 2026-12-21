@@ -43,6 +43,12 @@ class ClientPack:
     checklist: tuple[ChecklistItem, ...] = ()
     star_buttons: tuple[StarButton, ...] = ()
     company_specific: dict = field(default_factory=dict)   # company code -> {module: [notes shown on screen]}
+    contact: str = ""              # the client's person who answers Suspense questions (e.g. "Sourabh Dixit")
+    registry: dict = field(default_factory=dict)            # module key -> WorkModule class (the client's readers)
+    contacts: tuple = ()           # (name, phone, what for) shown on Reports & Send
+    pending: tuple = ()            # (module, text) where the books stood when MVC took the work over
+    future: tuple = ()             # points to take up with the client later (shown on Home)
+    books_from: str = ""           # 'YYYY-MM-DD': the desk enters nothing dated before this (earlier years only teach)
 
     def __post_init__(self):
         bad = [m for m in self.modules if m not in S.MENU_KEYS]
@@ -53,6 +59,9 @@ class ClientPack:
         codes = [c.code for c in self.companies]
         if len(set(codes)) != len(codes):
             raise ValueError("Company codes must be different")
+        for k in self.registry:
+            if k not in self.modules:
+                raise ValueError(f"Module '{k}' has a reader but the client does not use it")
         for b in self.star_buttons:
             if b.module not in self.modules:
                 raise ValueError(f"★ button '{b.text}' is on a module the client does not use: {b.module}")

@@ -214,3 +214,141 @@ The window calls the Control Centre with `X-Accounts-Desk: mc-smc` / `mc-cnc` an
   window test. Node 26 needs no `--experimental-wasm-jspi`.
 - First run on 13-Dec-2026: 7/7 engine tests, and the window test end to end with no problem. Not yet tried on the
   MVC PC with the real extension and the real Tally.
+
+---
+
+## 6. Advitiya Imaging Desk (added 21-Dec-2026, branch `claude/festive-brahmagupta-orh2x9`)
+
+Card **Advitiya Imaging** in Accounts (key `g x`). One company: Advitiya Imaging & Medical Systems Private Limited.
+It opens in its own window at `/accounts/advitiya`. Built from the client's SOP
+(`SOP_Advitiya_Imaging__Medical_Systems_Private_Limited.docx`) on the **MVC Desk Standard**: the same window,
+menu, four steps and colours as Mangalnath & Clump.
+
+**One engine, two clients.** Advitiya does not get a copy of the engine. The Mangalnath & Clump engine
+(`accounts-engine/mc/mvc`) already had *client packs*; Advitiya is a second pack (`packs/advitiya.py`). The window
+names the pack when it starts (`web.start(..., pack_name)`), and each desk keeps its own data in R2
+(`accounts/advitiya/…`). Things a pack can now give: `registry` (its own readers for menu screens), `contact`
+(the client's person for Suspense and questions), `contacts`, `pending` (the status sheet MVC started from) and
+`future` (points for later). The Mangalnath & Clump pack is unchanged apart from `contact="Sourabh Dixit"`, so its
+screens read as before.
+
+**SOP → screen.** GST is hidden because this client has no GST. The other screens follow the Standard names.
+
+| SOP | Screen | What the desk does |
+|---|---|---|
+| 3 Monthly visit | Reports & Send | Data-to-collect list for the month, ticked as it comes. Copies the WhatsApp message for Dr. Rajeev Misra with only what is still to come. Contacts. |
+| 4 Sales (Day Sheet) | Sales | Reads every sheet of the Day Sheet (one sheet per day works too; the date can be in the sheet name). Remark blank = **cash**; Paytm / UPI = **UPI**; both written = **split** by the amounts written; Madhuban = **credit** sale (Party Dr / Sales Cr). One line per day. A bill it does not understand blocks the day until staff say how it was paid (Accept does not clear it). A sheet Total row that does not agree turns the day **red** (SOP: stop). ④ **UPI tie-up**: UPI A/c Dr (sales) against Cr (bank UPI credits); the difference becomes a UPI-charges journal to check. It waits until bank UPI credits are entered. |
+| 5 Expense / consumable vouchers | Purchases & 2B | Excel made from the scanned vouchers (① gives the template and a Claude prompt for the scan). Cash expense → Payment. Party + cash → Journal (Expense Dr / Party Cr) + Payment. Consumables by bank → Journal only, because the payment comes from Bank. The head comes from the description (repairs, stationery, courier, petrol & diesel, ambulance, consumables …). A description the desk does not know is asked once and remembered. Fees / rent / contract give a TDS reminder. |
+| 6 Bank | Bank | The Mangalnath & Clump Bank screen, with Suspense for Dr. Rajeev Misra. New fallbacks: money in with Paytm / UPI → UPI A/c; cash deposit / withdrawal → Cash (Contra). |
+| 7 Loans | Loans | Repayment schedule → per instalment **Interest Dr / Loan Cr**. The EMI itself is booked in Bank as Loan Dr / Bank Cr. Instalments whose interest is already in Tally show grey (Bajaj Finance this year). The desk never guesses a break-up. ④ shows the loan balance against the schedule and the year's interest for 194A. |
+| 8 Salary + EPF | Payroll | Salary sheet → Salary Dr gross / Staff Cr net (the person's own ledger if Tally has one, else Salary Payable) / EPF payable (employee) Cr / staff advance Cr. A second journal books the employer EPF. Gross − EPF − deductions ≠ net → red. No PF → amber "stipend?" (pending SOP point). |
+| 9 TDS sheet | TDS | Party Dr / TDS payable (section ledger) Cr, exactly as in the sheet. PAN form and unusual rates are shown amber; the desk changes nothing. |
+| 10 Quarterly return | TDS ④ | The challans the client paid itself are written here. The Excel for the quarter has deductees, section totals vs challans, and the books check (TDS ledgers in Tally vs the sheet). |
+| 11 Checklist | Home | Monthly to-do with due dates. **Where the books stand** (MVC status sheet of 21-Dec-2026, updated by what the desk posts). The "later" points: advance tax, data twice a month, PF for stipend staff. |
+
+**Ledger map.** Entries name *parts* (Cash, UPI A/c, Sales, a party, an expense head, TDS 194J …), not Tally
+names. The desk guesses the Tally ledger from the names (amber "guessed") until someone confirms it with **Accept**
+or **Choose ledger → Remember**. Settings → Ledger map shows and changes them.
+Settings → **Company name in Tally**: if the company has another name in Tally, write it here.
+Settings → **Voucher types** for cash / UPI / credit sales (default Receipt / Journal / Journal; keep what earlier
+months used).
+
+**Never twice.** Every voucher carries `[MVC <screen>:<key>#n]` in its narration. Bringing a file in again shows
+anything already in Tally as grey, even when it was posted from another PC. Days, months and instalments that were
+entered by hand show amber "Tally already has entries" (or grey for loan interest of the same amount), so the
+months already done (status sheet) are not entered again.
+
+**Tally extension 1.9.0** adds `/accounts/advitiya` to the desk windows. It has the same rules: reading, and one new
+voucher after a person clicks; never Alter / Delete; only the company named.
+
+**MVC PC, one time:**
+1. Reload the MV Company Tally extension (**1.9.0**; download link on the desk's page in Accounts).
+2. Admin → Accounts → Advitiya Imaging → allot staff.
+3. TallyPrime with Advitiya open → open the desk → Settings → **Read company details from Tally**. Check the
+   company name (F3 list) and the **Ledger map**.
+4. Suspense phone link (optional): Admin → Control Centre → Clients → Add: code `ADVITIYA`, app *MVC Desk*.
+5. First post: one day of the Day Sheet. Compare it in Tally with a day entered earlier, then post the rest.
+
+**Tests** (made-up data only; fake Tally = `tests/accounts/mc_mock_tally.py` with `MOCK_CLIENT=advitiya`):
+- `python3 tests/accounts/advitiya_engine_test.py` runs the whole SOP logic in plain CPython (12 tests; no Pyodide
+  needed).
+- `node --experimental-wasm-jspi --test tests/accounts/advitiya-engine.test.mjs` runs the same engine through the
+  window's Pyodide runtime (4 tests).
+- `node --experimental-wasm-jspi tests/accounts/advitiya-window-ui.mjs [shots]` drives the real window in Chromium.
+- The Pyodide tests need `GK_PYODIDE_DIR` = the **full** Pyodide 0.27.7 release
+  (`github.com/pyodide/pyodide/releases/download/0.27.7/pyodide-0.27.7.tar.bz2`, unpacked). The npm package has
+  no `micropip`. They also need `GK_WHEELS_DIR` and Node 24.
+- `node --test tests/tally-extension/desk-windows.test.mjs` covers the 1.9.0 rule.
+- First run on 21-Dec-2026: all of the above passed, and the Mangalnath & Clump tests still pass (7 engine tests,
+  window end to end). Not yet tried on the MVC PC with Advitiya's real Tally, Day Sheet or vouchers.
+
+### 6.1 Fitted to the client's real files (September 2026 pack, 21-Dec-2026)
+
+The September pack from the client (Day Sheet, salary sheet, TDS sheet, Bajaj Finance repayment schedule and the
+scanned cash vouchers) was run through the engine. The client's files are not in this repository; the tests use
+made-up copies of the same layouts. What the files showed, and what the desk now does:
+
+| File | Layout | Desk |
+|---|---|---|
+| `DAY SHEET <MONTH> M.xls` | One sheet: DATE (as `01.09.2026`), R.NO, PT. NAME, PAID, REMARK. Remarks are blank or PAYTM; a few are `PAYTMN`, `CARD PAYMENT`, `PAYTM +CARD PAYMENT`, `4600 DUE`. | All read (September: 1,324 bills, 30 days). Card is taken with UPI and says so. "x DUE" means the PAID amount came now (cash or UPI as written) and the balance is booked when it is paid. A patient name containing a heading word (e.g. MAMTA has "amt") can no longer be mistaken for a heading row. |
+| `SALARY SHEET <MONTH> … NEFT+EPF.xls` | Two tables in one sheet. (1) Staff without PF: GROSS = month's rate, DAYS, NET = rate × days / 30, `CASH` written beside some. (2) EPF staff: SALARY AMOUNT, employer and employee contribution, ADVANCE (spelt ADAVNCE), Net Salary (after both PF shares), PAYABLE SALARY (after the employee's share and advance), `HOLD`. | Both tables read; the month comes from the title. Salary expense = payable + employee PF + advance; the employer PF is a second journal. Staff marked CASH get a cash Payment; HOLD is booked as payable and flagged. The sheet's own arithmetic is checked per person. Lines to the same ledger are merged into one. |
+| `AIMS PVT-LTD TDS <Month> - 2026.xls` | No Section column. A heading row per section (`94A-10% COMPANY`, `194I-10%`, `94J-10%`, `94C - 2% COMPANY`) with the parties below. DATE is an Excel day number (46295 = 30-Sep-2026). Some PANs are blank. | Read by section headings. The client's `94A` / `94J` / `94C` are 194A / 194J / 194C. Blank PANs are amber. September: 8 lines, all at the usual rates. The 194A line (Bajaj, ₹1,86,802) is instalment 42's interest in the schedule. |
+| `RPS FY 25-26.pdf` (Bajaj Finance) | Text PDF, 84 instalments: Due Date, Instl.Amt, Principal, Interest, Closing Principal. | Loans reads the PDF directly (also in the window). |
+| `Expense vouchers.pdf` | 82 scanned, handwritten "SANKET IMAGING CENTER – CASH VOUCHER" slips, sideways (the ones seen are August 2026, e.g. cash paid to Gabbar Ambulance for a patient). | They cannot be read by machine. The Claude prompt on Purchases ① is written for this slip (date, debit line, Total Rs., "By cash paid", party, page no.). Check the Excel against the paper, then bring it in. |
+
+**Work from 1-Apr-2026.** The work is on FY 2026-27 only. The desk enters nothing dated before Settings → **Work
+from** (pack default 2026-04-01). Earlier lines in a file are counted and left out; for example, a loan schedule
+brings in only this year's instalments. FY 2025-26 in Tally is still read to learn: the bank memory and the
+"already in Tally" checks.
+
+Tests: `advitiya_engine_test.py` now has 16 tests (the four client layouts added). `advitiya-engine.test.mjs` has 5
+(a PDF schedule read inside Pyodide). Both windows still work end to end.
+
+### 6.2 Learnt from the client's Tally (Day Book FY 2025-26 → 2026-27, 21-Dec-2026)
+
+MVC sent the Day Book (XML, 3,873 vouchers, 200 ledgers). The company is called
+**"ADVITIYA IMAGING AND MEDICAL SYSTEMS P Ltd 2024-2025 - (from 1-Apr-25)"**. The pack now uses that name. The
+"- (from 1-Apr-25)" part is matched by itself, and every request names the company exactly as Tally has it loaded.
+
+**Settings → Learn from Tally** reads the company's vouchers from a year before *Work from* up to today
+(`core/learn.py`). It sets the ledger map ("learnt from Tally") and the sales voucher types; a ledger staff chose
+themselves is kept. On the real books it learns:
+
+| Part | Client's way |
+|---|---|
+| Cash sales | Receipt, one a day: Cash Dr / RECEIPT-MRI/CT/USG/OTHERS-CASH Cr |
+| UPI sales | Receipt: UPI/PHONE PAY Dr / the same sales ledger Cr |
+| Madhuban credit | **Sales** voucher, **one a bill**: Madhuban Hospital Dr / RECEIPT-MRI/CT/USG/OTHERS-CREDIT Cr (the desk now does the same; new head "Credit sales") |
+| UPI charges | PHONE PAY CHARGES/COMMISSION Dr / UPI/PHONE PAY Cr |
+| Salary | Journal at month end: Salary to Staff Dr / each person's own ledger Cr. There are no EPF ledgers in FY 2025-26. |
+| Staff advance | Paid during the month to the person's own ledger. So the salary journal credits the person payable + advance recovered (no separate advance ledger). |
+| Loan interest | Journal: Interest-Bajaj Dr / Bajaj Finance-476413828 Cr. All of FY 2026-27 is already entered, so the desk shows all 9 instalments grey. |
+| TDS | TDS Payable-94 A / TDS Payable-94 J / TDS-Payable-94 I / Tds-Payable-94C. On Bajaj interest the party is **Bajaj Finance-TDS Receivable**. |
+| Expenses | AMBULANCE EXPENSES, CONSUMABLE, Printing and Stationery Exp, Repair and Maintanance Exp, Diesel Petrol Exp (this year), COURIER EXPENSES, Tea Exp., Water Expenses, Sanitation and Cleaning, TELEPHONE EXP. … When more than one ledger fits, the desk takes the one used most this year. |
+
+**Names in the sheets vs ledgers.** Staff ("MR SOURABH NINAVE" → Saurabh Ninave, "MRS VINEETA CHANDALIYA" → Vineeta
+Bai Chandaliya) and TDS parties ("PRADEEP AGRAWAL" → Pradeep Kumar Agrawal-Rent Payable) are matched within the
+ledgers the books use for them. Titles, "-Salary" tails and small spelling slips are allowed. A person with no ledger
+is **asked about, never guessed**. September has six new staff without a ledger: create them in Tally, or choose. A
+party is never matched to an expense or income ledger. A cash voucher whose party has no ledger (e.g. an ambulance
+driver) is a plain cash expense, as in the books.
+
+**Where the books really stand.** MVC confirmed on 21-Dec-2026 that this Day Book *is* the current Tally, so the status
+sheet overstated the work done. The pack's Home list (`pending`) now follows the Tally:
+
+| Item | In Tally | To enter |
+|---|---|---|
+| Day Sheet sales (cash, UPI, Madhuban) | Apr–May 2026 | Jun–Nov |
+| UPI charges | none in 2026-27 | Apr–Nov (UPI tie-up per month) |
+| IDFC bank | to 31-Jul-2026 | Aug–Nov |
+| Cash expense vouchers / party bills | to May / to 23-Jul | Jun–Nov |
+| Salary | none in 2026-27; no EPF ledgers | Apr–Nov; create the EPF ledgers |
+| TDS entries | Apr–Jun | Jul–Nov (Q3 return due 31-Jan-2027) |
+| Bajaj interest / EMI | interest all year; EMI to Jul | EMI with the bank |
+| New loan | not in Tally | schedule + sanction letter needed |
+
+Dry run (not committed; client data stays out of the repository): a fake Tally loaded with the real Day Book, then
+Learn from Tally, then the September files. Result: all 30 sales days green on the client's own ledgers, Bajaj
+interest grey, TDS on the right party and section ledgers (amber only for blank PANs), salary asking only for the
+six new staff and the EPF ledgers. Tests: `advitiya_engine_test.py` 18 (the learner on made-up vouchers in the
+client's style, and Learn from Tally through the desk).

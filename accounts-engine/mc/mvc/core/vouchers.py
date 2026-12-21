@@ -51,7 +51,7 @@ def _line(e: dict, billwise: set[str]) -> str:
 def voucher_xml(vch_type: str, date: dt.date | str, entries: list[dict], narration: str = "", party: str = "",
                 reference: str = "", billwise: set[str] | None = None) -> str:
     check_entries(entries)
-    if vch_type not in ("Payment", "Receipt", "Contra", "Journal"):
+    if vch_type not in ("Payment", "Receipt", "Contra", "Journal", "Sales"):
         raise VoucherError(f"Unknown voucher type {vch_type}")
     d = date if isinstance(date, str) else date.strftime("%Y%m%d")
     d = d.replace("-", "")

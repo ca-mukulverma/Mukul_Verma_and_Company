@@ -2,7 +2,7 @@
 
 // Bank (SOP section 4) in the Mangalnath & Clump Desk window, with the four standard steps:
 // ① Bring in the statement  ② Check (ledger / Suspense / ★ split receipt)  ③ Post to Tally
-// ④ Report / Send: balance tie-up and the Suspense list for Sourabh Dixit (Excel, PDF, phone link), answers, clearing.
+// ④ Report / Send: balance tie-up and the Suspense list for the client's person (Excel, PDF, phone link), answers, clearing.
 // The work is the engine's (accounts-engine/mc/mvc/modules/bank.py, suspense.py); this screen only shows it.
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Btn, Card, Check, Combo, DeskContext, Modal, Num, Page, Row, Stretch, Strip, Table, downloadFile, inr, openFile, pickFiles, upload, useSelection, type Col } from "../gudakesa/ui";
@@ -427,6 +427,7 @@ function ReportStep() {
   const [items, setItems] = useState<SusItem[]>([]);
   const [ledgers, setLedgers] = useState<string[]>([]);
   const [link, setLink] = useState("");
+  const who = st.contact || "the client";
   const load = useCallback(() => engine.call<SusItem[]>("sus_items", [all]).then(setItems), [engine, all]);
   useEffect(() => {
     load().catch(() => setItems([]));
@@ -470,7 +471,7 @@ function ReportStep() {
   }
   async function typeAnswer() {
     if (!current) return toast("Select an entry first");
-    const t = await prompt("Answer", `${current.ref} · ${inr(current.amount)} · ${current.narration}\n\nWhat is it (as Sourabh Dixit told)?`, current.answer ?? "");
+    const t = await prompt("Answer", `${current.ref} · ${inr(current.amount)} · ${current.narration}\n\nWhat is it (as ${who} told)?`, current.answer ?? "");
     if (!t) return;
     await run("Saving …", () => engine.call("sus_answer", [current.id, t]));
     load();
@@ -507,7 +508,7 @@ function ReportStep() {
           <Btn text="Check closing balance with Tally" onClick={tieUp} />
         </Row>
       </Card>
-      <Card title={`${st.words.suspense} – list for Sourabh Dixit`}>
+      <Card title={`${st.words.suspense} – list for ${who}`}>
         <Row>
           <Btn text="Read Suspense entries from Tally" kind="primary" onClick={async () => {
             const r = await run("Reading Suspense entries from Tally …", () => engine.call<{ message: string }>("sus_refresh"));
@@ -520,7 +521,7 @@ function ReportStep() {
             if (r) {
               setLink(r.url);
               try { await navigator.clipboard.writeText(r.url); } catch { /* shown below */ }
-              info("Phone link", `${r.count} entries are on the link (copied):\n${r.url}\n\nSend it to Sourabh Dixit on WhatsApp. The same link works every month.`);
+              info("Phone link", `${r.count} entries are on the link (copied):\n${r.url}\n\nSend it to ${who} on WhatsApp. The same link works every month.`);
             }
           }} />
           <Btn text="Get phone answers" onClick={async () => {

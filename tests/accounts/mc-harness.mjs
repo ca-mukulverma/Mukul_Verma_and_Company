@@ -36,9 +36,10 @@ export function statement(account = "11112222333344") {
   return new Uint8Array(fs.readFileSync(out));
 }
 
-export async function startMockTally() {
+// client: "" = Mangalnath & Clump's two companies; "advitiya" = Advitiya Imaging (made-up data in mc_mock_tally.py)
+export async function startMockTally(client = "") {
   const port = await freePort();
-  const child = spawn(PYTHON, [path.join(root, "tests/accounts/mc_mock_tally.py")], { env: { ...process.env, MOCKPORT: String(port) }, stdio: "ignore" });
+  const child = spawn(PYTHON, [path.join(root, "tests/accounts/mc_mock_tally.py")], { env: { ...process.env, MOCKPORT: String(port), MOCK_CLIENT: client }, stdio: "ignore" });
   for (let i = 0; i < 50; i++) {
     try {
       await fetch(`http://127.0.0.1:${port}/`);
@@ -56,7 +57,7 @@ export async function tallyAsk(port, xml) {
   return { ok: true, text: new TextDecoder("utf-8").decode(new Uint8Array(await r.arrayBuffer())) };
 }
 
-export async function runtime(store, { tallyPort, http, user = { login: "test@mvc", name: "Test Staff", role: "staff" } } = {}) {
+export async function runtime(store, { tallyPort, http, user = { login: "test@mvc", name: "Test Staff", role: "staff" }, pack } = {}) {
   const { loadPyodide } = await import(pathToFileURL(path.join(PYODIDE_DIR, "pyodide.mjs")).href);
   const zip = engineZip();
   const wheelFiles = fs.readdirSync(WHEELS_DIR).filter((f) => f.endsWith(".whl")).map((f) => [f, new Uint8Array(fs.readFileSync(path.join(WHEELS_DIR, f)))]);
@@ -71,7 +72,7 @@ export async function runtime(store, { tallyPort, http, user = { login: "test@mv
     tally: async (xml) => (tallyPort ? tallyAsk(tallyPort, xml) : { ok: false, error: "Tally not open" }),
     http: http ?? (async () => ({ error: "no website in this test" })),
     ocr: async () => ({ ok: false, error: "no OCR in this test" }),
-  });
+  }, pack ? { pack, label: pack } : undefined);
   rt.progressLog = progress;
   rt.state = await rt.start({ site: "http://portal.test", user, indexURL: PYODIDE_DIR.replace(/\\/g, "/").replace(/\/?$/, "/"), wheelFiles });
   return rt;

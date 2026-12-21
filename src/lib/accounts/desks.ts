@@ -5,7 +5,7 @@
 export type DeskLevel = "staff" | "reviewer";
 
 export interface AccountsDesk {
-  code: "sg" | "gudakesa" | "mc" | "amrapali";
+  code: "sg" | "gudakesa" | "mc" | "amrapali" | "advitiya";
   name: string;
   short: string;
   // The window the desk works in
@@ -57,6 +57,16 @@ export const ACCOUNTS_DESKS: AccountsDesk[] = [
       "Sales from the billing software's Excel and handwritten bills, and purchases, into Amrapali's TallyPrime stock-wise (Jewellery 3%, Gems 0.25%, Gift 5% / 18%); GSTR-2B check (Amrapali Desk).",
     hasReviewer: false,
   },
+  {
+    // Advitiya Imaging & Medical Systems Pvt Ltd: the same MVC Desk engine as Mangalnath & Clump, its own client pack
+    code: "advitiya",
+    name: "Advitiya Imaging",
+    short: "Advitiya Imaging",
+    window: "/accounts/advitiya",
+    page: "/dashboard/accounts/advitiya",
+    about: "Advitiya Imaging & Medical Systems: Day Sheet sales (cash / UPI / Madhuban credit), expense and consumable vouchers, bank, loan interest, salary + EPF, TDS and the quarterly TDS return data (Advitiya Imaging Desk).",
+    hasReviewer: false,
+  },
 ];
 
 export const deskByCode = (code: string) => ACCOUNTS_DESKS.find((d) => d.code === code) ?? null;
@@ -82,7 +92,8 @@ export function accountsFlags(user: SessionLike | null | undefined) {
   const gudakesa = !!deskLevel(user, "gudakesa");
   const mcDesk = !!deskLevel(user, "mc");
   const amrapaliDesk = !!deskLevel(user, "amrapali");
+  const advitiyaDesk = !!deskLevel(user, "advitiya");
   // Audit Desk (docs/AUDIT_DESK.md): any internal-audit client allotted ("audit:<CODE>" in accountsDesks)
   const audit = user?.role === "ADMIN" || Object.keys(user?.accountsDesks ?? {}).some((k) => k.startsWith("audit:"));
-  return { sgDesk, gudakesa, mcDesk, amrapaliDesk, accounts: sgDesk || gudakesa || mcDesk || amrapaliDesk, audit };
+  return { sgDesk, gudakesa, mcDesk, amrapaliDesk, advitiyaDesk, accounts: sgDesk || gudakesa || mcDesk || amrapaliDesk || advitiyaDesk, audit };
 }

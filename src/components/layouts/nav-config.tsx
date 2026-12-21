@@ -9,6 +9,7 @@ import {
   HelpCircle,
   Landmark,
   HardHat,
+  ScanLine,
   LayoutDashboard,
   ListChecks,
   ListTodo,
@@ -54,6 +55,8 @@ export interface NavFlags {
   mcDesk?: boolean;
   // Amrapali Desk (docs/AMRAPALI_DESK.md)
   amrapaliDesk?: boolean;
+  // Advitiya Imaging Desk (docs/ACCOUNTS.md)
+  advitiyaDesk?: boolean;
   // Any Accounts desk allotted (the Accounts cards page)
   accounts?: boolean;
   // Any internal-audit client allotted (docs/AUDIT_DESK.md)
@@ -120,6 +123,7 @@ export function navGroups(role: string, flags: NavFlags = {}): NavGroup[] {
         { title: "Mangalnath & Clump", href: "/dashboard/accounts/mc", icon: HardHat, roles: STAFF_ROLES, shortcut: "n", allottedOnly: "mcDesk" },
         // Amrapali Jewellers' sales and purchases into their Tally, stock-wise (docs/AMRAPALI_DESK.md)
         { title: "Amrapali Jewellers", href: "/dashboard/accounts/amrapali", icon: Gem, roles: STAFF_ROLES, shortcut: "v", allottedOnly: "amrapaliDesk" },
+        { title: "Advitiya Imaging", href: "/dashboard/accounts/advitiya", icon: ScanLine, roles: STAFF_ROLES, shortcut: "x", allottedOnly: "advitiyaDesk" },
       ],
     },
     {

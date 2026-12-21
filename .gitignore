@@ -90,3 +90,6 @@ dist/
 /listener/data/
 /listener/.env
 /listener/node_modules/
+
+# Python bytecode (accounts-engine tests)
+__pycache__/

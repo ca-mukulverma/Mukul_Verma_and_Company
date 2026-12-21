@@ -40,9 +40,9 @@ function fromSgDesk(sender) {
   return typeof sender.url === "string" && SG_DESK_PAGES.some((p) => sender.url.startsWith(`${APP_ORIGIN}${p}`));
 }
 
-// The desk windows that run their own engine (docs/ACCOUNTS.md): Gudakesa Desk, and from 1.7.0 Mangalnath &
-// Clump Desk. Same rules for both: reading, and one new voucher or ledger after a person clicked.
-const ENGINE_DESKS = ["/accounts/gudakesa", "/accounts/mc"];
+// The desk windows that run their own engine (docs/ACCOUNTS.md): Gudakesa Desk, from 1.7.0 Mangalnath & Clump Desk,
+// from 1.9.0 Advitiya Imaging Desk. Same rules for all: reading, and one new voucher or ledger after a person clicked.
+const ENGINE_DESKS = ["/accounts/gudakesa", "/accounts/mc", "/accounts/advitiya"];
 function fromGkDesk(sender) {
   return typeof sender.url === "string" && ENGINE_DESKS.some((p) => sender.url.startsWith(`${APP_ORIGIN}${p}`));
 }
@@ -58,7 +58,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     return false;
   }
   if (typeof message?.type === "string" && message.type.startsWith("gk-tally-") && !fromGkDesk(sender)) {
-    reply({ ok: false, error: "Only a desk window (Gudakesa, Mangalnath & Clump) can ask this" });
+    reply({ ok: false, error: "Only a desk window (Gudakesa, Mangalnath & Clump, Advitiya Imaging) can ask this" });
     return false;
   }
   handle(message).then(reply, (error) => reply({ ok: false, error: String(error?.message ?? error) }));

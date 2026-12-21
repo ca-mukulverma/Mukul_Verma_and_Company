@@ -39,6 +39,13 @@ export interface McState {
   star: { module: string; key: string; text: string; tip: string }[];
   texts: Record<string, { bring_in: string; check: string; post: string; report: string }>;
   ask_company_at_start: boolean;
+  // the client's person for Suspense questions, contacts (name, phone, what for), points for later, sheet modules
+  contact?: string;
+  contacts?: [string, string, string][];
+  future?: string[];
+  entry_modules?: string[];
+  tally_names?: Record<string, string>;
+  books_from?: Record<string, string>;
 }
 export interface McTally {
   state: "loaded" | "not_loaded" | "no_tally";
@@ -58,6 +65,37 @@ export interface Mc {
   n: number;
 }
 export const McContext = React.createContext<Mc | null>(null);
+
+// One desk on the MVC Desk Standard: which engine worker and data it uses, its words, and the screens it adds.
+// Mangalnath & Clump and Advitiya Imaging are both this window with their own config.
+export interface DeskConfig {
+  code: string;
+  worker: string;
+  meApi: string;
+  title: string;
+  subtitle: string;
+  extVersion: string;
+  controlCentre: React.ReactNode;
+  pages?: Record<string, React.ComponentType>;
+  homeExtra?: React.ComponentType<{ company: HomeCompany }>;
+  homeFoot?: React.ComponentType;
+  settingsExtra?: React.ComponentType;
+}
+const MC_CONFIG: DeskConfig = {
+  code: "mc",
+  worker: "/accounts/mc/mc-worker.mjs",
+  meApi: "/api/accounts/mc/me",
+  title: "Mangalnath & Clump Desk",
+  subtitle: "Shri Mangalnath Constructions · Clump & Coppice Pvt Ltd · by MVC & Company",
+  extVersion: "1.7.0",
+  controlCentre: (
+    <>
+      Each company is its own Control Centre client: Admin → Control Centre → Clients → Add: code MC_SMC (Shri Mangalnath Constructions) and MC_CNC (Clump &amp; Coppice), app &quot;Mangalnath &amp; Clump Desk&quot;. No key is needed in this window.
+    </>
+  ),
+};
+const ConfigContext = React.createContext<DeskConfig>(MC_CONFIG);
+export const useDeskConfig = () => React.useContext(ConfigContext);
 export function useMc() {
   const m = React.useContext(McContext);
   if (!m) throw new Error("outside the desk");
@@ -67,29 +105,33 @@ export function useMc() {
 const EMPTY_TEXT = { BUTTONS: {}, WORDS: {} };
 
 export function McDesk() {
-  const engine = useMemo(() => (typeof window === "undefined" ? null : new GkEngine("/accounts/mc/mc-worker.mjs")), []);
+  return <StandardDesk cfg={MC_CONFIG} />;
+}
+
+export function StandardDesk({ cfg }: { cfg: DeskConfig }) {
+  const engine = useMemo(() => (typeof window === "undefined" ? null : new GkEngine(cfg.worker)), [cfg.worker]);
   const [me, setMe] = useState<Me | null>(null);
   const [st, setSt] = useState<McState | null>(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState("Opening Mangalnath & Clump Desk …");
+  const [loading, setLoading] = useState(`Opening ${cfg.title} …`);
 
   useEffect(() => {
     if (!engine) return;
     engine.onProgress = (t) => t && setLoading(t);
     (async () => {
-      const r = await fetch("/api/accounts/mc/me", { cache: "no-store" });
+      const r = await fetch(cfg.meApi, { cache: "no-store" });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? "Not allowed");
       const who: Me = await r.json();
       setMe(who);
       const s = (await engine.start(window.location.origin, { login: who.email, name: who.name, role: who.role })) as unknown as McState;
       setSt(s);
     })().catch((e) => setError(String(e?.message ?? e)));
-  }, [engine]);
+  }, [engine, cfg.meApi]);
 
   if (error)
     return (
       <div style={{ padding: 40, fontFamily: "Segoe UI, Arial", maxWidth: 760 }}>
-        <h2>Mangalnath &amp; Clump Desk could not open</h2>
+        <h2>{cfg.title} could not open</h2>
         <p style={{ color: "#B3261E", whiteSpace: "pre-wrap" }}>{error}</p>
         <p style={{ color: "#6B7280" }}>Use Google Chrome (version 137 or later). Close this window and open it again from Accounts. If it still fails, send this message to MVC.</p>
       </div>
@@ -97,16 +139,21 @@ export function McDesk() {
   if (!st || !engine || !me)
     return (
       <div style={{ height: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#13284B", color: "white", fontFamily: "Segoe UI, Arial", flexDirection: "column", gap: 12 }}>
-        <div style={{ fontSize: 26, fontWeight: 700 }}>Mangalnath &amp; Clump Desk</div>
-        <div style={{ color: "#8FA6CC" }}>Shri Mangalnath Constructions · Clump &amp; Coppice Pvt Ltd · by MVC &amp; Company</div>
+        <div style={{ fontSize: 26, fontWeight: 700 }}>{cfg.title}</div>
+        <div style={{ color: "#8FA6CC" }}>{cfg.subtitle}</div>
         <div style={{ marginTop: 20 }}>{loading}</div>
         <div style={{ color: "#8FA6CC", fontSize: 12, maxWidth: 520, textAlign: "center" }}>The first opening on a computer loads the engine and takes a minute; after that it opens in seconds.</div>
       </div>
     );
-  return <Window engine={engine} me={me} st={st} setSt={setSt} />;
+  return (
+    <ConfigContext.Provider value={cfg}>
+      <Window engine={engine} me={me} st={st} setSt={setSt} />
+    </ConfigContext.Provider>
+  );
 }
 
 function Window({ engine, me, st, setSt }: { engine: GkEngine; me: Me; st: McState; setSt: (s: McState) => void }) {
+  const cfg = useDeskConfig();
   const [page, setPage] = useState("home");
   const [n, setN] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
@@ -308,6 +355,8 @@ function Window({ engine, me, st, setSt }: { engine: GkEngine; me: Me; st: McSta
   const allowedCount = st.companies.filter((c) => c.allowed).length;
   const pageEl = (() => {
     const m = st.menu.find((x) => x.key === page) ?? st.menu[0];
+    const Own = cfg.pages?.[m.key];
+    if (Own) return <Own key={`${m.key}${n}${st.current}`} />;
     if (m.key === "home") return <HomePage key={`home${n}${st.current}`} switchTo={switchTo} />;
     if (m.key === "bank") return <BankPage key={`bank${n}${st.current}`} />;
     if (m.key === "settings") return <SettingsPage key={`set${n}`} />;
@@ -328,7 +377,7 @@ function Window({ engine, me, st, setSt }: { engine: GkEngine; me: Me; st: McSta
             <span style={{ opacity: 0.85 }}>{company.gstin ? `GSTIN ${company.gstin}` : ""}</span>
             <span className="gk-stretch" />
             <span
-              title={tally ? (tally.state === "no_tally" ? "Tally is not answering. Open this window on the MVC PC (Chrome with the MV Company Tally extension 1.7.0)." : `Open in Tally now: ${tally.loaded.join(", ") || "no company"}`) : ""}
+              title={tally ? (tally.state === "no_tally" ? `Tally is not answering. Open this window on the MVC PC (Chrome with the MV Company Tally extension ${cfg.extVersion}).` : `Open in Tally now: ${tally.loaded.join(", ") || "no company"}`) : ""}
               style={{ background: tally?.state === "loaded" ? "rgba(255,255,255,.18)" : "#B3261E", borderRadius: 8, padding: "3px 10px", fontWeight: tally?.state === "loaded" ? 400 : 700 }}
             >
               {tally ? tally.text : "Tally: checking …"}
@@ -407,7 +456,7 @@ function ChooseBox({ title, body, options, value, close }: { title: string; body
 }
 
 // ─── Home (Standard part 9): both companies, read-only; an item opens in ITS company ──────────────────────────
-interface HomeCompany {
+export interface HomeCompany {
   code: string;
   name: string;
   colour: string;
@@ -415,9 +464,13 @@ interface HomeCompany {
   strip: { key: string; name: string; status: string }[];
   todo: { i: number; text: string; module: string; module_name: string; due: string; status: string }[];
   unposted: number;
+  pending?: { module: string; module_name: string; text: string; upto: string; posted_upto: string; done: boolean }[];
 }
 function HomePage({ switchTo }: { switchTo: (code: string) => Promise<boolean> }) {
   const { engine, st, company, go } = useMc();
+  const cfg = useDeskConfig();
+  const Extra = cfg.homeExtra;
+  const Foot = cfg.homeFoot;
   const [data, setData] = useState<HomeCompany[] | null>(null);
   const load = useCallback(() => engine.call<HomeCompany[]>("home").then(setData), [engine]);
   useEffect(() => {
@@ -431,7 +484,7 @@ function HomePage({ switchTo }: { switchTo: (code: string) => Promise<boolean> }
     load();
   };
   return (
-    <Page title="Home" subtitle={`Working in ${company.tally_name}. Both companies are shown; click Open to work on an item in its company.`}>
+    <Page title="Home" subtitle={st.companies.length > 1 ? `Working in ${company.tally_name}. Both companies are shown; click Open to work on an item in its company.` : `Working in ${company.tally_name}.`}>
       <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.max(1, data?.length ?? 1)}, minmax(0, 1fr))`, gap: 14 }}>
         {(data ?? []).map((c) => (
           <Card key={c.code}>
@@ -461,9 +514,11 @@ function HomePage({ switchTo }: { switchTo: (code: string) => Promise<boolean> }
                 <Btn text={t.status === "green" ? "Undo" : "Done ✓"} onClick={() => done(c.code, t.i, t.status !== "green")} />
               </div>
             ))}
+            {Extra && <Extra company={c} />}
           </Card>
         ))}
       </div>
+      {Foot && <Foot />}
     </Page>
   );
 }
@@ -523,6 +578,8 @@ function ReportsPage() {
 // ─── Settings ───────────────────────────────────────────────────────────────
 function SettingsPage() {
   const { engine, st, setSt, checkTally, tally } = useMc();
+  const cfg = useDeskConfig();
+  const Extra = cfg.settingsExtra;
   const { run, info } = React.useContext(DeskContext)!;
   const [infoRows, setInfo] = useState<Record<string, { gstin: string; banks: { ledger: string; account: string }[]; refreshed_at: string | null }> | null>(null);
   const load = useCallback(() => engine.call<typeof infoRows>("company_info").then(setInfo), [engine]);
@@ -533,7 +590,7 @@ function SettingsPage() {
     <Page title="Settings" subtitle="Tally link and company details.">
       <Card title="Tally">
         <span className="gk-muted">
-          Tally is reached through the MV Company Tally extension (1.7.0 or later) in Chrome on the PC where TallyPrime runs. Open in Tally now: {tally ? tally.loaded.join(", ") || "no company" : "…"}
+          Tally is reached through the MV Company Tally extension ({cfg.extVersion} or later) in Chrome on the PC where TallyPrime runs. Open in Tally now: {tally ? tally.loaded.join(", ") || "no company" : "…"}
         </span>
         <Row>
           <Btn text="Check Tally now" onClick={checkTally} />
@@ -565,10 +622,10 @@ function SettingsPage() {
         })}
       </Card>
       <Card title="Suspense phone link (MV Company app)">
-        <span className="gk-muted">
-          Each company is its own Control Centre client: Admin → Control Centre → Clients → Add: code MC_SMC (Shri Mangalnath Constructions) and MC_CNC (Clump &amp; Coppice), app &quot;Mangalnath &amp; Clump Desk&quot;. No key is needed in this window.
-        </span>
+        <span className="gk-muted">{cfg.controlCentre}</span>
       </Card>
+      {Extra && <Extra />}
+      {st.companies.length > 1 && (
       <Card title="When the window opens">
         <Check
           checked={st.ask_company_at_start}
@@ -579,6 +636,7 @@ function SettingsPage() {
           }}
         />
       </Card>
+      )}
     </Page>
   );
 }

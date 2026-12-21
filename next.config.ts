@@ -26,6 +26,8 @@ const nextConfig: NextConfig = {
     "/api/accounts/gudakesa/engine": ["./accounts-engine/gudakesa/**/*"],
     // Mangalnath & Clump Desk engine (accounts-engine/mc, from the mvc-desk repo)
     "/api/accounts/mc/engine": ["./accounts-engine/mc/**/*"],
+    // Advitiya Imaging Desk: the same engine, client pack "advitiya"
+    "/api/accounts/advitiya/engine": ["./accounts-engine/mc/**/*"],
   },
   // Add package optimizations
   experimental: {

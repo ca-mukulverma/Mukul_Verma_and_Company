@@ -14,6 +14,7 @@ Behaves like the real one where it matters:
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 import threading
 import xml.etree.ElementTree as ET
@@ -23,7 +24,9 @@ from xml.sax.saxutils import escape
 GROUPS = {"Bank Accounts": "", "Bank OD A/c": "Loans (Liability)", "Loans (Liability)": "", "Sundry Debtors": "",
           "Sundry Creditors": "", "Suspense A/c": "", "Sales Accounts": "", "Indirect Expenses": "",
           "Indirect Incomes": "", "Duties & Taxes": "", "Current Assets": "", "Cash-in-Hand": "",
-          "Deposits (Asset)": "", "Investments": "", "Labour Expenses": "Indirect Expenses"}
+          "Deposits (Asset)": "", "Investments": "", "Labour Expenses": "Indirect Expenses",
+          "Direct Incomes": "", "Direct Expenses": "", "Purchase Accounts": "", "Current Liabilities": "",
+          "Secured Loans": "Loans (Liability)"}
 
 
 def _company(gstin, banks, ledgers, vouchers=None):
@@ -31,6 +34,8 @@ def _company(gstin, banks, ledgers, vouchers=None):
 
 
 def fresh_companies():
+    if os.environ.get("MOCK_CLIENT") == "advitiya":
+        return advitiya()
     return {
         "SHRI MANGALNATH CONSTRUCTIONS": _company(
             "23AAAAA1111A1Z5",
@@ -64,6 +69,42 @@ def fresh_companies():
             [("BETA BANK", "Bank Accounts", -10000.0, False), ("FOREST OFFICE", "Sundry Debtors", 0.0, True),
              ("SUSPENSE ACCOUNT", "Suspense A/c", 0.0, False), ("SALES", "Sales Accounts", 0.0, False)]),
     }
+
+
+def advitiya():
+    """Advitiya Imaging desk tests (tests/accounts/advitiya_engine_test.py): made-up ledgers and history only."""
+    return {"ADVITIYA IMAGING AND MEDICAL SYSTEMS P Ltd 2024-2025 - (from 1-Apr-25)": _company(
+        "",
+        [("ALPHA BANK", "99998888777766", "ABCD0009999")],
+        [("ALPHA BANK", "Bank Accounts", -100000.0, False), ("Cash", "Cash-in-Hand", -5000.0, False),
+         ("UPI A/c", "Current Assets", 0.0, False), ("Sales - Diagnostic", "Sales Accounts", 0.0, False),
+         ("UPI Charges", "Indirect Expenses", 0.0, False), ("Madhuban Hospital", "Sundry Debtors", 0.0, True),
+         ("Petrol & Diesel", "Indirect Expenses", 0.0, False), ("Repairs & Maintenance", "Indirect Expenses", 0.0, False),
+         ("Stationery & Printing", "Indirect Expenses", 0.0, False), ("Consumables Purchase", "Purchase Accounts", 0.0, False),
+         ("Shree Medical Agencies", "Sundry Creditors", 0.0, True), ("Salary", "Indirect Expenses", 0.0, False),
+         ("Salary Payable", "Current Liabilities", 0.0, False),
+         ("EPF Payable (Employee Contribution)", "Current Liabilities", 0.0, False),
+         ("EPF Payable (Employer Contribution)", "Current Liabilities", 0.0, False),
+         ("EPF (Employer Contribution)", "Indirect Expenses", 0.0, False), ("Ramesh Kumar", "Current Liabilities", 0.0, False),
+         ("Bajaj Finance Loan", "Secured Loans", 300000.0, False),
+         ("Interest on Bajaj Finance Loan", "Indirect Expenses", 0.0, False),
+         ("TDS Payable 194J", "Duties & Taxes", 0.0, False), ("TDS Payable 194A", "Duties & Taxes", 0.0, False),
+         ("Dr. Anil Sharma", "Sundry Creditors", 0.0, True), ("Suspense", "Suspense A/c", 0.0, False)],
+        [("20261001", "Receipt", "1", "Cash sales 1 Oct", [("Cash", -3000.0), ("Sales - Diagnostic", 3000.0)]),
+         ("20261005", "Journal", "1", "Bajaj interest Oct", [("Interest on Bajaj Finance Loan", -2500.0),
+                                                              ("Bajaj Finance Loan", 2500.0)]),
+         ("20261005", "Payment", "1", "ACH BAJAJ FINANCE EMI", [("Bajaj Finance Loan", -10000.0), ("ALPHA BANK", 10000.0)]),
+         ("20261012", "Receipt", "2", "PAYTM SETTLEMENT", [("ALPHA BANK", -4900.0), ("UPI A/c", 4900.0)]),
+         # last year, in the client's own way (made-up amounts): learnt by 'Learn from Tally'
+         ("20250405", "Receipt", "3", "", [("Cash", -60000.0), ("Sales - Diagnostic", 60000.0)]),
+         ("20250405", "Receipt", "4", "", [("UPI A/c", -40000.0), ("Sales - Diagnostic", 40000.0)]),
+         ("20250406", "Receipt", "5", "", [("UPI A/c", -30000.0), ("Sales - Diagnostic", 30000.0)]),
+         ("20250406", "Journal", "2", "", [("UPI Charges", -51.66), ("UPI A/c", 51.66)]),
+         ("20250410", "Sales", "1", "", [("Madhuban Hospital", -5000.0), ("Sales - Diagnostic", 5000.0)]),
+         ("20250430", "Journal", "3", "being salary booked for april month",
+          [("Salary", -23000.0), ("Ramesh Kumar", 13200.0), ("Salary Payable", 9800.0)]),
+         ("20250430", "Journal", "4", "being tds booked for consultancy service",
+          [("Dr. Anil Sharma", -5000.0), ("TDS Payable 194J", 5000.0)])])}
 
 
 class State:
@@ -194,7 +235,6 @@ def start(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
 
 
 if __name__ == "__main__":
-    import os
     s, url = start(int(os.environ.get("MOCKPORT", "9900")))
     print("Fake Tally on", url, flush=True)
     s.serve_forever()
