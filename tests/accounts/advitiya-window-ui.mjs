@@ -123,7 +123,7 @@ ok(/loaded/.test(await page.locator(".mc-top").innerText()), "Tally status: load
 ok((await page.getByRole("button", { name: /Switch company/ }).count()) === 0, "one company: no switch button");
 const menu = await page.locator(".gk-nav").allInnerTexts();
 ok(menu.map((m) => m.replace(/^\S+\s+/, "").trim()).join("|") === "Home|Sales|Bank|Purchases & 2B|Loans|TDS|Payroll|Reports & Send|Settings|Activity log|Users & admin", `standard menu without GST: ${menu.map((m) => m.trim()).join(" | ")}`);
-ok(/Where the books stand/.test(await page.locator(".gk").innerText()) && /entered till September 2026/i.test(await page.locator(".gk").innerText()), "Home: pending work from the status sheet");
+ok(/Where the books stand/.test(await page.locator(".gk").innerText()) && /in Tally for April–May 2026 only/i.test(await page.locator(".gk").innerText()), "Home: pending work from the status sheet");
 await snap("home");
 for (let i = 0; i < menu.length; i++) {
   await page.locator(".gk-nav").nth(i).click();

@@ -332,10 +332,19 @@ is **asked about, never guessed**. September has six new staff without a ledger:
 party is never matched to an expense or income ledger. A cash voucher whose party has no ledger (e.g. an ambulance
 driver) is a plain cash expense, as in the books.
 
-**Where the books really stand (from this Day Book):** sales up to 31-May-2026, bank up to 31-Jul-2026, expenses
-to June, TDS journals to June, no salary journal in FY 2026-27, Bajaj interest for the whole year. This is behind the
-status sheet of 21-Dec-2026, which says sales to September and bank to October. It must be confirmed which Tally copy
-is current before posting.
+**Where the books really stand.** MVC confirmed on 21-Dec-2026 that this Day Book *is* the current Tally, so the status
+sheet overstated the work done. The pack's Home list (`pending`) now follows the Tally:
+
+| Item | In Tally | To enter |
+|---|---|---|
+| Day Sheet sales (cash, UPI, Madhuban) | Apr–May 2026 | Jun–Nov |
+| UPI charges | none in 2026-27 | Apr–Nov (UPI tie-up per month) |
+| IDFC bank | to 31-Jul-2026 | Aug–Nov |
+| Cash expense vouchers / party bills | to May / to 23-Jul | Jun–Nov |
+| Salary | none in 2026-27; no EPF ledgers | Apr–Nov; create the EPF ledgers |
+| TDS entries | Apr–Jun | Jul–Nov (Q3 return due 31-Jan-2027) |
+| Bajaj interest / EMI | interest all year; EMI to Jul | EMI with the bank |
+| New loan | not in Tally | schedule + sanction letter needed |
 
 Dry run (not committed; client data stays out of the repository): a fake Tally loaded with the real Day Book, then
 Learn from Tally, then the September files. Result: all 30 sales days green on the client's own ledgers, Bajaj

@@ -59,7 +59,8 @@ PACK = ClientPack(
             "bank": ["UPI credits: Bank Dr / UPI A/c Cr. Cash deposit: Contra (Bank Dr / Cash Cr), never income.",
                      "EMI: the whole EMI to the loan ledger here; the interest is booked from Loans.",
                      "Salary paid: Staff Dr / Bank Cr. TDS / EPF deposited: payable Dr / Bank Cr."],
-            "loans": ["Bajaj Finance: interest for this year is already entered (shown grey when brought in).",
+            "loans": ["Bajaj Finance: interest for the whole of 2026-27 is already in Tally (shown grey when brought "
+                      "in); the EMI itself is booked from Bank.",
                       "New loan: entries not done yet – bring in its repayment schedule from the start."],
             "tds": ["Challans are paid by the client itself: write their details in ④ for the return."],
             "payroll": ["Stipend / no-PF staff: work out the PF position in detail (pending point)."],
@@ -67,14 +68,24 @@ PACK = ClientPack(
     },
     # Where the books stood on 21-Dec-2026 (MVC status sheet). (module, text, entered up to)
     pending=(
-        ("sales", "Sales entered till September 2026 – October and November to enter", "2026-09-30"),
-        ("purchases", "Purchases / vouchers entered till July 2026 – August to November to enter", "2026-07-31"),
-        ("bank", "Bank entered till October 2026 – November to enter", "2026-10-31"),
-        ("loans", "Bajaj Finance interest done for the year; the NEW loan taken is not entered at all", ""),
-        ("tds", "TDS returns filed till Q2 (challans paid by the client) – Q3 return due 31-Jan-2027", "2026-09-30"),
-        ("payroll", "EPF: entries done till October 2026 and the return filed – November to do", "2026-10-31"),
+        # From the client's current Tally (Day Book export, 21-Dec-2026). The MVC status sheet said more was done; the
+        # Tally is what counts.
+        ("sales", "Day Sheet sales (cash, UPI, Madhuban) are in Tally for April–May 2026 only – June to November to "
+                  "enter (Day Sheets needed for Jun, Jul, Aug, Oct, Nov)", "2026-05-31"),
+        ("sales", "UPI charges: none booked for 2026-27 – do the UPI tie-up for each month once its sales and bank "
+                  "are in", ""),
+        ("bank", "IDFC bank is in Tally up to 31-Jul-2026 – August to November to enter (statements needed)",
+         "2026-07-31"),
+        ("purchases", "Cash expense vouchers are in Tally up to May 2026 (party bills up to 23-Jul) – June to "
+                      "November to enter (Aug vouchers received as a scanned PDF)", "2026-05-31"),
+        ("payroll", "No salary booked at all for 2026-27 – April to November salary journals to enter (salary sheets "
+                    "needed for Apr–Aug, Oct, Nov); no EPF ledgers in Tally yet – create them", ""),
+        ("tds", "TDS entries are in Tally for April–June 2026 – July to November to enter; Q3 return due 31-Jan-2027 "
+                "(challans paid by the client)", "2026-06-30"),
+        ("loans", "Bajaj Finance interest is entered for the whole year; EMIs come with the bank (to 31-Jul in "
+                  "Tally). The NEW loan is not in Tally at all – get its schedule and sanction letter", "2026-07-31"),
         ("reports", "FY 2025-26: the expense increase made while finalising the audit is one lump – break it into "
-                    "small parts (needs the audited ledgers and a Tally backup)", ""),
+                    "small parts (needs the audited ledgers)", ""),
     ),
     # The work is on FY 2026-27 only; FY 2025-26 (Tally) is read to learn ledgers and habits, never entered again.
     books_from="2026-04-01",

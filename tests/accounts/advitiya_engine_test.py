@@ -81,7 +81,7 @@ class Advitiya(unittest.TestCase):
         self.assertEqual(st["contact"], "Dr. Rajeev Misra")
         home = api.home(self.s)[0]
         sales = next(p for p in home["pending"] if p["module"] == "sales")
-        self.assertEqual(sales["upto"], "2026-09-30")
+        self.assertEqual(sales["upto"], "2026-05-31")          # as in the client's current Tally
         self.assertTrue(st["texts"]["bank"]["report"].endswith("journal.") and "Rajeev" in st["texts"]["bank"]["report"])
 
     # ------------------------------------------------------------------------------------------------ Sales
