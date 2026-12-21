@@ -182,8 +182,9 @@ export function gstr9Sheets(input: Gstr9ExcelInput): SheetData[] {
     { header: `${label} IGST`, key: `${prefix}i`, type: "amount" },
     { header: `${label} CGST`, key: `${prefix}c`, type: "amount" },
     { header: `${label} SGST`, key: `${prefix}s`, type: "amount" },
+    { header: `${label} cess`, key: `${prefix}x`, type: "amount" },
   ];
-  const rc = (prefix: string, h: Heads | null) => (h ? { [`${prefix}t`]: h.taxable, [`${prefix}i`]: h.igst, [`${prefix}c`]: h.cgst, [`${prefix}s`]: h.sgst } : {});
+  const rc = (prefix: string, h: Heads | null) => (h ? { [`${prefix}t`]: h.taxable, [`${prefix}i`]: h.igst, [`${prefix}c`]: h.cgst, [`${prefix}s`]: h.sgst, [`${prefix}x`]: h.cess } : {});
   const rateSheet: SheetData | null = input.rates?.length
     ? {
         name: "RATE WISE DETAILS OF SALES",

@@ -71,3 +71,46 @@ test("the prompt keeps codes whole and does not load missing months onto other c
   assert.match(C.HSN_PROMPT, /do NOT load those months' sales onto the codes of other months/);
   assert.match(C.HSN_PROMPT, /Never put cess on a code that carries none/);
 });
+
+const Z = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
+const cell = (taxable, cgst = 0, cess = 0) => ({ sales: { taxable, igst: 0, cgst, sgst: cgst, cess }, notes: Z });
+// Mahaveer's year in short: 5%, 18% with cess, 40% with no HSN, nil-rated
+const asFiled = { 5: cell(1000, 25), 18: cell(500, 45, 165), 40: cell(200, 40), nil: cell(300) };
+const detailOf = () => ({ gstr1: { ratesAsFiled: asFiled, ratesByMonth: { "2025-06": asFiled }, hsn: [] } });
+const line = (hsn, rate, taxable, cgst = 0, cess = 0) => ({ hsn, desc: "", uqc: "PAC", qty: 1, rate, taxable, igst: 0, cgst, sgst: cgst, cess });
+
+test("rate-wise HSN: cess and nil-rated are compared, a rate with no HSN asks for it by hand", () => {
+  const hsn = [line("0714", "5", 1000, 25), line("09042211", "18", 500, 45, 0)];
+  const rows = G.rateRows(detailOf(), null, hsn, null);
+  const at = (k) => rows.find((r) => r.key === k);
+  assert.equal(at("18").hsnDiff.cess, -165, "cess short at 18% shows");
+  assert.ok(at("nil").hsnDiff, "nil-rated is compared with table 17");
+  assert.equal(at("nil").hsnDiff.taxable, -300);
+
+  const need = G.hsnNeeded(hsn, rows);
+  assert.deepEqual(need.rates.map((r) => r.key), ["40", "nil"]);
+  assert.deepEqual(need.blank, []);
+
+  // Adding the 40% and nil lines: blank HSN, the full amounts, to be typed in
+  let next = G.adjustHsn(hsn, "40", at("40").hsnDiff);
+  next = G.adjustHsn(next, "nil", at("nil").hsnDiff);
+  const rows2 = G.rateRows(detailOf(), null, next, null);
+  const need2 = G.hsnNeeded(next, rows2);
+  assert.deepEqual(need2.rates, []);
+  assert.deepEqual(need2.blank, [2, 3]);
+  assert.deepEqual([next[2].rate, next[2].taxable, next[2].cgst], ["40", 200, 40]);
+  assert.deepEqual([next[3].rate, next[3].taxable], ["nil", 300]);
+  assert.ok(G.hsnChecks(next, null, rows2).some((c) => c.level === "error" && c.index === 3 && /HSN to be entered/.test(c.text)));
+  assert.match(G.hsnToTsv([next[3]]), /^\t[^\t]*\tNA\t0\t300\tN\t0\t/);
+
+  // A line typed at "0" counts as nil
+  const rows3 = G.rateRows(detailOf(), null, [...hsn, line("0713", "0", 300)], null);
+  assert.equal(rows3.find((r) => r.key === "nil").hsnDiff.taxable, 0);
+  assert.equal(rows3.some((r) => r.key === "0"), false);
+});
+
+test("the prompt asks for nil, cess and lines to be entered by staff", () => {
+  assert.match(C.HSN_PROMPT, /"hsn": "" and "desc": "HSN to be entered/);
+  assert.match(C.HSN_PROMPT, /Nil-rated, exempt and non-GST supplies are part of table 17/);
+  assert.match(C.HSN_PROMPT, /Cess is part of table 17/);
+});
