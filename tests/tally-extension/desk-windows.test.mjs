@@ -1,4 +1,4 @@
-// Desk windows in the extension (docs/ACCOUNTS.md): Gudakesa (1.6.0) and Mangalnath & Clump (1.7.0) windows may
+// Desk windows in the extension (docs/ACCOUNTS.md): Gudakesa (1.6.0), Mangalnath & Clump (1.7.0) and Advitiya Imaging (1.8.0) windows may
 // read, and enter ONE new voucher / ledger for the company they name; nothing is ever changed or deleted, and other
 // pages cannot ask. Runs the real background.js with a fake Chrome and a fake Tally (no browser needed).
 import assert from "node:assert/strict";
@@ -72,4 +72,16 @@ test("other pages of the app cannot ask, the Gudakesa window still can", async (
   assert.match(r.error, /desk window/);
   const g = await ask(`${ORIGIN}/accounts/gudakesa`, { type: "gk-tally-export", xml: EXPORT, timeoutMs: 20000 });
   assert.equal(g.ok, true, g.error);
+});
+
+test("the Advitiya Imaging window (1.8.0) may read and enter one voucher for its company", async () => {
+  const { ask, posted } = await load();
+  const r = await ask(`${ORIGIN}/accounts/advitiya`, { type: "gk-tally-export", xml: EXPORT, timeoutMs: 20000 });
+  assert.equal(r.ok, true, r.error);
+  const co = "ADVITIYA IMAGING &amp; MEDICAL SYSTEMS PRIVATE LIMITED";
+  const i = await ask(`${ORIGIN}/accounts/advitiya`, { type: "gk-tally-import", xml: IMPORT(co), company: "ADVITIYA IMAGING & MEDICAL SYSTEMS PRIVATE LIMITED" });
+  assert.equal(i.ok, true, i.error);
+  const alter = await ask(`${ORIGIN}/accounts/advitiya`, { type: "gk-tally-import", xml: IMPORT(co, "Alter"), company: "ADVITIYA IMAGING & MEDICAL SYSTEMS PRIVATE LIMITED" });
+  assert.equal(alter.ok, false);
+  assert.equal(posted.length, 2);
 });

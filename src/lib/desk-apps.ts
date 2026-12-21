@@ -36,10 +36,11 @@ export const DESK_APPS: Record<DeskApp, DeskAppInfo> = {
     agent: "SGDesk",
     usedFor: "sales bills and cash memos into TallyPrime",
   },
-  // Runs in the portal (Accounts → Mangalnath & Clump); one Control Centre client per company: MC_SMC, MC_CNC
+  // Runs in the portal (Accounts → Mangalnath & Clump; Accounts → Advitiya Imaging uses the same engine); one Control
+  // Centre client per company: MC_SMC, MC_CNC, ADVITIYA
   MC_DESK: {
     id: "MC_DESK",
-    name: "Mangalnath & Clump Desk",
+    name: "MVC Desk (Mangalnath & Clump, Advitiya Imaging)",
     repo: () => process.env.GITHUB_MC_DESK_REPO || "ca-mukulverma/mvc-desk",
     installer: "MCDesk",
     agent: "MCDesk",

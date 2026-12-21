@@ -35,6 +35,7 @@ PACK = ClientPack(
         StarButton("bank", "split_receipt", "Split BMC / DFO receipt",
                    "Bank Dr net + TDS, GST TDS, security deposit, withheld Dr / party Cr gross"),
     ),
+    contact="Sourabh Dixit",
     company_specific={
         "CNC": {
             "gst": ["DFO TDS credits: ask Sourabh Dixit before accepting; then make the invoice in Tally and show "

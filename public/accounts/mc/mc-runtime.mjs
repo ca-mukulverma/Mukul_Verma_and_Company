@@ -55,8 +55,12 @@ async function gunzip(bytes) {
 }
 
 export class McRuntime {
-  constructor(adapters) {
+  // opts.pack: the client pack the window opens (engine mvc/packs/<pack>.py); opts.label: its name in messages.
+  // The same engine serves every desk on the MVC Desk Standard (Mangalnath & Clump, Advitiya Imaging …).
+  constructor(adapters, opts = {}) {
     this.a = adapters;
+    this.pack = opts.pack || "mangalnath_clump";
+    this.label = opts.label || "Mangalnath & Clump";
     this.py = null;
     this.web = null;
     this.etag = null;
@@ -65,7 +69,7 @@ export class McRuntime {
 
   async start({ site, user, indexURL, wheelFiles }) {
     const a = this.a;
-    a.progress("Starting the Mangalnath & Clump engine …");
+    a.progress(`Starting the ${this.label} engine …`);
     const py = await a.loadPyodide({ indexURL });
     this.py = py;
     if (py._module && py._module.jspiSupported === false) {
@@ -83,7 +87,7 @@ export class McRuntime {
     } else {
       await micropip.install.callKwargs(WHEELS, { deps: false });
     }
-    a.progress("Loading Mangalnath & Clump Desk …");
+    a.progress(`Loading ${this.label} Desk …`);
     const zip = await a.fetchBytes("engine");
     if (!zip) throw new Error("Could not load the desk engine from the portal");
     py.FS.mkdirTree("/engine");
@@ -105,7 +109,7 @@ export class McRuntime {
     }
     const remote = await a.files.list();
     this.web = py.pyimport("mvc.web");
-    const res = await this.web.start.callPromising(site, py.toPy(user), got.status === 200, py.toPy(remote));
+    const res = await this.web.start.callPromising(site, py.toPy(user), got.status === 200, py.toPy(remote), this.pack);
     const out = res.toJs({ dict_converter: Object.fromEntries });
     await this.after();
     a.progress("");

@@ -7,6 +7,7 @@ Rules from the Standard:
 """
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 
 from . import guards
@@ -24,7 +25,8 @@ class TallyStatus:
 
 class Session:
     def __init__(self, pack: ClientPack, db: DB):
-        self.pack, self.db = pack, db
+        self.base_pack, self.db = pack, db
+        self.pack = self._with_names(pack)
         codes = [c.code for c in pack.companies]
         for c in codes:
             db.company_dir(c)          # Standard part 8: every company has its folders
@@ -34,6 +36,20 @@ class Session:
         self.allowed = allowed
         last = db.get("last_company")
         self.code = last if last in allowed else allowed[0]
+
+    # ----------------------------------------------------------------- the company name as it is in Tally
+    def _with_names(self, pack: ClientPack) -> ClientPack:
+        """Settings may give the exact company name as Tally has it (when it differs from the pack's)."""
+        comps = tuple(dataclasses.replace(c, tally_name=(self.db.get(f"tally_name:{c.code}") or c.tally_name))
+                      for c in pack.companies)
+        return dataclasses.replace(pack, companies=comps)
+
+    def set_tally_name(self, code: str, name: str) -> None:
+        self.base_pack.company(code)                      # must be a company of this desk
+        name = " ".join((name or "").split())
+        self.db.set(f"tally_name:{code}", name or None)
+        self.pack = self._with_names(self.base_pack)
+        self.db.log(code, "settings", "Company name in Tally set", name or "(the desk's own name)")
 
     # ----------------------------------------------------------------- company
     @property

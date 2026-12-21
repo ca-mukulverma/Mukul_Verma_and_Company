@@ -1,4 +1,4 @@
-"""The desk inside the MV Company app (website docs/ACCOUNTS.md, 'Mangalnath & Clump').
+"""The desk inside the MV Company app (website docs/ACCOUNTS.md: 'Mangalnath & Clump', 'Advitiya Imaging').
 
 The same engine as the desktop (mvc/core, mvc/modules, mvc/api) runs in the desk window, in the browser (Pyodide).
 Only the edges change, and only here (same design as Gudakesa Desk's gk/web.py, proven in the portal):
@@ -32,7 +32,7 @@ DATA = "/data"
 DB_FILE = "desk.db"
 STATE = {"db": None, "session": None, "pending": [], "capture": True, "locked": 0, "remote": set(), "seen": {},
          "dirty": False}
-LOCKED_CALLS = {"bank_post", "sus_clear"}          # one person at a time
+LOCKED_CALLS = {"bank_post", "sus_clear", "mod_post"}          # one person at a time
 
 
 # ------------------------------------------------------------------ talking to the window
@@ -277,15 +277,22 @@ def _with_lock(fn, *args, **kw):
 
 
 # ------------------------------------------------------------------ start
-def start(site: str, user: dict, have_db: bool, remote_files: list[str]) -> dict:
-    """Called once when the window opens. user = {login, name, role: admin|reviewer|staff}."""
+PACKS = {"mangalnath_clump", "advitiya"}           # the client packs a desk window may open
+
+
+def start(site: str, user: dict, have_db: bool, remote_files: list[str], pack_name: str = "mangalnath_clump") -> dict:
+    """Called once when the window opens. user = {login, name, role: admin|reviewer|staff}. pack_name: which client
+    (each desk window has its own data in R2: Mangalnath & Clump, Advitiya Imaging …)."""
+    import importlib
     from .core.db import DB
     from .core.session import Session
     from . import api
     _install_links()
     _install_files()
     STATE["remote"] = set(remote_files or [])
-    from .packs.mangalnath_clump import PACK as pack          # no desktop (Qt) code in the browser
+    if pack_name not in PACKS:
+        raise ValueError(f"unknown client {pack_name}")
+    pack = importlib.import_module(f"{__package__}.packs.{pack_name}").PACK   # no desktop (Qt) code in the browser
     STATE["capture"] = False                         # schema creation is not a 'change' to replay
     os.makedirs(DATA, exist_ok=True)
     db = DB(DATA)

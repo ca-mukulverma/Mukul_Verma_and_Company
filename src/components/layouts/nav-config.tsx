@@ -9,6 +9,7 @@ import {
   HelpCircle,
   Landmark,
   HardHat,
+  ScanLine,
   LayoutDashboard,
   ListChecks,
   ListTodo,
@@ -51,6 +52,8 @@ export interface NavFlags {
   gudakesa?: boolean;
   // Mangalnath & Clump Desk (docs/ACCOUNTS.md)
   mcDesk?: boolean;
+  // Advitiya Imaging Desk (docs/ACCOUNTS.md)
+  advitiyaDesk?: boolean;
   // Any Accounts desk allotted (the Accounts cards page)
   accounts?: boolean;
   // Any internal-audit client allotted (docs/AUDIT_DESK.md)
@@ -115,6 +118,7 @@ export function navGroups(role: string, flags: NavFlags = {}): NavGroup[] {
         // Internal audit of clients: weekly visits, cash vouching, checks on the books the agent brings (docs/AUDIT_DESK.md)
         { title: "Internal Audit", href: "/dashboard/audit", icon: ShieldCheck, roles: STAFF_ROLES, shortcut: "i", allottedOnly: "audit" },
         { title: "Mangalnath & Clump", href: "/dashboard/accounts/mc", icon: HardHat, roles: STAFF_ROLES, shortcut: "n", allottedOnly: "mcDesk" },
+        { title: "Advitiya Imaging", href: "/dashboard/accounts/advitiya", icon: ScanLine, roles: STAFF_ROLES, shortcut: "v", allottedOnly: "advitiyaDesk" },
       ],
     },
     {

@@ -213,3 +213,70 @@ The window calls the Control Centre with `X-Accounts-Desk: mc-smc` / `mc-cnc` an
   window test. Node 26 needs no `--experimental-wasm-jspi`.
 - First run on 13-Dec-2026: 7/7 engine tests, and the window test end to end with no problem. Not yet tried on the
   MVC PC with the real extension and the real Tally.
+
+---
+
+## 6. Advitiya Imaging Desk (added 21-Dec-2026, branch `claude/festive-brahmagupta-orh2x9`)
+
+Card **Advitiya Imaging** in Accounts (key `g v`). One company: Advitiya Imaging & Medical Systems Private Limited.
+It opens in its own window at `/accounts/advitiya`. Built from the client's SOP
+(`SOP_Advitiya_Imaging__Medical_Systems_Private_Limited.docx`) on the **MVC Desk Standard**: the same window,
+menu, four steps and colours as Mangalnath & Clump.
+
+**One engine, two clients.** Advitiya does not get a copy of the engine. The Mangalnath & Clump engine
+(`accounts-engine/mc/mvc`) already had *client packs*; Advitiya is a second pack (`packs/advitiya.py`). The window
+names the pack when it starts (`web.start(..., pack_name)`), and each desk keeps its own data in R2
+(`accounts/advitiya/…`). Things a pack can now give: `registry` (its own readers for menu screens), `contact`
+(the client's person for Suspense and questions), `contacts`, `pending` (the status sheet MVC started from) and
+`future` (points for later). The Mangalnath & Clump pack is unchanged apart from `contact="Sourabh Dixit"`, so its
+screens read as before.
+
+**SOP → screen.** GST is hidden because this client has no GST. The other screens follow the Standard names.
+
+| SOP | Screen | What the desk does |
+|---|---|---|
+| 3 Monthly visit | Reports & Send | Data-to-collect list for the month, ticked as it comes. Copies the WhatsApp message for Dr. Rajeev Misra with only what is still to come. Contacts. |
+| 4 Sales (Day Sheet) | Sales | Reads every sheet of the Day Sheet (one sheet per day works too; the date can be in the sheet name). Remark blank = **cash**; Paytm / UPI = **UPI**; both written = **split** by the amounts written; Madhuban = **credit** sale (Party Dr / Sales Cr). One line per day. A bill it does not understand blocks the day until staff say how it was paid (Accept does not clear it). A sheet Total row that does not agree turns the day **red** (SOP: stop). ④ **UPI tie-up**: UPI A/c Dr (sales) against Cr (bank UPI credits); the difference becomes a UPI-charges journal to check. It waits until bank UPI credits are entered. |
+| 5 Expense / consumable vouchers | Purchases & 2B | Excel made from the scanned vouchers (① gives the template and a Claude prompt for the scan). Cash expense → Payment. Party + cash → Journal (Expense Dr / Party Cr) + Payment. Consumables by bank → Journal only, because the payment comes from Bank. The head comes from the description (repairs, stationery, courier, petrol & diesel, ambulance, consumables …). A description the desk does not know is asked once and remembered. Fees / rent / contract give a TDS reminder. |
+| 6 Bank | Bank | The Mangalnath & Clump Bank screen, with Suspense for Dr. Rajeev Misra. New fallbacks: money in with Paytm / UPI → UPI A/c; cash deposit / withdrawal → Cash (Contra). |
+| 7 Loans | Loans | Repayment schedule → per instalment **Interest Dr / Loan Cr**. The EMI itself is booked in Bank as Loan Dr / Bank Cr. Instalments whose interest is already in Tally show grey (Bajaj Finance this year). The desk never guesses a break-up. ④ shows the loan balance against the schedule and the year's interest for 194A. |
+| 8 Salary + EPF | Payroll | Salary sheet → Salary Dr gross / Staff Cr net (the person's own ledger if Tally has one, else Salary Payable) / EPF payable (employee) Cr / staff advance Cr. A second journal books the employer EPF. Gross − EPF − deductions ≠ net → red. No PF → amber "stipend?" (pending SOP point). |
+| 9 TDS sheet | TDS | Party Dr / TDS payable (section ledger) Cr, exactly as in the sheet. PAN form and unusual rates are shown amber; the desk changes nothing. |
+| 10 Quarterly return | TDS ④ | The challans the client paid itself are written here. The Excel for the quarter has deductees, section totals vs challans, and the books check (TDS ledgers in Tally vs the sheet). |
+| 11 Checklist | Home | Monthly to-do with due dates. **Where the books stand** (MVC status sheet of 21-Dec-2026, updated by what the desk posts). The "later" points: advance tax, data twice a month, PF for stipend staff. |
+
+**Ledger map.** Entries name *parts* (Cash, UPI A/c, Sales, a party, an expense head, TDS 194J …), not Tally
+names. The desk guesses the Tally ledger from the names (amber "guessed") until someone confirms it with **Accept**
+or **Choose ledger → Remember**. Settings → Ledger map shows and changes them.
+Settings → **Company name in Tally**: if the company has another name in Tally, write it here.
+Settings → **Voucher types** for cash / UPI / credit sales (default Receipt / Journal / Journal; keep what earlier
+months used).
+
+**Never twice.** Every voucher carries `[MVC <screen>:<key>#n]` in its narration. Bringing a file in again shows
+anything already in Tally as grey, even when it was posted from another PC. Days, months and instalments that were
+entered by hand show amber "Tally already has entries" (or grey for loan interest of the same amount), so the
+months already done (status sheet) are not entered again.
+
+**Tally extension 1.8.0** adds `/accounts/advitiya` to the desk windows. It has the same rules: reading, and one new
+voucher after a person clicks; never Alter / Delete; only the company named.
+
+**MVC PC, one time:**
+1. Reload the MV Company Tally extension (**1.8.0**; download link on the desk's page in Accounts).
+2. Admin → Accounts → Advitiya Imaging → allot staff.
+3. TallyPrime with Advitiya open → open the desk → Settings → **Read company details from Tally**. Check the
+   company name (F3 list) and the **Ledger map**.
+4. Suspense phone link (optional): Admin → Control Centre → Clients → Add: code `ADVITIYA`, app *MVC Desk*.
+5. First post: one day of the Day Sheet. Compare it in Tally with a day entered earlier, then post the rest.
+
+**Tests** (made-up data only; fake Tally = `tests/accounts/mc_mock_tally.py` with `MOCK_CLIENT=advitiya`):
+- `python3 tests/accounts/advitiya_engine_test.py` runs the whole SOP logic in plain CPython (12 tests; no Pyodide
+  needed).
+- `node --experimental-wasm-jspi --test tests/accounts/advitiya-engine.test.mjs` runs the same engine through the
+  window's Pyodide runtime (4 tests).
+- `node --experimental-wasm-jspi tests/accounts/advitiya-window-ui.mjs [shots]` drives the real window in Chromium.
+- The Pyodide tests need `GK_PYODIDE_DIR` = the **full** Pyodide 0.27.7 release
+  (`github.com/pyodide/pyodide/releases/download/0.27.7/pyodide-0.27.7.tar.bz2`, unpacked). The npm package has
+  no `micropip`. They also need `GK_WHEELS_DIR` and Node 24.
+- `node --test tests/tally-extension/desk-windows.test.mjs` covers the 1.8.0 rule.
+- First run on 21-Dec-2026: all of the above passed, and the Mangalnath & Clump tests still pass (7 engine tests,
+  window end to end). Not yet tried on the MVC PC with Advitiya's real Tally, Day Sheet or vouchers.

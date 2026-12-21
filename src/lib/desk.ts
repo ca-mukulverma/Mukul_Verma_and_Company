@@ -106,7 +106,7 @@ export async function deskFromRequest(request: Request): Promise<DeskIdentity | 
 
 // Portal desk windows -> their Control Centre client. A desk with two companies (Mangalnath & Clump) is one
 // Control Centre client per company, so each company has its own suspense phone link: "mc-smc" / "mc-cnc".
-const WEB_DESK_CODES: Record<string, string> = { gudakesa: "GUDAKESA", "mc-smc": "MC_SMC", "mc-cnc": "MC_CNC" };
+const WEB_DESK_CODES: Record<string, string> = { gudakesa: "GUDAKESA", "mc-smc": "MC_SMC", "mc-cnc": "MC_CNC", "advitiya-aim": "ADVITIYA" };
 
 async function deskFromSession(header: string): Promise<DeskIdentity | null> {
   const code = WEB_DESK_CODES[header];

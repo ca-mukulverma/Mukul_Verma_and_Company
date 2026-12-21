@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import os
+import re
 
 from ..core import bankmemory as M
 from ..core import masters as MS
@@ -66,20 +67,29 @@ def kind_ledger(kind: str, narration: str, names: list[str]) -> str | None:
         return first(("INTEREST", "FD"), ("INTEREST", "DEPOSIT"))
     if kind in ("FD MADE", "FD CLOSED"):
         return first(("FDR",), ("FIXED DEPOSIT",), ("FD",))
+    if kind in ("CASH DEPOSIT", "CASH WITHDRAWAL"):        # a Contra with the cash ledger
+        return next((n for n, u in up if u in ("CASH", "CASH A/C", "CASH IN HAND", "CASH-IN-HAND")), None)
+    if kind == "UPI COLLECTION":                          # UPI sales settled to the bank: Bank Dr / UPI A/c Cr
+        return next((n for n, u in up if "UPI" in u and "CHARGE" not in u), None)
     return None
 
 
 class BankModule(WorkModule):
     key = "bank"
     ready = True
-    texts = StepText(
-        bring_in="Bring in the bank statement for the month, as the bank gives it (Excel, CSV or PDF). The app checks "
-                 "it is this company's bank, finds lines already in Tally, and compares the opening balance.",
-        check="Green lines are sure. Amber: check the suggested ledger, choose one, or send the line to Suspense when "
-              "the narration is not clear. ★ Split receipt for BMC / DFO payments with deductions.",
-        post="Green lines are posted as Payment / Receipt / Contra with the bank's narration and UTR.",
-        report="Balance tie-up with the statement, and the Suspense list for Sourabh Dixit (Excel / PDF / phone link). "
-               "Answers come back here and are cleared by a journal.")
+    @property
+    def texts(self) -> StepText:                 # the client's person and ★ buttons come from the client pack
+        who = self.s.pack.contact or "the client"
+        split = any(b.module == "bank" for b in self.s.pack.star_buttons)
+        return StepText(
+            bring_in="Bring in the bank statement for the month, as the bank gives it (Excel, CSV or PDF). The app "
+                     "checks it is this company's bank, finds lines already in Tally, and compares the opening balance.",
+            check="Green lines are sure. Amber: check the suggested ledger, choose one, or send the line to Suspense "
+                  "when the narration is not clear." + (" ★ Split receipt for BMC / DFO payments with deductions."
+                                                        if split else ""),
+            post="Green lines are posted as Payment / Receipt / Contra with the bank's narration and UTR.",
+            report=f"Balance tie-up with the statement, and the Suspense list for {who} (Excel / PDF / phone link). "
+                   "Answers come back here and are cleared by a journal.")
 
     # ------------------------------------------------------------------ helpers
     def _masters(self):
@@ -207,6 +217,9 @@ class BankModule(WorkModule):
         sg = M.suggest(self.s.db, self.s.code, row, set(names))
         if not sg:
             k = M.kind_of(row["narration"])
+            if not k and row["direction"] == "IN" and re.search(r"PAYTM|\bUPI\b|PHONEPE|BHARATPE|GPAY|SETTL",
+                                                                 row["narration"].upper()):
+                k = "UPI COLLECTION"
             led = kind_ledger(k, row["narration"], list(names)) if k else None
             if led:
                 sg = {"ledger": led, "vch_type": "", "confidence": "Medium", "note": f"looks like {k.lower()}"}
@@ -241,7 +254,7 @@ class BankModule(WorkModule):
             row["reason"] = "Amount does not explain the balance change on the statement – check the statement"
             return S.AMBER
         if row.get("to_suspense"):
-            row["reason"] = "To Suspense (not clear) – will be on the list for Sourabh Dixit"
+            row["reason"] = f"To Suspense (not clear) – will be on the list for {self.s.pack.contact or 'the client'}"
             return S.GREEN
         if not row["ledger"]:
             row["reason"] = f"{S.WORDS['needs_answer']}: choose a ledger, or send to Suspense"
