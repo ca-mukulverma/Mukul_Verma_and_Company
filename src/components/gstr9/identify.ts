@@ -28,7 +28,15 @@ export type Identified =
       // "GSTR-1 JSON · Apr 2025"
       what: string;
     }
-  | { ok: false; file: File; why: string };
+  // returnFile: a GST return (read, or named as one) that doesn't belong here
+  | { ok: false; file: File; why: string; returnFile?: boolean };
+
+// A monthly return by its name, as the portal names them (GSTR1A_<GSTIN>_<MMYYYY>.pdf,
+// returns_…_R1_….json, IMS_OS_all_R1A_….zip): a PDF, JSON or ZIP like this
+// that wasn't read must not be kept as a year file. (An Excel named "GSTR-1
+// reco" is a working, and may be.)
+export const looksLikeMonthlyReturn = (name: string) =>
+  /IMS_OS_/i.test(name) || (/\.(pdf|json|zip)$/i.test(name) && /GSTR\s*-?\s*(1A?|3B|2B)(?![0-9])|_R1A?_|_R3B_|_R2B_|\bIFF\b/i.test(name));
 
 const RETURN_FILE = /\.(json|pdf|xlsx)$/i;
 
@@ -60,7 +68,7 @@ async function sheetsOf(bytes: ArrayBuffer): Promise<SheetCells[]> {
 }
 
 async function identifyOne(file: File, job: JobRef): Promise<Identified> {
-  const no = (why: string): Identified => ({ ok: false, file, why: `${file.name}: ${why}` });
+  const no = (why: string, returnFile = false): Identified => ({ ok: false, file, why: `${file.name}: ${why}`, ...(returnFile && { returnFile }) });
   const yes = (kind: Gstr9FileKind, month: string | null = null, gst: GstRead | null = null, what = FILE_KIND_LABELS[kind]): Identified => ({ ok: true, file, kind, month, gst, what });
   const fy = job.financialYear;
   const bytes = await file.arrayBuffer();
@@ -71,8 +79,8 @@ async function identifyOne(file: File, job: JobRef): Promise<Identified> {
     const gst = await readGstBytes(file.name, bytes);
     if (gst) {
       const what = `${FORM_LABELS[gst.form]} ${gst.source} · ${monthLabel(gst.month)}${gst.quarterly ? " (quarter)" : ""}`;
-      if (gst.gstin !== job.gstin) return no(`${what} of GSTIN ${gst.gstin}, not this GSTR-9's ${job.gstin}`);
-      if (!allMonths(fy).includes(gst.month)) return no(`${what}: outside FY ${fyLabel(fy)} and April – October ${fy + 1}`);
+      if (gst.gstin !== job.gstin) return no(`${what} of GSTIN ${gst.gstin}, not this GSTR-9's ${job.gstin}`, true);
+      if (!allMonths(fy).includes(gst.month)) return no(`${what}: outside FY ${fyLabel(fy)} and April – October ${fy + 1}`, true);
       return yes(kindOfRead(gst), gst.month, gst, what);
     }
   }
@@ -113,6 +121,7 @@ async function identifyOne(file: File, job: JobRef): Promise<Identified> {
     }
   }
 
+  if (looksLikeMonthlyReturn(file.name)) return no("named as a monthly return, but the app couldn't read it (damaged, protected, or a layout it doesn't know): it can't be used as it is", true);
   return no("not a return the app recognises: upload it under Files for the year with its kind");
 }
 
@@ -130,7 +139,7 @@ export async function identifyFiles(files: File[], job: JobRef): Promise<Identif
       try {
         out.push(await identifyOne(part, job));
       } catch {
-        out.push({ ok: false, file: part, why: `${part.name}: couldn't be read` });
+        out.push({ ok: false, file: part, why: `${part.name}: couldn't be read`, ...(looksLikeMonthlyReturn(part.name) && { returnFile: true }) });
       }
     }
   }
