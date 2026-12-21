@@ -6,7 +6,7 @@ import { ClipboardCopy, Loader2, Plus, RotateCcw, Trash2, Wand2 } from "lucide-r
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { addHeads, Heads, totalTax } from "@/lib/gst-read/types";
-import { adjustHsn, hsnChecks, hsnCoverage, hsnShortMonths, hsnToTsv, r9cTable9, rateRows, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
+import { adjustHsn, hsnChecks, hsnCoverage, hsnNeeded, hsnRateKey, hsnShortMonths, hsnToTsv, r9cTable9, rateRows, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
 import { addRateTables, netOf, rateLabel, ROUND_OFF, sortRateKeys } from "@/lib/gstr9-rates";
 import { itcUsed, keyLabel, monthLabel, type OneAWorking, type BooksYear, type PeriodRates, type RowResult, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import type { RateTable } from "@/lib/gstr9-rates";
@@ -20,14 +20,14 @@ import { HSN_PROMPT, hsnRequest, readHsnAnswer } from "@/lib/gstr9-claude";
 // 9): GSTR-1 read invoice by invoice against the books and the HSN summary.
 
 const big = (n: number | null | undefined) => n != null && Math.abs(n) > ROUND_OFF;
-const HEADS4 = ["taxable", "igst", "cgst", "sgst"] as const;
+const HEADS5 = ["taxable", "igst", "cgst", "sgst", "cess"] as const;
 
 // Taxable, IGST, CGST, SGST of one figure (tax never as one total)
 function Pair({ h, diff }: { h: Heads | null | undefined; diff?: boolean }) {
-  if (!h) return <td colSpan={4} className="border-l px-2 py-0.5 text-center text-muted-foreground">—</td>;
+  if (!h) return <td colSpan={5} className="border-l px-2 py-0.5 text-center text-muted-foreground">—</td>;
   return (
     <>
-      {HEADS4.map((k, i) => (
+      {HEADS5.map((k, i) => (
         <td key={k} className={cn("px-2 py-0.5 text-right tabular-nums", i === 0 && "border-l", diff && big(h[k]) && "font-semibold text-red-700 dark:text-red-400")}>
           {money(h[k])}
         </td>
@@ -39,7 +39,7 @@ function PairTh({ n }: { n: number }) {
   return (
     <>
       {Array.from({ length: n }).flatMap((_, i) =>
-        ["Taxable", "IGST", "CGST", "SGST"].map((x, j) => (
+        ["Taxable", "IGST", "CGST", "SGST", "Cess"].map((x, j) => (
           <th key={`${i}${x}`} className={cn("px-2 py-0.5 text-right font-normal", j === 0 && "border-l")}>
             {x}
           </th>
@@ -92,6 +92,7 @@ export function RatesTab({
   const checks = useMemo(() => hsnChecks(hsnLines, aato, rows), [hsnLines, aato, rows]);
   const hsnMonths = useMemo(() => hsnCoverage(detail), [detail]);
   const hsnShort = useMemo(() => hsnShortMonths(hsnMonths), [hsnMonths]);
+  const needed = useMemo(() => hsnNeeded(hsnLines, rows), [hsnLines, rows]);
   const [rate, setRate] = useState<string>("");
   const monthKeys = sortRateKeys(periodRates.flatMap((p) => Object.keys(p.gstr1 ?? {})));
   const shownRate = rate || monthKeys[0] || "";
@@ -175,7 +176,7 @@ export function RatesTab({
             <tr className="border-b text-muted-foreground">
               <th rowSpan={2} className="px-2 py-1 text-left font-medium">Rate</th>
               {["GSTR-1 as filed", "GSTR-1 with next year", "Books", "Books – GSTR-1", "HSN (table 17)", "HSN – GSTR-1 as filed"].map((h) => (
-                <th key={h} colSpan={4} className="border-l px-2 py-1 text-center font-medium">
+                <th key={h} colSpan={5} className="border-l px-2 py-1 text-center font-medium">
                   {h}
                 </th>
               ))}
@@ -253,7 +254,7 @@ export function RatesTab({
                   Period
                 </th>
                 {["GSTR-1 with next year", "Books", "Books – GSTR-1"].map((h) => (
-                  <th key={h} colSpan={4} className="border-l px-2 py-1 text-center font-medium">
+                  <th key={h} colSpan={5} className="border-l px-2 py-1 text-center font-medium">
                     {h}
                   </th>
                 ))}
@@ -353,6 +354,79 @@ export function RatesTab({
             )}
           </div>
         </div>
+        {(needed.blank.length > 0 || needed.rates.length > 0) && (
+          <div className="m-3 rounded-md border border-red-300 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+            <div className="font-semibold">HSN not available: enter it by hand</div>
+            <p className="mt-0.5">
+              These amounts have no HSN code in GSTR-1, the books or Claude&apos;s answer. Type the code from the books or the sales invoices (with the description, UQC and quantity for goods). Nil-rated, exempt and non-GST supplies are reported in table 17 too.
+            </p>
+            {needed.rates.length > 0 && (
+              <div className="mt-2 space-y-1">
+                {needed.rates.map((r) => (
+                  <div key={r.key} className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{rateLabel(r.key)}</span>
+                    <span>
+                      no HSN line: taxable {money(-r.hsnDiff!.taxable)}
+                      {totalTax(r.hsnDiff!) ? `, tax ${money(-totalTax({ ...r.hsnDiff!, cess: 0 }))}` : ""}
+                      {r.hsnDiff!.cess ? `, cess ${money(-r.hsnDiff!.cess)}` : ""}
+                    </span>
+                    {!readOnly && (
+                      <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={() => setHsn(adjustHsn(hsnLines, r.key, r.hsnDiff!))}>
+                        <Plus className="mr-1 h-3 w-3" /> Add the line to enter its HSN
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {needed.blank.length > 0 && (
+              <table className="mt-2">
+                <thead>
+                  <tr className="text-left">
+                    {["Rate", "Taxable value", "Tax", "Cess", "HSN", "Description", "UQC", "Quantity"].map((h) => (
+                      <th key={h} className="px-1 py-0.5 font-medium">
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {needed.blank.map((i) => {
+                    const l = hsnLines[i];
+                    const field = (k: "hsn" | "desc" | "uqc", w: string, placeholder: string) => (
+                      <input
+                        disabled={readOnly}
+                        defaultValue={k === "desc" && /^(HSN to be entered|Difference with GSTR-1)/.test(l.desc) ? "" : l[k]}
+                        key={`need-${k}-${i}-${l[k]}`}
+                        placeholder={placeholder}
+                        onBlur={(e) => {
+                          const v = e.target.value.trim();
+                          if (!v || v === l[k]) return;
+                          editLine(i, { [k]: k === "uqc" ? v.toUpperCase() : v });
+                        }}
+                        className={cn("h-7 rounded border border-red-300 bg-background px-1.5 text-xs text-foreground", w)}
+                      />
+                    );
+                    return (
+                      <tr key={i}>
+                        <td className="px-1 py-0.5 font-medium">{rateLabel(hsnRateKey(l.rate))}</td>
+                        <td className="px-1 py-0.5 text-right tabular-nums">{money(l.taxable)}</td>
+                        <td className="px-1 py-0.5 text-right tabular-nums">{money(l.igst + l.cgst + l.sgst)}</td>
+                        <td className="px-1 py-0.5 text-right tabular-nums">{money(l.cess)}</td>
+                        <td className="px-1 py-0.5">{field("hsn", "w-24", "HSN")}</td>
+                        <td className="px-1 py-0.5">{field("desc", "w-48", "Description")}</td>
+                        <td className="px-1 py-0.5">{field("uqc", "w-16", "UQC")}</td>
+                        <td className="px-1 py-0.5">
+                          <AmountInput value={l.qty} disabled={readOnly} onCommit={(n) => editLine(i, { qty: n ?? 0 })} className="min-w-[6rem]" />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
         {checks.length > 0 && (
           <ul className="space-y-0.5 px-3 text-xs">
             {checks.slice(0, 30).map((c, i) => (
@@ -382,7 +456,11 @@ export function RatesTab({
                     disabled={readOnly}
                     defaultValue={l[k]}
                     key={`${k}-${i}-${l[k]}`}
-                    onBlur={(e) => e.target.value.trim() !== l[k] && editLine(i, { [k]: k === "uqc" ? e.target.value.trim().toUpperCase() : e.target.value.trim() })}
+                    onBlur={(e) => {
+                      const v = e.target.value.trim();
+                      if (v === l[k]) return;
+                      editLine(i, { [k]: k === "uqc" ? v.toUpperCase() : k === "rate" ? hsnRateKey(v) : v });
+                    }}
                     className={cn("h-7 rounded border border-input bg-background px-1.5 text-xs", w)}
                   />
                 );
