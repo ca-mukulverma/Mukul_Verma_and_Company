@@ -16,7 +16,7 @@ const ADV_CONFIG: DeskConfig = {
   meApi: "/api/accounts/advitiya/me",
   title: "Advitiya Imaging Desk",
   subtitle: "Advitiya Imaging & Medical Systems Pvt Ltd · by MVC & Company",
-  extVersion: "1.8.0",
+  extVersion: "1.9.0",
   controlCentre: (
     <>
       For the Suspense phone link: Admin → Control Centre → Clients → Add: code ADVITIYA (Advitiya Imaging &amp; Medical Systems), app &quot;MVC Desk&quot;. No key is needed in this window.

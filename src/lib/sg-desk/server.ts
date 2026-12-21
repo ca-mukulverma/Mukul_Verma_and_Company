@@ -3,36 +3,52 @@
 // Desk never wakes Neon (docs/SG_DESK.md, docs/NEON_USAGE.md). Every write
 // is conditional on the version read (ETag), retried on a clash, so two
 // people working at once don't overwrite each other.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { getServerSession } from "next-auth";
+import { headers } from "next/headers";
 import { NextResponse } from "next/server";
+import { deskLevel } from "@/lib/accounts/desks";
 import { authOptions, getSessionUser } from "@/lib/auth";
 import { R2Conflict, deleteObject, r2Configured, readJson, writeJson } from "@/lib/r2";
+import { DESK_HEADER, type DeskClient, SG_CLIENT, deskClient } from "./clients";
 import { summarize } from "./desk";
 import type { Batch, BatchSummary, Bill, LogEntry } from "./types";
 import { newId } from "./util";
 
-export const PREFIX = "sg-desk/";
-export const key = (name: string) => `${PREFIX}${name}`;
+// One engine, several clients (src/lib/sg-desk/clients.ts): each request names its client in the x-desk header
+// and works only in that client's R2 folder (sg-desk/, amrapali-desk/ ...). run() sets the client for the request.
+const deskStore = new AsyncLocalStorage<DeskClient>();
+export const currentClient = (): DeskClient => deskStore.getStore() ?? SG_CLIENT;
+export const prefix = () => currentClient().prefix;
+export const key = (name: string) => `${prefix()}${name}`;
 export const batchKey = (id: string) => key(`batches/${id}.json`);
-export const INDEX = key("batches/index.json");
-export const MASTERS = key("masters.json");
+export const indexKey = () => key("batches/index.json");
+export const mastersKey = () => key("masters.json");
 
 // Documents the pages read and write whole
 export const DOCS = ["settings", "profile", "profile_learned", "memory", "sync_info", "existing", "masters_added"] as const;
 export type DocName = (typeof DOCS)[number];
 
-// Admin, and the staff Admin allotted SG Desk to. From the session, so no
-// database read.
-export async function sgUser() {
+// The client a request is for (the x-desk header; none = SG, as the old pages send none)
+export async function requestClient(): Promise<DeskClient> {
+  const h = await headers();
+  return deskClient(h.get(DESK_HEADER) ?? "sg");
+}
+
+// Admin, and the staff Admin allotted that client's desk to (SG: the SG Desk switch; the others: Accounts
+// allotment). From the session, so no database read.
+export async function sgUser(client?: DeskClient) {
+  const desk = client ?? (await requestClient());
   const session = await getServerSession(authOptions);
   const user = getSessionUser(session);
   if (!user) return null;
-  if (user.role === "ADMIN" || session?.user.canUseSgDesk) return { ...user, isAdmin: user.role === "ADMIN" };
+  if (user.role === "ADMIN") return { ...user, isAdmin: true, desk };
+  if (desk.code === "sg" ? session?.user.canUseSgDesk : deskLevel(session?.user, desk.code)) return { ...user, isAdmin: false, desk };
   return null;
 }
 export type SgUser = NonNullable<Awaited<ReturnType<typeof sgUser>>>;
 
-export const notAllowed = () => NextResponse.json({ error: "SG Desk is only for the staff Admin allotted it to" }, { status: 403 });
+export const notAllowed = (name = "SG Desk") => NextResponse.json({ error: `${name} is only for the staff Admin allotted it to` }, { status: 403 });
 export const bad = (error: string, status = 400) => NextResponse.json({ error }, { status });
 export const noStorage = () => bad("Document storage (Cloudflare R2) is not set up yet. See docs/COMPLIANCE.md", 503);
 
@@ -55,11 +71,11 @@ export async function update<T>(k: string, dflt: () => T, change: (current: T) =
 }
 
 export async function readIndex(): Promise<BatchSummary[]> {
-  return (await readJson<BatchSummary[]>(INDEX))?.data ?? [];
+  return (await readJson<BatchSummary[]>(indexKey()))?.data ?? [];
 }
 
 async function putSummary(batch: Batch | null, id: string) {
-  await update<BatchSummary[]>(INDEX, () => [], (list) => {
+  await update<BatchSummary[]>(indexKey(), () => [], (list) => {
     const rest = list.filter((b) => b.id !== id);
     return batch ? [...rest, summarize(batch)].sort((a, b) => b.created_at - a.created_at) : rest;
   });
@@ -166,7 +182,7 @@ export async function deleteBatch(id: string) {
   if (!got) return;
   if (got.data.bills.some((b) => b.posted || b.post_result?.sales?.ok)) throw new Refused("Some bills of this file are already in Tally. The file is kept so the record stays.");
   await deleteObject(batchKey(id));
-  for (const f of [got.data.file, got.data.info?.hsn_file]) if (f && String(f).startsWith(`${PREFIX}files/`)) await deleteObject(f).catch(() => undefined);
+  for (const f of [got.data.file, got.data.info?.hsn_file]) if (f && String(f).startsWith(`${prefix()}files/`)) await deleteObject(f).catch(() => undefined);
   await putSummary(null, id);
 }
 
@@ -187,16 +203,19 @@ export async function readLog(month: string): Promise<LogEntry[]> {
   return (await readJson<LogEntry[]>(logKey(month)))?.data ?? [];
 }
 
-// Runs a route for an allowed person, with plain-words errors
+// Runs a route for an allowed person, in that person's client's data, with plain-words errors
 export async function run(fn: (user: SgUser) => Promise<NextResponse>): Promise<NextResponse> {
-  const user = await sgUser();
-  if (!user) return notAllowed();
+  const desk = await requestClient();
+  const user = await sgUser(desk);
+  if (!user) return notAllowed(`${desk.short} Desk`);
   if (!r2Configured()) return noStorage();
-  try {
-    return await fn(user);
-  } catch (error) {
-    if (error instanceof Refused) return bad(error.message, 409);
-    console.error("SG Desk:", error);
-    return bad("Could not save. Try again.", 500);
-  }
+  return deskStore.run(desk, async () => {
+    try {
+      return await fn(user);
+    } catch (error) {
+      if (error instanceof Refused) return bad(error.message, 409);
+      console.error(`${desk.short} Desk:`, error);
+      return bad("Could not save. Try again.", 500);
+    }
+  });
 }

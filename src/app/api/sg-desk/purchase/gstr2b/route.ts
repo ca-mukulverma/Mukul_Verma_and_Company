@@ -4,8 +4,7 @@ import { z } from "zod";
 import { complianceDocs, newestByMonth, readCDoc } from "@/lib/audit/compliance-src";
 import { parse2b } from "@/lib/audit/gstr2b";
 import { listObjects, readJson, writeJson } from "@/lib/r2";
-import { bad, key, run } from "@/lib/sg-desk/server";
-import { DEFAULT_SELLER } from "@/lib/sg-desk/desk";
+import { bad, currentClient, key, run } from "@/lib/sg-desk/server";
 import { P, twoBKey } from "@/lib/sg-desk/purchase-server";
 
 export const dynamic = "force-dynamic";
@@ -20,10 +19,10 @@ interface Saved {
 
 async function sgGstin(): Promise<string> {
   const s: any = (await readJson(key("settings.json")))?.data ?? {};
-  return String(s?.seller?.gstin || DEFAULT_SELLER.gstin).toUpperCase();
+  return String(s?.seller?.gstin || currentClient().seller.gstin).toUpperCase();
 }
 
-// ?list=1: the GSTR-2B months MVC keeps in Compliance for SG, and the ones already copied here
+// ?list=1: the GSTR-2B months MVC keeps in Compliance for the client (SG, Amrapali ...), and the ones already copied here
 // (the list is cached two hours; &fresh=1 reads the database now, when a person presses refresh).
 // ?month=yyyy-mm: that month's 2B bills (copied from Compliance once, then read from SG Desk's own copy;
 // &fresh=1 copies again, e.g. after a newer 2B was downloaded).
@@ -76,7 +75,7 @@ export async function POST(req: NextRequest) {
     if (parsed.data.excel) {
       const x = parsed.data.excel;
       const gstin = await sgGstin();
-      if (x.gstin && x.gstin.toUpperCase() !== gstin) return bad(`This GSTR-2B Excel is of ${x.gstin}, not of SG (${gstin}).`);
+      if (x.gstin && x.gstin.toUpperCase() !== gstin) return bad(`This GSTR-2B Excel is of ${x.gstin}, not of ${currentClient().short} (${gstin}).`);
       if (!x.docs.length) return bad("No bills were found in this Excel (sheets B2B / B2B-CDNR with the heading 'GSTIN of supplier').");
       const saved: Saved = { month: x.month, source: "upload", doc_id: `excel:${x.file}`, at: Date.now(), docs: x.docs.map((d) => ({ ...d, period: x.month })) };
       await writeJson(twoBKey(x.month), saved, undefined);
@@ -88,7 +87,7 @@ export async function POST(req: NextRequest) {
     if (!/^\d{6}$/.test(rtn)) return bad("This is not a GSTR-2B JSON (no return period in it).");
     const g = String(data.gstin ?? "").toUpperCase();
     const gstin = await sgGstin();
-    if (g && g !== gstin) return bad(`This GSTR-2B is of ${g}, not of SG (${gstin}).`);
+    if (g && g !== gstin) return bad(`This GSTR-2B is of ${g}, not of ${currentClient().short} (${gstin}).`);
     const month = `${rtn.slice(2)}-${rtn.slice(0, 2)}`;
     const docs = parse2b(raw);
     const saved: Saved = { month, source: "upload", doc_id: "", at: Date.now(), docs };

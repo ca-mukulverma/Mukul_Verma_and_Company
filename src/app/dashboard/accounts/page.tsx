@@ -2,14 +2,14 @@
 
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { BookOpenCheck, Building2, ExternalLink, Flame, HardHat, ScanLine } from "lucide-react";
+import { BookOpenCheck, Building2, ExternalLink, Flame, Gem, HardHat, ScanLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ACCOUNTS_DESKS, deskLevel } from "@/lib/accounts/desks";
 import { AccountsAllotment } from "@/components/accounts/allotment";
 import { openDeskWindow } from "@/components/accounts/open-desk";
 
-const ICONS = { sg: Flame, gudakesa: Building2, mc: HardHat, advitiya: ScanLine } as const;
+const ICONS = { sg: Flame, gudakesa: Building2, mc: HardHat, amrapali: Gem, advitiya: ScanLine } as const;
 
 // Accounts: clients whose books MVC keeps. Each desk opens in its own window (docs/ACCOUNTS.md).
 export default function AccountsPage() {

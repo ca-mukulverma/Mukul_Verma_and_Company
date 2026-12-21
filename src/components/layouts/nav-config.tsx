@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   Sparkles,
   Flame,
+  Gem,
   TrendingUp,
   Users,
 } from "lucide-react";
@@ -52,6 +53,8 @@ export interface NavFlags {
   gudakesa?: boolean;
   // Mangalnath & Clump Desk (docs/ACCOUNTS.md)
   mcDesk?: boolean;
+  // Amrapali Desk (docs/AMRAPALI_DESK.md)
+  amrapaliDesk?: boolean;
   // Advitiya Imaging Desk (docs/ACCOUNTS.md)
   advitiyaDesk?: boolean;
   // Any Accounts desk allotted (the Accounts cards page)
@@ -118,7 +121,9 @@ export function navGroups(role: string, flags: NavFlags = {}): NavGroup[] {
         // Internal audit of clients: weekly visits, cash vouching, checks on the books the agent brings (docs/AUDIT_DESK.md)
         { title: "Internal Audit", href: "/dashboard/audit", icon: ShieldCheck, roles: STAFF_ROLES, shortcut: "i", allottedOnly: "audit" },
         { title: "Mangalnath & Clump", href: "/dashboard/accounts/mc", icon: HardHat, roles: STAFF_ROLES, shortcut: "n", allottedOnly: "mcDesk" },
-        { title: "Advitiya Imaging", href: "/dashboard/accounts/advitiya", icon: ScanLine, roles: STAFF_ROLES, shortcut: "v", allottedOnly: "advitiyaDesk" },
+        // Amrapali Jewellers' sales and purchases into their Tally, stock-wise (docs/AMRAPALI_DESK.md)
+        { title: "Amrapali Jewellers", href: "/dashboard/accounts/amrapali", icon: Gem, roles: STAFF_ROLES, shortcut: "v", allottedOnly: "amrapaliDesk" },
+        { title: "Advitiya Imaging", href: "/dashboard/accounts/advitiya", icon: ScanLine, roles: STAFF_ROLES, shortcut: "x", allottedOnly: "advitiyaDesk" },
       ],
     },
     {

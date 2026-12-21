@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { PREFIX, bad, createBatch, readIndex, run } from "@/lib/sg-desk/server";
+import { prefix, bad, createBatch, readIndex, run } from "@/lib/sg-desk/server";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
   return run(async (user) => {
     const parsed = body.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return bad("Bad request");
-    if (parsed.data.file && !parsed.data.file.startsWith(`${PREFIX}files/`)) return bad("Bad file");
+    if (parsed.data.file && !parsed.data.file.startsWith(`${prefix()}files/`)) return bad("Bad file");
     const batch = await createBatch(user, parsed.data);
     return NextResponse.json({ batch });
   });

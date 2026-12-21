@@ -5,6 +5,17 @@ It used to be a Windows desktop app (repo `ca-mukulverma/sg-desk`). It is now a
 page of this portal, **Office → SG Desk** (`/dashboard/sg-desk`). The desktop
 app is no longer needed.
 
+## More than one client (from 21-Dec-2026)
+
+The same engine and screens also serve **Amrapali Jewellers** (docs/AMRAPALI_DESK.md).
+
+- **The client list.** `src/lib/sg-desk/clients.ts` holds each client's name, GSTIN, R2 folder, window, the
+  shape of its sales Excel, its handwritten-bill prompt and Amrapali's stock rule.
+- **How a request names its client.** Each request carries `x-desk: <client>`. `server.ts` then works in that
+  client's folder only (`sg-desk/`, `amrapali-desk/`).
+- **SG is unchanged.** A request without the header is SG's, so SG's pages and data are as before.
+- **The screens** are `src/components/sg-desk/desk-page.tsx` (`<DeskScreens code="sg" | "amrapali" />`).
+
 ## Who can open it
 
 - **Admin** always can.
@@ -69,6 +80,8 @@ The browser on SG's Tally PC (Chrome) talks to the **MV Company Tally extension
 `localhost:9000` (the port can be set on Tally & Pattern).
 
 Two message types exist, accepted only from `/dashboard/sg-desk` pages:
+
+From 1.8.0, the Amrapali Desk window (`/accounts/amrapali`) may send these too.
 
 - `sg-tally-export`
   - Reads only. Export requests up to 100 KB.

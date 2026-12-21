@@ -7,6 +7,7 @@
 // open, what was cleared since the last check) are here too. Pure functions:
 // used in the browser and in the tests.
 import { parseJsonReply } from "./cashmemo";
+import { type StockRule, activeRule, ruleItem } from "./clients";
 import { type Sheets, toDate, toNum } from "./excel";
 import { gstinValid, matchItem, matchParty, norm, stateFromGstin } from "./matcher";
 import { taxKind, Tree } from "./tree";
@@ -71,6 +72,24 @@ Rules:
 
 Return the JSON array only.
 `;
+
+/** The purchase prompt for a client: its name and GSTIN as the buyer (SG's own text for SG). */
+export function purchasePrompt(buyer: { code: string; name: string; gstin: string }): string {
+  if (buyer.code === "sg") return PURCHASE_PROMPT;
+  let s = PURCHASE_PROMPT.replace("S.G. INDUSTRIAL TRADERS, Bhopal (GSTIN 23ADWPG3214H1ZP)", `${buyer.name.toUpperCase()}, Bhopal (GSTIN ${buyer.gstin})`)
+    .replace("NEVER use S.G. Industrial Traders (23ADWPG3214H1ZP)", `NEVER use ${buyer.name} (${buyer.gstin})`)
+    .split("23ADWPG3214H1ZP")
+    .join(buyer.gstin);
+  if (buyer.code === "amrapali")
+    s = s.replace(
+      "\nReturn the JSON array only.",
+      `16. Jewellers' bills: the line "amount" is the taxable value of the line INCLUDING making / labour / hallmarking charges printed on that line. Put the weight (grams, or carats for stones) in "qty" with "unit" "g" or "ct". Bullion (gold / silver bars, coins) and jewellery are 3%, cut and polished stones 0.25%, gift / plated / brass articles 5% or 18% – copy the rate printed.
+17. Old gold / silver taken against the bill, "less old gold", advance adjusted: not part of the invoice value – leave it out of "total" and name it in "unclear".
+
+Return the JSON array only.`
+    );
+  return s;
+}
 
 // ── a purchase bill ─────────────────────────────────────────────────────────
 
@@ -236,7 +255,7 @@ export function replyToBill(m: any): Omit<PBill, "id" | "batch_id" | "seq"> {
 }
 
 /** Taxable value, round off and the checks, after reading or after a change on screen. */
-export function finishBill<T extends Record<string, any>>(b: T, sellerGstin = "23ADWPG3214H1ZP"): T {
+export function finishBill<T extends Record<string, any>>(b: T, sellerGstin = "23ADWPG3214H1ZP", firm = "SG"): T {
   const bb = b as any;
   const items: PLine[] = bb.items ?? [];
   // a line without a GST rate: from its own tax, else from the bill's
@@ -261,7 +280,7 @@ export function finishBill<T extends Record<string, any>>(b: T, sellerGstin = "2
     bb.round_off = r2(Math.round(before) - before);
     bb.total = r2(before + bb.round_off);
   } else bb.round_off = r2(bb.total - before);
-  bb.warnings = checks(bb, sellerGstin);
+  bb.warnings = checks(bb, sellerGstin, firm);
   return b;
 }
 
@@ -274,7 +293,7 @@ export function snapRate(r: number): number {
 const topRate = (items: PLine[]) => Math.max(0, ...items.map((i) => i.gst_rate || 0));
 
 /** Everything that does not add up on a bill, in plain words. */
-export function checks(b: any, sellerGstin = "23ADWPG3214H1ZP"): string[] {
+export function checks(b: any, sellerGstin = "23ADWPG3214H1ZP", firm = "SG"): string[] {
   const w: string[] = [];
   const items: PLine[] = b.items ?? [];
   const sg = String(sellerGstin || "").toUpperCase();
@@ -284,10 +303,10 @@ export function checks(b: any, sellerGstin = "23ADWPG3214H1ZP"): string[] {
   if (!String(b.supplier?.name ?? "").trim()) w.push("Supplier name is missing.");
   if (g) {
     if (!gstinValid(g)) w.push(`Supplier GSTIN ${g} looks wrong (format / check digit).`);
-    if (sg && g === sg) w.push("The supplier GSTIN is SG's own GSTIN – the buyer was read as the supplier.");
+    if (sg && g === sg) w.push(`The supplier GSTIN is ${firm}'s own GSTIN – the buyer was read as the supplier.`);
   } else if (tax(b) > 0) w.push("Tax is charged but the supplier's GSTIN was not read – input tax needs it.");
-  if (b.buyer_gstin && sg && b.buyer_gstin !== sg) w.push(`Buyer GSTIN on the bill is ${b.buyer_gstin}, not SG's ${sg} – input tax will not show in SG's 2B.`);
-  if (!b.buyer_gstin && tax(b) > 0) w.push("SG's GSTIN is not printed on the bill (or was not read) – the input tax may not be in SG's 2B.");
+  if (b.buyer_gstin && sg && b.buyer_gstin !== sg) w.push(`Buyer GSTIN on the bill is ${b.buyer_gstin}, not ${firm}'s ${sg} – input tax will not show in ${firm}'s 2B.`);
+  if (!b.buyer_gstin && tax(b) > 0) w.push(`${firm}'s GSTIN is not printed on the bill (or was not read) – the input tax may not be in ${firm}'s 2B.`);
   // intra / inter state against the supplier's state
   const sc = g.slice(0, 2),
     mc = sg.slice(0, 2);
@@ -318,7 +337,7 @@ export function checks(b: any, sellerGstin = "23ADWPG3214H1ZP"): string[] {
   if (items.length && Math.abs(expected - t) > Math.max(1, items.length * 0.05)) w.push(`Tax on the bill is ${f2(t)}; the rates on the lines give ${f2(expected)}.`);
   if (Math.abs(b.round_off || 0) >= 1) w.push(`Taxable + tax does not reach the bill total: the difference is ${f2(b.round_off)} – check the figures.`);
   if (!(b.total > 0)) w.push("Bill total is zero.");
-  if (b.reverse_charge) w.push("Reverse charge bill – tax is paid by SG, not charged by the supplier. Enter it by hand.");
+  if (b.reverse_charge) w.push(`Reverse charge bill – tax is paid by ${firm}, not charged by the supplier. Enter it by hand.`);
   for (const u of b.ai?.unclear ?? []) if (u) w.push(`Claude could not read clearly: ${u}`);
   if (String(b.ai?.confidence ?? "").toLowerCase() === "low") w.push("Claude marked this bill LOW confidence – check every figure with the paper.");
   if (b.ai?.handwritten) w.push("Handwritten bill – compare each figure with the paper.");
@@ -351,6 +370,8 @@ export interface PPattern {
   roundoff_ledger: string;
   godown: string;
   narration_template: string;
+  // Amrapali: item-wise, one stock item per GST rate, value only (docs/AMRAPALI_DESK.md)
+  stock_rule?: StockRule | null;
   learned_from?: number;
   learned_at?: number;
 }
@@ -379,7 +400,8 @@ export function suggestPattern(ledgers: any[], tree: Tree, base: PPattern = DEFA
   const p: PPattern = structuredClone(base);
   const purchases = ledgers.filter((l) => isPurchaseLedger(tree, l.name));
   const taxes = ledgers.filter((l) => tree.isTax(l.name) && !/output|sale/i.test(l.name));
-  for (const r of [0, 5, 12, 18, 28]) {
+  // a jeweller (stock rule) buys at 0.25 / 3 / 5 / 18%
+  for (const r of p.stock_rule ? [0, 0.25, 3, 5, 18] : [0, 5, 12, 18, 28]) {
     const rk = rkey(r);
     const cur = (p.rates[rk] ??= { purchase: "", cgst: "", sgst: "", igst: "" });
     const atRate = (l: any) => rateInName(l.name) === r;
@@ -473,7 +495,7 @@ export interface PPlan {
   inter_state: boolean;
   narration: string;
   lines: PPlanLine[];
-  inventory: { item: string; qty: number; unit: string; rate: number; amount: number; ledger: string; godown: string }[];
+  inventory: { item: string; qty: number; unit: string; rate: number; amount: number; ledger: string; godown: string; desc?: string }[];
   billwise: boolean;
   errors: string[];
   notes: string[];
@@ -523,7 +545,11 @@ export function plan(b: PBill, pat: PPattern, ledgers: Map<string, any>, items: 
     return led;
   };
   let mode = pat.mode;
-  if (mode === "item" && !(b.items.length && b.items.every((i) => i.name && i.qty))) {
+  const rule = activeRule(pat);
+  if (rule) {
+    mode = "item";
+    notes.push(`Entered item-wise by the stock rule: ${[...new Set(b.items.map((i) => `${rkey(i.gst_rate || 0)}% → ${ruleItem(rule, i.gst_rate || 0) || "?"}`))].join(", ")} (value only, no quantity).`);
+  } else if (mode === "item" && !(b.items.length && b.items.every((i) => i.name && i.qty))) {
     mode = "accounting";
     notes.push("No item quantities on this bill, so it goes as an accounting invoice (purchase ledger per GST rate).");
   }
@@ -535,7 +561,13 @@ export function plan(b: PBill, pat: PPattern, ledgers: Map<string, any>, items: 
     const led = need(`purchase ledger for GST ${rkey(r)}%`, (inter && rl(r).purchase_igst) || rl(r).purchase);
     addTo(buy, led, it.amount || 0);
     addTo(byRate, rkey(r), it.amount || 0);
-    if (mode === "item") {
+    if (rule) {
+      const name = ruleItem(rule, r);
+      if (!name) errors.push(`Line ${n + 1}: the stock rule has no stock item for GST ${rkey(r)}% (Pattern → Stock rule).`);
+      else if (!items.has(name)) errors.push(`Line ${n + 1}: stock item '${name}' is not in Tally – Tally & Pattern → Stock rule → Create in Tally.`);
+      const desc = [it.name, it.qty ? `${it.qty} ${it.unit || ""}`.trim() : ""].filter(Boolean).join(" ");
+      inventory.push({ item: name, qty: 0, unit: items.get(name)?.unit || rule.unit || "Nos", rate: 0, amount: r2(it.amount), ledger: led, godown: pat.godown, desc });
+    } else if (mode === "item") {
       const im = b.item_matches?.[String(n)] ?? {};
       const name = im.item ?? "";
       if (!name) errors.push(`Line ${n + 1}: Tally stock item not chosen for '${it.name}'.`);
@@ -546,9 +578,15 @@ export function plan(b: PBill, pat: PPattern, ledgers: Map<string, any>, items: 
   });
   if (!b.items.length && b.taxable) {
     const r = b.taxable ? snapRate((tax(b) / b.taxable) * 100) : 0;
-    addTo(buy, need(`purchase ledger for GST ${rkey(r)}%`, (inter && rl(r).purchase_igst) || rl(r).purchase), b.taxable);
+    const led = need(`purchase ledger for GST ${rkey(r)}%`, (inter && rl(r).purchase_igst) || rl(r).purchase);
+    addTo(buy, led, b.taxable);
     addTo(byRate, rkey(r), b.taxable);
-    if (mode === "item") errors.push("No item lines on this bill but purchases are entered item-wise.");
+    if (rule) {
+      const name = ruleItem(rule, r);
+      if (!name) errors.push(`The stock rule has no stock item for GST ${rkey(r)}%.`);
+      else if (!items.has(name)) errors.push(`Stock item '${name}' is not in Tally – Tally & Pattern → Stock rule → Create in Tally.`);
+      inventory.push({ item: name, qty: 0, unit: items.get(name)?.unit || rule.unit || "Nos", rate: 0, amount: r2(b.taxable), ledger: led, godown: pat.godown });
+    } else if (mode === "item") errors.push("No item lines on this bill but purchases are entered item-wise.");
   }
   // freight and other charges taxed with the goods
   const freight = new Map<string, number>();
@@ -672,12 +710,15 @@ export function purchaseXml(b: PBill, p: PPlan, ledgers: Map<string, any>, selle
   if (item) {
     for (const inv of p.inventory) {
       const q = ` ${qtyText(inv.qty)} ${inv.unit}`;
+      // value only (stock rule): no rate or quantity
+      const qtyXml = inv.qty ? `<ACTUALQTY>${x(q)}</ACTUALQTY><BILLEDQTY>${x(q)}</BILLEDQTY>` : "";
+      const descXml = inv.desc ? `<BASICUSERDESCRIPTION.LIST TYPE="String"><BASICUSERDESCRIPTION>${x(String(inv.desc).slice(0, 200))}</BASICUSERDESCRIPTION></BASICUSERDESCRIPTION.LIST>` : "";
       const batch = inv.godown
-        ? `<BATCHALLOCATIONS.LIST><GODOWNNAME>${x(inv.godown)}</GODOWNNAME><BATCHNAME>Primary Batch</BATCHNAME><AMOUNT>${f2(-inv.amount)}</AMOUNT><ACTUALQTY>${x(q)}</ACTUALQTY><BILLEDQTY>${x(q)}</BILLEDQTY></BATCHALLOCATIONS.LIST>`
+        ? `<BATCHALLOCATIONS.LIST><GODOWNNAME>${x(inv.godown)}</GODOWNNAME><BATCHNAME>Primary Batch</BATCHNAME><AMOUNT>${f2(-inv.amount)}</AMOUNT>${qtyXml}</BATCHALLOCATIONS.LIST>`
         : "";
       xml.push(
-        `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>${x(inv.item)}</STOCKITEMNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><ISLASTDEEMEDPOSITIVE>Yes</ISLASTDEEMEDPOSITIVE>` +
-          `<RATE>${f2(inv.rate)}/${x(inv.unit)}</RATE><AMOUNT>${f2(-inv.amount)}</AMOUNT><ACTUALQTY>${x(q)}</ACTUALQTY><BILLEDQTY>${x(q)}</BILLEDQTY>${batch}` +
+        `<ALLINVENTORYENTRIES.LIST>${descXml}<STOCKITEMNAME>${x(inv.item)}</STOCKITEMNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><ISLASTDEEMEDPOSITIVE>Yes</ISLASTDEEMEDPOSITIVE>` +
+          `${inv.qty ? `<RATE>${f2(inv.rate)}/${x(inv.unit)}</RATE>` : ""}<AMOUNT>${f2(-inv.amount)}</AMOUNT>${qtyXml}${batch}` +
           `<ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>${x(inv.ledger)}</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><ISLASTDEEMEDPOSITIVE>Yes</ISLASTDEEMEDPOSITIVE>` +
           `<AMOUNT>${f2(-inv.amount)}</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>`
       );

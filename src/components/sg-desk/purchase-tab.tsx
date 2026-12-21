@@ -18,6 +18,7 @@ import * as P from "@/lib/sg-desk/purchase";
 import { dmy, inr, monthName, rkey } from "@/lib/sg-desk/util";
 import { cn } from "@/lib/utils";
 import { STATUS_STYLE } from "./check-post-tab";
+import { StockRuleEditor } from "./stock-rule";
 import { attempt, download, useDesk } from "./use-desk";
 
 // Purchase bills (docs/SG_DESK.md "Purchase bills"): bring in the suppliers'
@@ -79,7 +80,7 @@ function BringIn({ go }: { go: (t: string) => void }) {
     if (url) window.open(url, "_blank", "noopener");
   };
   const copy = async () => {
-    await navigator.clipboard.writeText(P.PURCHASE_PROMPT);
+    await navigator.clipboard.writeText(P.purchasePrompt({ code: desk.client.code, name: desk.client.name, gstin: desk.settings.seller.gstin || desk.client.seller.gstin }));
     toast.success("Prompt copied. In claude.ai: attach the PDF, paste the prompt, send.");
   };
   const add = async () => {
@@ -182,7 +183,7 @@ function BringIn({ go }: { go: (t: string) => void }) {
                     <td>{b.created_by}</td>
                     <td className="text-right">
                       {!b.posted && (
-                        <Button size="icon" variant="ghost" title="Delete this scan" onClick={() => confirm(`Delete '${b.filename}' and its ${b.count} bill(s) from SG Desk? Tally is not touched.`) && attempt(() => pd.deleteBatch(b.id), "Deleted")}>
+                        <Button size="icon" variant="ghost" title="Delete this scan" onClick={() => confirm(`Delete '${b.filename}' and its ${b.count} bill(s) from ${desk.client.short} Desk? Tally is not touched.`) && attempt(() => pd.deleteBatch(b.id), "Deleted")}>
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       )}
@@ -369,6 +370,7 @@ function useTwoBList() {
 }
 
 function MonthPicks({ months, chosen, setChosen }: { months: string[]; chosen: string[]; setChosen: (m: string[]) => void }) {
+  const pd = useDesk().purchase;
   return (
     <div className="flex flex-wrap gap-2">
       {months.map((m) => (
@@ -377,7 +379,7 @@ function MonthPicks({ months, chosen, setChosen }: { months: string[]; chosen: s
           {monthName(m)}
         </label>
       ))}
-      {!months.length && <span className="text-xs text-muted-foreground">No GSTR-2B found in Compliance for SG – upload the 2B JSON or Excel below.</span>}
+      {!months.length && <span className="text-xs text-muted-foreground">No GSTR-2B found in Compliance for {pd.desk.client.short} – upload the 2B JSON or Excel below.</span>}
     </div>
   );
 }
@@ -443,7 +445,7 @@ function Upload2B() {
                 2B month {xl.read.month ? "(as the Excel says)" : <span className="text-amber-600">(the Excel does not say – choose it)</span>}
                 <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
               </label>
-              <p className="text-xs text-muted-foreground">It is kept as SG Desk&apos;s 2B of that month, in place of the one from Compliance, until a newer 2B is uploaded.</p>
+              <p className="text-xs text-muted-foreground">It is kept as the desk&apos;s 2B of that month, in place of the one from Compliance, until a newer 2B is uploaded.</p>
             </div>
           )}
           <DialogFooter>
@@ -487,7 +489,7 @@ function TwoBDialog({ open, onOpenChange, batchId }: { open: boolean; onOpenChan
           <DialogTitle>Match these bills with GSTR-2B before entering them</DialogTitle>
         </DialogHeader>
         <p className="text-sm text-muted-foreground">
-          The GSTR-2B saved in Compliance for SG is used (no new download). Each bill not yet in Tally is looked for by supplier GSTIN + invoice no.; taxable value, tax and IGST / CGST-SGST are compared.
+          The GSTR-2B saved in Compliance for the client is used (no new download). Each bill not yet in Tally is looked for by supplier GSTIN + invoice no.; taxable value, tax and IGST / CGST-SGST are compared.
         </p>
         <MonthPicks months={months} chosen={chosen} setChosen={setChosen} />
         {busy && <p className="text-xs text-muted-foreground">{busy} …</p>}
@@ -565,7 +567,8 @@ function PBillEditor({ bill, batch, onNext }: { bill: P.PBill; batch: P.PBatch; 
   const gc = gstinCheck(bill.supplier.gstin, lg?.gstin ?? "");
   const nm = ledger ? nameMatch(desk.ctx, bill.supplier.name, ledger) : 0;
   const tw = bill.twob;
-  const itemMode = pd.pattern.mode === "item";
+  // the stock rule (Amrapali) picks the stock items itself
+  const itemMode = pd.pattern.mode === "item" && !pd.pattern.stock_rule?.enabled;
 
   return (
     <div className="grid gap-3 xl:grid-cols-2">
@@ -806,7 +809,7 @@ function PBillEditor({ bill, batch, onNext }: { bill: P.PBill; batch: P.PBatch; 
                   <Check className="mr-1 h-4 w-4" /> Mark as checked &amp; next
                 </Button>
               )}
-              <Button size="sm" variant="ghost" className="ml-auto" disabled={busy} onClick={() => confirm("Delete this bill from SG Desk?") && run(() => pd.deleteBill(bill.id), "Deleted")}>
+              <Button size="sm" variant="ghost" className="ml-auto" disabled={busy} onClick={() => confirm("Delete this bill from the desk?") && run(() => pd.deleteBill(bill.id), "Deleted")}>
                 <Trash2 className="mr-1 h-4 w-4" /> Delete
               </Button>
             </div>
@@ -962,7 +965,7 @@ function Reco() {
         <CardHeader className="pb-2">
           <CardTitle className="text-base">GSTR-2B vs Tally (purchases)</CardTitle>
           <CardDescription>
-            Uses the GSTR-2B already saved in Compliance for SG. Each 2B bill is looked for in all of Tally&apos;s purchases (it may be entered in an earlier or later month); a Tally purchase is reported missing from the 2B when its month&apos;s 2B is
+            Uses the GSTR-2B already saved in Compliance for the client. Each 2B bill is looked for in all of Tally&apos;s purchases (it may be entered in an earlier or later month); a Tally purchase is reported missing from the 2B when its month&apos;s 2B is
             checked. The result is kept: the next check says which open bills were entered / reported since, and how long the rest have been open. Run on the Tally PC.
           </CardDescription>
         </CardHeader>
@@ -1087,6 +1090,8 @@ function Reco() {
 // ── the pattern ─────────────────────────────────────────────────────────────
 
 const RATES = ["0", "5", "12", "18", "28"];
+// a jeweller's rates (Amrapali)
+const JEWELLER_RATES = ["0", "0.25", "3", "5", "18"];
 
 function Pattern() {
   const desk = useDesk();
@@ -1106,8 +1111,8 @@ function Pattern() {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="text-base">How SG enters purchases in Tally</CardTitle>
-        <CardDescription>Learned from SG&apos;s own purchase vouchers in Tally (Tally PC), or set here. A ledger name in red is not in Tally.</CardDescription>
+        <CardTitle className="text-base">How {desk.client.short} enters purchases in Tally</CardTitle>
+        <CardDescription>Learned from {desk.client.short}&apos;s own purchase vouchers in Tally (Tally PC), or set here. A ledger name in red is not in Tally.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         <div className="flex flex-wrap items-center gap-2">
@@ -1158,6 +1163,7 @@ function Pattern() {
             <Input value={p.narration_template} onChange={(e) => setP({ ...p, narration_template: e.target.value })} />
           </label>
         </div>
+        {(p.stock_rule || desk.client.stockRule) && <StockRuleEditor rule={p.stock_rule} onChange={(r) => setP({ ...p, stock_rule: r })} />}
         <table className="w-full text-xs">
           <thead className="text-left text-muted-foreground">
             <tr>
@@ -1170,7 +1176,7 @@ function Pattern() {
             </tr>
           </thead>
           <tbody>
-            {[...new Set([...RATES, ...Object.keys(p.rates)])].sort((a, b) => Number(a) - Number(b)).map((rk) => (
+            {[...new Set([...(desk.client.stockRule ? JEWELLER_RATES : RATES), ...Object.keys(p.rates)])].sort((a, b) => Number(a) - Number(b)).map((rk) => (
               <tr key={rk} className="border-t">
                 <td className="pr-2">{rk}%</td>
                 {(["purchase", "purchase_igst", "cgst", "sgst", "igst"] as const).map((k) => (
@@ -1186,7 +1192,7 @@ function Pattern() {
           <Button size="sm" onClick={() => attempt(() => pd.savePattern(p), "Pattern saved")}>
             Save pattern
           </Button>
-          <Button size="sm" variant="outline" onClick={() => setP(P.suggestPattern(desk.ctx.masters?.ledgers ?? [], desk.ctx.tree, { ...P.DEFAULT_PATTERN, rates: {} }))}>
+          <Button size="sm" variant="outline" onClick={() => setP(P.suggestPattern(desk.ctx.masters?.ledgers ?? [], desk.ctx.tree, { ...P.DEFAULT_PATTERN, rates: {}, ...(p.stock_rule ? { stock_rule: p.stock_rule } : {}) }))}>
             Suggest again from ledger names
           </Button>
         </div>

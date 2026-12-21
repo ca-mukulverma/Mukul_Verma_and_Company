@@ -3,7 +3,7 @@ import { z } from "zod";
 import { writeJson } from "@/lib/r2";
 import { bad, run, update } from "@/lib/sg-desk/server";
 import { type PBill, type RecoRecord, clearEntered, emptyRecord } from "@/lib/sg-desk/purchase";
-import { PATTERN, RECORD } from "@/lib/sg-desk/purchase-server";
+import { patternKey, recordKey } from "@/lib/sg-desk/purchase-server";
 
 export const dynamic = "force-dynamic";
 
@@ -23,11 +23,11 @@ export async function POST(req: NextRequest) {
     const input = parsed.data;
     if (JSON.stringify(input).length > 5_000_000) return bad("Too large");
     if (input.op === "pattern") {
-      await writeJson(PATTERN, input.data, undefined);
+      await writeJson(patternKey(), input.data, undefined);
       return NextResponse.json({ ok: true });
     }
     if (input.op === "record") {
-      const { data } = await update<RecoRecord>(RECORD, emptyRecord, (cur) => {
+      const { data } = await update<RecoRecord>(recordKey(), emptyRecord, (cur) => {
         if (cur.at && cur.at !== input.base) {
           // a check saved by someone else meanwhile: keep both runs' clearances
           const mine = input.data as unknown as RecoRecord;
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
       });
       return NextResponse.json({ record: data });
     }
-    const { data } = await update<RecoRecord>(RECORD, emptyRecord, (cur) => {
+    const { data } = await update<RecoRecord>(recordKey(), emptyRecord, (cur) => {
       clearEntered(cur, input.bill as unknown as PBill, input.how);
       return cur;
     });

@@ -2,6 +2,7 @@
 // A checked bill becomes Tally XML following the learned pattern
 // (sg/voucher_builder.py): plan() = the exact Dr/Cr lines shown on screen,
 // salesXml / receiptXml = the vouchers, ledgerXml / itemXml = new masters.
+import { activeRule, ruleItem } from "./clients";
 import { transportRate } from "./excel";
 import { isTransportName } from "./learner";
 import { stateCode, stateFromGstin } from "./matcher";
@@ -44,6 +45,8 @@ export function partyLedgerFor(bill: any, profile: any): string {
     if (side.match_party_ledger) return m || bill.party_ledger_override || "";
     return bill.party_ledger_override || side.party_ledger || "Cash";
   }
+  // a customer without GSTIN not matched to a ledger of its own: the walk-in customers' ledger, when the pattern names one
+  if (!m && !String(bill.party?.gstin ?? "").trim() && side.unregistered_ledger) return bill.party_ledger_override || side.unregistered_ledger;
   return m;
 }
 
@@ -106,7 +109,12 @@ export function plan(bill: any, profile: any, ledgers: Map<string, any>, items: 
   // sales lines
   let mode = side.mode ?? "item";
   const lines: any[] = bill.items ?? [];
-  if (mode === "item" && !(lines.length && lines.every((it) => it.name && it.qty))) {
+  // the stock rule (Amrapali): item-wise, one stock item per GST rate, value only
+  const rule = activeRule(side);
+  if (rule) {
+    mode = "item";
+    notes.push(`Entered item-wise by the stock rule: ${[...new Set(lines.map((it) => `${rkey(it.gst_rate || 0)}% → ${ruleItem(rule, it.gst_rate || 0) || "?"}`))].join(", ")} (value only, no quantity).`);
+  } else if (mode === "item" && !(lines.length && lines.every((it) => it.name && it.qty))) {
     mode = "accounting";
     notes.push(
       "No item details on this bill (rate-wise figures only), so it will be entered as an accounting invoice: sales ledger per GST rate. Type item names & quantities on the bill to enter it item-wise instead."
@@ -124,7 +132,13 @@ export function plan(bill: any, profile: any, ledgers: Map<string, any>, items: 
     const amt = r2(it.amount || 0);
     addTo(taxableByRate, rkey(r), amt);
     addTo(byLedger, sl, amt);
-    if (mode === "item") {
+    if (rule) {
+      const tname = ruleItem(rule, r);
+      if (!tname) errors.push(`Line ${n}: the stock rule has no stock item for GST ${rkey(r)}% (Tally & Pattern → Stock rule).`);
+      else if (!items.has(tname)) errors.push(`Line ${n}: stock item '${tname}' is not in Tally – Tally & Pattern → Stock rule → Create in Tally.`);
+      const desc = [it.name, it.qty ? `${it.qty} ${it.unit || ""}`.trim() : ""].filter(Boolean).join(" ");
+      inventory.push({ item: tname, qty: 0, unit: items.get(tname)?.unit || rule.unit || "Nos", rate: 0, discount_pct: 0, amount: amt, ledger: sl, godown: bill.godown || side.godown || "", batch: side.batch || "", desc });
+    } else if (mode === "item") {
       const im = bill.item_matches?.[String(n - 1)] ?? {};
       const tname = im.item ?? "";
       if (!tname) errors.push(`Line ${n}: Tally stock item not selected for '${it.name}'.`);
@@ -369,7 +383,10 @@ export function salesXml(bill: any, p: Plan, ledgers: Map<string, any>, seller: 
   );
   xml.push(...companyGst(seller));
   if (gstin) xml.push(`<PARTYGSTIN>${x(gstin)}</PARTYGSTIN>`, `<CONSIGNEEGSTIN>${x(gstin)}</CONSIGNEEGSTIN>`);
-  if (state) xml.push(`<STATENAME>${x(state)}</STATENAME>`, `<PLACEOFSUPPLY>${x(state)}</PLACEOFSUPPLY>`, `<CONSIGNEESTATENAME>${x(state)}</CONSIGNEESTATENAME>`);
+  // place of supply: the buyer's state, unless the bill names another (a buyer from another state served at the shop)
+  const pos = String(bill.extra?.pos || state);
+  if (state) xml.push(`<STATENAME>${x(state)}</STATENAME>`, `<CONSIGNEESTATENAME>${x(state)}</CONSIGNEESTATENAME>`);
+  if (pos) xml.push(`<PLACEOFSUPPLY>${x(pos)}</PLACEOFSUPPLY>`);
   if (party.pincode) xml.push(`<PARTYPINCODE>${x(party.pincode)}</PARTYPINCODE>`);
   const ex = bill.extra ?? {};
   if (ex.vehicle) xml.push(`<BASICSHIPVESSELNO>${x(ex.vehicle)}</BASICSHIPVESSELNO>`);
@@ -379,15 +396,19 @@ export function salesXml(bill: any, p: Plan, ledgers: Map<string, any>, seller: 
     xml.push("<VCHENTRYMODE>Item Invoice</VCHENTRYMODE>");
     for (const inv of p.inventory) {
       const q = ` ${qtyText(inv.qty)} ${inv.unit}`;
+      // value only (stock rule): no rate or quantity
+      const qtyXml = inv.qty ? `<ACTUALQTY>${x(q)}</ACTUALQTY><BILLEDQTY>${x(q)}</BILLEDQTY>` : "";
+      const rateXml = inv.qty ? `<RATE>${f2(inv.rate)}/${x(inv.unit)}</RATE>` : "";
+      const descXml = inv.desc ? `<BASICUSERDESCRIPTION.LIST TYPE="String"><BASICUSERDESCRIPTION>${x(String(inv.desc).slice(0, 200))}</BASICUSERDESCRIPTION></BASICUSERDESCRIPTION.LIST>` : "";
       const disc = inv.discount_pct ? `<DISCOUNT>${inv.discount_pct}</DISCOUNT>` : "";
       const batch =
         inv.godown || inv.batch
           ? `<BATCHALLOCATIONS.LIST><GODOWNNAME>${x(inv.godown || "Main Location")}</GODOWNNAME><BATCHNAME>${x(inv.batch || "Primary Batch")}</BATCHNAME>` +
-            `<AMOUNT>${f2(inv.amount)}</AMOUNT><ACTUALQTY>${x(q)}</ACTUALQTY><BILLEDQTY>${x(q)}</BILLEDQTY>${disc}</BATCHALLOCATIONS.LIST>`
+            `<AMOUNT>${f2(inv.amount)}</AMOUNT>${qtyXml}${disc}</BATCHALLOCATIONS.LIST>`
           : "";
       xml.push(
-        `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>${x(inv.item)}</STOCKITEMNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><ISLASTDEEMEDPOSITIVE>No</ISLASTDEEMEDPOSITIVE>` +
-          `<RATE>${f2(inv.rate)}/${x(inv.unit)}</RATE>${disc}<AMOUNT>${f2(inv.amount)}</AMOUNT><ACTUALQTY>${x(q)}</ACTUALQTY><BILLEDQTY>${x(q)}</BILLEDQTY>` +
+        `<ALLINVENTORYENTRIES.LIST>${descXml}<STOCKITEMNAME>${x(inv.item)}</STOCKITEMNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><ISLASTDEEMEDPOSITIVE>No</ISLASTDEEMEDPOSITIVE>` +
+          `${rateXml}${disc}<AMOUNT>${f2(inv.amount)}</AMOUNT>${qtyXml}` +
           `${batch}<ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>${x(inv.ledger)}</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><ISLASTDEEMEDPOSITIVE>No</ISLASTDEEMEDPOSITIVE>` +
           `<AMOUNT>${f2(inv.amount)}</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>`
       );

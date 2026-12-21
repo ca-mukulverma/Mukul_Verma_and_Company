@@ -2,6 +2,7 @@
 // What the SG Desk screens do with bills, apart from saving and Tally
 // (sg/services.py): match, plan, status, duplicates, HSN checks, months.
 // Pure functions over the loaded data, used in the browser and in tests.
+import { SG_CLIENT } from "./clients";
 import { finalise } from "./excel";
 import { HsnRules, KINDS, TieOut, billKind, returnHsn, splitByBills } from "./gstr-hsn";
 import * as hsn from "./hsn";
@@ -13,16 +14,7 @@ import { Plan, plan as buildPlan } from "./voucher";
 
 export class DeskError extends Error {}
 
-export const DEFAULT_SELLER: Seller = {
-  name: "S.G INDUSTRIAL TRADERS",
-  tagline: "A COMPLETE FIRE AND SAFETY PROFESSIONAL",
-  address: "FIRE & SAFETY-ROAD SAFETY-MATERIAL HANDLING, M-13 RADHA KRISHNA COMPLEX, BEHIND SARGAM CINEMA, ZONE-2, M.P NAGAR, BHOPAL-462011, Madhya Pradesh",
-  gstin: "23ADWPG3214H1ZP",
-  phone: "",
-  email: "",
-  state: "Madhya Pradesh",
-  bank: "",
-};
+export const DEFAULT_SELLER: Seller = SG_CLIENT.seller;
 
 export const DEFAULT_SETTINGS = { company: "", learn_days: 120, seller: DEFAULT_SELLER };
 

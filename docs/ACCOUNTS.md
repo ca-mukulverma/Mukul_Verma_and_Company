@@ -10,8 +10,9 @@ made from made-up data (see "Tests").
 
 ## 1. What staff see
 
-- Menu **Accounts** (key `g y`): one card per client: **SG Industrial Traders** (`g j`) and
-  **Gudakesa Technologies** (`g g`). Staff see only the clients the Admin gave them.
+- Menu **Accounts** (key `g y`): one card per client: **SG Industrial Traders** (`g j`),
+  **Gudakesa Technologies** (`g g`), **Mangalnath & Clump** (`g n`) and **Amrapali Jewellers** (`g v`,
+  docs/AMRAPALI_DESK.md). Staff see only the clients the Admin gave them.
 - A card's **Open** button opens the desk in **its own browser window**, so the MVC app itself stays light.
   - SG: `/accounts/sg`, the same SG Desk screens as before. The old page still works.
   - Gudakesa: `/accounts/gudakesa`, the desktop Gudakesa Desk (v1.4.1): the same dark menu with the same 19
@@ -218,7 +219,7 @@ The window calls the Control Centre with `X-Accounts-Desk: mc-smc` / `mc-cnc` an
 
 ## 6. Advitiya Imaging Desk (added 21-Dec-2026, branch `claude/festive-brahmagupta-orh2x9`)
 
-Card **Advitiya Imaging** in Accounts (key `g v`). One company: Advitiya Imaging & Medical Systems Private Limited.
+Card **Advitiya Imaging** in Accounts (key `g x`). One company: Advitiya Imaging & Medical Systems Private Limited.
 It opens in its own window at `/accounts/advitiya`. Built from the client's SOP
 (`SOP_Advitiya_Imaging__Medical_Systems_Private_Limited.docx`) on the **MVC Desk Standard**: the same window,
 menu, four steps and colours as Mangalnath & Clump.
@@ -257,11 +258,11 @@ anything already in Tally as grey, even when it was posted from another PC. Days
 entered by hand show amber "Tally already has entries" (or grey for loan interest of the same amount), so the
 months already done (status sheet) are not entered again.
 
-**Tally extension 1.8.0** adds `/accounts/advitiya` to the desk windows. It has the same rules: reading, and one new
+**Tally extension 1.9.0** adds `/accounts/advitiya` to the desk windows. It has the same rules: reading, and one new
 voucher after a person clicks; never Alter / Delete; only the company named.
 
 **MVC PC, one time:**
-1. Reload the MV Company Tally extension (**1.8.0**; download link on the desk's page in Accounts).
+1. Reload the MV Company Tally extension (**1.9.0**; download link on the desk's page in Accounts).
 2. Admin → Accounts → Advitiya Imaging → allot staff.
 3. TallyPrime with Advitiya open → open the desk → Settings → **Read company details from Tally**. Check the
    company name (F3 list) and the **Ledger map**.
@@ -277,7 +278,7 @@ voucher after a person clicks; never Alter / Delete; only the company named.
 - The Pyodide tests need `GK_PYODIDE_DIR` = the **full** Pyodide 0.27.7 release
   (`github.com/pyodide/pyodide/releases/download/0.27.7/pyodide-0.27.7.tar.bz2`, unpacked). The npm package has
   no `micropip`. They also need `GK_WHEELS_DIR` and Node 24.
-- `node --test tests/tally-extension/desk-windows.test.mjs` covers the 1.8.0 rule.
+- `node --test tests/tally-extension/desk-windows.test.mjs` covers the 1.9.0 rule.
 - First run on 21-Dec-2026: all of the above passed, and the Mangalnath & Clump tests still pass (7 engine tests,
   window end to end). Not yet tried on the MVC PC with Advitiya's real Tally, Day Sheet or vouchers.
 

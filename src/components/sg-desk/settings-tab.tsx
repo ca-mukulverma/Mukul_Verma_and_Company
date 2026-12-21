@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import type { Seller } from "@/lib/sg-desk/types";
+import { AccountsAllotment } from "@/components/accounts/allotment";
 import { attempt, useDesk } from "./use-desk";
 
 const FIELDS: [keyof Seller, string][] = [
@@ -28,7 +29,7 @@ export function SettingsTab() {
     <div className="grid gap-4 lg:grid-cols-2">
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-base">SG&apos;s details</CardTitle>
+          <CardTitle className="text-base">{desk.client.short}&apos;s details</CardTitle>
           <CardDescription>{admin ? "Used on every voucher (GST registration, company GSTIN)." : "Only Admin changes these."}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-2 text-sm">
@@ -51,7 +52,8 @@ export function SettingsTab() {
           </Button>
         </CardContent>
       </Card>
-      {admin && <Allotment />}
+      {admin && desk.client.code === "sg" && <Allotment />}
+      {admin && desk.client.code !== "sg" && <AccountsAllotment only={desk.client.code} />}
     </div>
   );
 }

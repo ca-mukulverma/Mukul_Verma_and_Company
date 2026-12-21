@@ -50,7 +50,7 @@ export class PurchaseDesk {
   // Tally's purchases already read this session, per month: supplier GSTIN|invoice
   private inTally = new Map<string, { at: number; keys: Set<string> }>();
 
-  constructor(private desk: SgDesk) {}
+  constructor(readonly desk: SgDesk) {}
 
   private changed() {
     this.desk.changed();
@@ -62,11 +62,13 @@ export class PurchaseDesk {
 
   async load(force = false) {
     if (this.loaded && !force) return;
-    const { data } = await axios.get("/api/sg-desk/purchase");
+    const { data } = await this.desk.api.get("/api/sg-desk/purchase");
     this.index = data.index ?? [];
     this.patternSaved = !!data.pattern;
     this.pattern = { ...structuredClone(P.DEFAULT_PATTERN), ...(data.pattern ?? {}) };
     if (!data.pattern && this.desk.masters) this.pattern = P.suggestPattern(this.desk.ctx.masters?.ledgers ?? [], this.desk.ctx.tree, this.pattern);
+    // the client's stock rule (Amrapali) in a pattern that has none yet
+    if (this.desk.client.stockRule && !("stock_rule" in this.pattern)) this.pattern.stock_rule = structuredClone(this.desk.client.stockRule);
     this.record = data.record ?? P.emptyRecord();
     this.loaded = true;
     this.changed();
@@ -74,7 +76,7 @@ export class PurchaseDesk {
 
   async batch(id: string, reload = false): Promise<P.PBatch> {
     if (!reload && this.batches.has(id)) return this.batches.get(id)!;
-    const { data } = await axios.get(`/api/sg-desk/purchase/batches/${id}`);
+    const { data } = await this.desk.api.get(`/api/sg-desk/purchase/batches/${id}`);
     this.batches.set(id, data.batch);
     this.changed();
     return data.batch;
@@ -83,7 +85,7 @@ export class PurchaseDesk {
   private async patch(id: string, ops: any[]): Promise<P.PBill[]> {
     let res;
     try {
-      res = (await axios.patch(`/api/sg-desk/purchase/batches/${id}`, { ops })).data;
+      res = (await this.desk.api.patch(`/api/sg-desk/purchase/batches/${id}`, { ops })).data;
     } catch (e) {
       throw new DeskError(errText(e));
     }
@@ -121,14 +123,14 @@ export class PurchaseDesk {
   async uploadScan(file: File) {
     if (!/\.pdf$/i.test(file.name)) throw new DeskError("Please choose the scanned purchase bills PDF.");
     const key = await this.desk.upload(file, "pdf");
-    const { data } = await axios.post("/api/sg-desk/purchase", { filename: file.name, file: key, info: { state: "uploaded" } });
+    const { data } = await this.desk.api.post("/api/sg-desk/purchase", { filename: file.name, file: key, info: { state: "uploaded" } });
     this.batches.set(data.batch.id, data.batch);
     await this.load(true);
     return data.batch.id as string;
   }
 
   private prepare(b: any): any {
-    P.finishBill(b, this.seller.gstin);
+    P.finishBill(b, this.seller.gstin, this.desk.client.short);
     const m = this.desk.ctx.masters;
     if (m) P.rematch(b, m.ledgers, this.desk.ctx.tree, this.desk.memory, m.items, false);
     if (!b.narration) b.narration = "";
@@ -176,7 +178,7 @@ export class PurchaseDesk {
 
   async deleteBatch(id: string) {
     try {
-      await axios.delete(`/api/sg-desk/purchase/batches/${id}`);
+      await this.desk.api.delete(`/api/sg-desk/purchase/batches/${id}`);
     } catch (e) {
       throw new DeskError(errText(e));
     }
@@ -213,7 +215,7 @@ export class PurchaseDesk {
     Object.assign(b, structuredClone(changes));
     if (changes.supplier?.gstin && !changes.supplier.state) b.supplier.state = stateFromGstin(changes.supplier.gstin);
     b.checked = false;
-    P.finishBill(b, this.seller.gstin);
+    P.finishBill(b, this.seller.gstin, this.desk.client.short);
     const m = this.desk.ctx.masters;
     if (m && (supplierChanged || changes.items)) P.rematch(b, m.ledgers, this.desk.ctx.tree, this.desk.memory, m.items, true);
     // what the 2B said no longer applies to changed figures
@@ -279,7 +281,7 @@ export class PurchaseDesk {
     await this.desk.log([{ bill_id: billId, action: `Create item ${info.name} (purchase)`, ok, message: result.messages.join("; "), response: text }]);
     if (!ok) throw new DeskError("Tally did not create the item: " + (result.messages.join("; ") || text.slice(0, 300)));
     const row = { name: info.name, aliases: [], parent: info.parent ?? "", unit: info.unit || "Nos", hsn: info.hsn ?? "", gst_rate: Number(info.gst_rate) || 0 };
-    await axios.post("/api/sg-desk/doc", { op: "master", type: "item", row });
+    await this.desk.api.post("/api/sg-desk/doc", { op: "master", type: "item", row });
     this.desk.added.items.push(row);
     this.desk.rebuild();
     await this.setItem(billId, index, info.name);
@@ -288,7 +290,7 @@ export class PurchaseDesk {
   // ── the pattern ─────────────────────────────────────────────────────────
 
   async savePattern(p: P.PPattern) {
-    await axios.post("/api/sg-desk/purchase/doc", { op: "pattern", data: p });
+    await this.desk.api.post("/api/sg-desk/purchase/doc", { op: "pattern", data: p });
     this.pattern = p;
     this.patternSaved = true;
     this.changed();
@@ -325,7 +327,7 @@ export class PurchaseDesk {
   /** fresh: ask Compliance now, not the two-hour cached list (the refresh button) */
   async list2B(fresh = false): Promise<NonNullable<PurchaseDesk["twoBList"]>> {
     try {
-      this.twoBList = (await axios.get("/api/sg-desk/purchase/gstr2b", { params: { list: 1, ...(fresh ? { fresh: 1 } : {}) } })).data;
+      this.twoBList = (await this.desk.api.get("/api/sg-desk/purchase/gstr2b", { params: { list: 1, ...(fresh ? { fresh: 1 } : {}) } })).data;
       // a month downloaded again in Compliance is read again too
       if (fresh) this.twoB.clear();
     } catch (e) {
@@ -339,7 +341,7 @@ export class PurchaseDesk {
     if (!fresh && this.twoB.has(month)) return this.twoB.get(month)!;
     let data: Saved2B;
     try {
-      data = (await axios.get("/api/sg-desk/purchase/gstr2b", { params: { month, ...(fresh ? { fresh: 1 } : {}) } })).data;
+      data = (await this.desk.api.get("/api/sg-desk/purchase/gstr2b", { params: { month, ...(fresh ? { fresh: 1 } : {}) } })).data;
     } catch (e) {
       throw new DeskError(errText(e));
     }
@@ -359,7 +361,7 @@ export class PurchaseDesk {
     if (!/^\d{4}-\d{2}$/.test(month)) throw new DeskError("Choose the 2B month.");
     let data: Saved2B;
     try {
-      data = (await axios.post("/api/sg-desk/purchase/gstr2b", { excel: { month, gstin: read.gstin, docs: read.docs, file: file.name.slice(0, 200) } })).data;
+      data = (await this.desk.api.post("/api/sg-desk/purchase/gstr2b", { excel: { month, gstin: read.gstin, docs: read.docs, file: file.name.slice(0, 200) } })).data;
     } catch (e) {
       throw new DeskError(errText(e));
     }
@@ -377,7 +379,7 @@ export class PurchaseDesk {
     }
     let data: Saved2B;
     try {
-      data = (await axios.post("/api/sg-desk/purchase/gstr2b", { json })).data;
+      data = (await this.desk.api.post("/api/sg-desk/purchase/gstr2b", { json })).data;
     } catch (e) {
       throw new DeskError(errText(e));
     }
@@ -462,7 +464,7 @@ export class PurchaseDesk {
     }
     // the 2B record: its "in 2B, not in Tally" line is cleared at once
     try {
-      const { data } = await axios.post("/api/sg-desk/purchase/doc", { op: "entered", bill: b, how: `entered in Tally from SG Desk on ${dmy(todayIso())} (voucher date ${dmy(b.post_result!.date)})` });
+      const { data } = await this.desk.api.post("/api/sg-desk/purchase/doc", { op: "entered", bill: b, how: `entered in Tally from SG Desk on ${dmy(todayIso())} (voucher date ${dmy(b.post_result!.date)})` });
       this.record = data.record;
       this.changed();
     } catch {
@@ -514,7 +516,7 @@ export class PurchaseDesk {
     const { record, cleared, added } = P.updateRecord(this.record, reco, { by: this.desk.me.name, months: had, from, to });
     progress("Saving the record");
     try {
-      const { data } = await axios.post("/api/sg-desk/purchase/doc", { op: "record", data: record, base });
+      const { data } = await this.desk.api.post("/api/sg-desk/purchase/doc", { op: "record", data: record, base });
       this.record = data.record;
     } catch (e) {
       throw new DeskError(`The check was done but could not be saved: ${errText(e)}`);
@@ -526,7 +528,7 @@ export class PurchaseDesk {
 
   async recoExcel(): Promise<Blob> {
     if (!this.lastReco) throw new DeskError("Run the check first.");
-    const out = await P.recoXlsx(this.lastReco.rows, this.record, { firm: this.seller.name || "S.G Industrial Traders", gstin: this.seller.gstin });
+    const out = await P.recoXlsx(this.lastReco.rows, this.record, { firm: this.seller.name || this.desk.client.name, gstin: this.seller.gstin });
     return new Blob([out], { type: XLSX });
   }
 

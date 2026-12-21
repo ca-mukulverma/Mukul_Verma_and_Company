@@ -127,7 +127,7 @@ export function SendTab() {
           </CardTitle>
           <CardDescription>
             When the month is complete from our side: the HSN summary (B2B and B2C in one file, as GSTR-1 wants it), the columnar sales register and the Tally data. Make them on the Tally PC, then
-            download all in one zip or mail them to S.G Industrial Traders.
+            download all in one zip or mail them to {desk.client.name}.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-2 text-sm">
@@ -172,7 +172,7 @@ export function SendTab() {
                 <CardDescription className="text-xs">
                   {slot === "hsn" && "From the month's bills. One line per HSN and rate in each of B2B and B2C. Any computer."}
                   {slot === "register" && "Read from Tally: one row per sales voucher, one column per ledger. On the Tally PC."}
-                  {slot === "tally" && (folder ? `Tally folder: ${folder}. On the Tally PC.` : "Choose SG's Tally company folder once (e.g. ...\\TallyPrime\\data\\10000). On the Tally PC.")}
+                  {slot === "tally" && (folder ? `Tally folder: ${folder}. On the Tally PC.` : `Choose ${desk.client.short}'s Tally company folder once (e.g. ...\\TallyPrime\\data\\10000). On the Tally PC.`)}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-2 text-xs">
@@ -249,7 +249,7 @@ function PackSettingsCard() {
           <Input value={cc} onChange={(e) => setCc(e.target.value)} />
         </label>
         <label className="space-y-1">
-          <span className="text-xs text-muted-foreground">SG&apos;s turnover last year (HSN digits needed)</span>
+          <span className="text-xs text-muted-foreground">{desk.client.short}&apos;s turnover last year (HSN digits needed)</span>
           <select className="w-full rounded border bg-background px-2 py-2" value={digits} onChange={(e) => setDigits(Number(e.target.value) === 6 ? 6 : 4)}>
             <option value={4}>Up to ₹5 crore – 4 digits (B2B)</option>
             <option value={6}>Above ₹5 crore – 6 digits (B2B and B2C)</option>
@@ -275,7 +275,7 @@ function MailDialog({ open, onOpenChange, month, pack, mailReady, onSent }: { op
   useEffect(() => {
     if (!open) return;
     const s = desk.settings.pack;
-    const d = defaultMail(month);
+    const d = defaultMail(month, desk.client.name);
     setTo(s?.to || desk.settings.seller.email || "");
     setCc(s?.cc || "");
     setSubject(d.subject);
@@ -297,7 +297,7 @@ function MailDialog({ open, onOpenChange, month, pack, mailReady, onSent }: { op
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Mail {monthLong(month)} to S.G Industrial Traders</DialogTitle>
+          <DialogTitle>Mail {monthLong(month)} to {desk.client.name}</DialogTitle>
         </DialogHeader>
         <div className="space-y-2 text-sm">
           {!mailReady && <div className="rounded border border-destructive p-2 text-destructive">The MVC mailbox is not set up on the server, so mail cannot go. Use Download all and send it yourself.</div>}
