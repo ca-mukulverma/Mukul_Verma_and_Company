@@ -147,3 +147,38 @@ test("files: month from the name; Claude answer to findings; problem list for th
   assert.match(text, /^Manish ji/);
   assert.match(text, /1\. a \(2026-11-02, Vch 12, Rs 5,000\)/);
 });
+
+test("audit from: findings dated before the audit start are not raised, and earlier points are left alone", () => {
+  const since = "2026-04-01";
+  const old = { ...f("old", "bank"), date: "2026-03-20", period: "2026-03" };
+  const fresh = { ...f("new", "bank"), date: "2026-04-02", period: "2026-04" };
+  const undated = { key: "grp", area: "ledgers", check: "x", severity: "low", title: "wrong group" };
+  const opening = { key: "ledgers:opening:Cash", area: "ledgers", check: "opening_differs", severity: "high", title: "opening", date: "2026-03-31", period: "2026-03" };
+  const wide = { areas: ["bank", "ledgers"], from: "2025-04-01", to: "2026-11-30", since };
+  const r = I.syncFindings([], [old, fresh, undated, opening], wide, null, day("2026-12-01"));
+  assert.deepEqual(r.issues.map((i) => i.key).sort(), ["grp", "ledgers:opening:Cash", "new"]);
+  // a point of March stored before (the learning period) is not closed or reopened by later runs
+  const before = I.syncFindings([], [old], { ...wide, since: undefined }, null, day("2026-11-01")).issues;
+  const after = I.syncFindings(before, [], wide, null, day("2026-12-01")).issues;
+  assert.equal(after.find((i) => i.key === "old").status, "open");
+  assert.equal(I.inFocus(after.find((i) => i.key === "old"), since), false);
+  assert.equal(I.inFocus({ source: "visit", date: "2025-05-01" }, since), true); // added by hand: always shown
+  assert.equal(I.inFocus({ source: "check", period: "2026-04" }, since), true);
+  assert.equal(I.inFocus({ source: "check", period: "2026-03" }, since), false);
+  assert.equal(S.defaultSettings("X", "X").auditFrom, since);
+});
+
+test("documents register: month by month from the audit start, missing ones flagged", () => {
+  const s = { ...S.defaultSettings("X", "X"), software: "tally" };
+  const file = (name, kind, month, bank) => ({ key: name, name, kind, month, bank, size: 1, sha256: "", from: "agent:PC1", at: `${month}-28T10:00:00Z`, folder: kind === "bank" ? `Bank Statements/${bank}` : "Other" });
+  const files = [file("sbi apr.xlsx", "bank", "2026-04", "SBI"), file("hsn.xlsx", "hsn", "2026-04"), file("note.pdf", "other", "2026-05"), file("sbi mar.xlsx", "bank", "2026-03", "SBI")];
+  const reg = RP.docRegister(files, s, ["SBI", "HDFC"], "2026-04", "2026-05");
+  assert.deepEqual([...new Set(reg.map((r) => r.month))], ["2026-05", "2026-04"]); // newest first, nothing before the start
+  const apr = reg.filter((r) => r.month === "2026-04");
+  assert.equal(apr.find((r) => r.bank === "SBI").files.length, 1);
+  assert.equal(apr.find((r) => r.bank === "SBI").needed, false);
+  assert.equal(apr.find((r) => r.bank === "HDFC").needed, true);
+  assert.equal(apr.find((r) => r.kind === "hsn").needed, false);
+  assert.ok(!apr.some((r) => r.kind === "other")); // optional kinds only when something came
+  assert.equal(reg.find((r) => r.month === "2026-05" && r.kind === "other").files[0].name, "note.pdf");
+});

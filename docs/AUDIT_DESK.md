@@ -153,6 +153,29 @@ URL hashes (`#issues`, `#gst` …) are unchanged.
   internal check that the app received all of Tally's entries, not a client query.
 - **TDS** is shown as before with a note: the method is being set up again with the firm; not changed.
 
+## 2B. Audit from 1 April 2026, and the documents register
+
+**Audit from** (Client Setup; default **2026-04-01**, `settings.auditFrom`, `issues.ts` inFocus). The books before it
+were pulled only to learn the software. From this day:
+- the checks raise queries only on vouchers / bills **dated** on or after it (a run asked for earlier dates starts
+  there); points of earlier dates already stored are kept but never shown, sent, counted, reported, handed over or
+  closed / reopened by later runs. Moving the day back in Client Setup brings them back;
+- Queries to Clear, the daily report, the client report, the 15-day report, the counts on the cards, the
+  notifications and Marg vs Tally on the GST tab all follow it;
+- always shown: points with no date or month (a ledger in the wrong group …), points added by hand or on a visit,
+  and the **Opening Balances Check** (dated 31 March, but it is this year's opening).
+
+**Documents register** (Client Documents tab; `report.ts` docRegister, `server.ts` loadInputs → `files/read.json`)
+- Month by month from the audit start: each document the client should keep in the shared folder (a statement for
+  each bank, Marg sales, final sales, HSN, GSTR-1 sheet, GSTR-2B …) with the files received for it, or **Not
+  received**. "Only not received" narrows it; the not-received list goes to the client's staff by Email / WhatsApp
+  for the follow-up; the whole register as Excel / PDF.
+- **Every file read**: each file with the sub-folder of the client's folder it was found in, the PC, when it came,
+  when the client saved it, and what the checks made of it at their last run ("Read: 245 statement line(s)",
+  "Read: 1,203 bill(s)", "Not used: a newer statement of 2026-05 is read instead", "Not read: …" in red, "Kept: not
+  read by the checks"). The same file found again under another name or folder is noted on it. Files of months
+  before the audit start are hidden unless ticked. Excel / PDF / Email / WhatsApp of the list.
+
 ## 3. Setting up a client
 
 1. **Control Centre** → add the client with the app **Audit Agent** (code e.g. `ADVANTAGE`, `RUDRA`). Note the key.

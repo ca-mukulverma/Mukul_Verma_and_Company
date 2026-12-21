@@ -2,6 +2,9 @@
 import { DEFAULT_TDS } from "./tds";
 import type { AuditSettings } from "./types";
 
+/** The day the firm's internal audit starts: queries on vouchers / bills dated earlier are not raised or shown. */
+export const DEFAULT_AUDIT_FROM = "2026-04-01";
+
 export const CHECK_AREAS = ["cash", "bank", "sales", "purchase", "gst", "rcm", "tds", "ledgers", "intercompany"] as const;
 
 export function defaultSettings(code: string, name: string): AuditSettings {
@@ -24,6 +27,7 @@ export function defaultSettings(code: string, name: string): AuditSettings {
     bigChange: 100000,
     rcmRate: 5,
     margGraceDays: 1,
+    auditFrom: DEFAULT_AUDIT_FROM,
     transportLedgers: [],
     declarations: [],
     tds: DEFAULT_TDS.map((t) => ({ ...t, ledgers: [] })),

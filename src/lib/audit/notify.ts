@@ -19,7 +19,7 @@ export function lastWindow(today: string): { from: string; to: string } {
 
 export async function makeReport(s: AuditSettings, from: string, to: string): Promise<Report15> {
   const [issues, visits, cash, st, files, masters] = await Promise.all([
-    issuesOf(s.code), visitsOf(s.code), cashCounts(s.code), syncState(s.code), fileIndex(s.code), read<Masters | null>(K.masters(s.code), null),
+    issuesOf(s.code, { settings: s }), visitsOf(s.code), cashCounts(s.code), syncState(s.code), fileIndex(s.code), read<Masters | null>(K.masters(s.code), null),
   ]);
   const banks = masters ? (() => { const t = new Tree(masters); return masters.ledgers.filter((l) => t.isBank(l.name)).map((l) => l.name); })() : [];
   const months = [...new Set([from.slice(0, 7), to.slice(0, 7)])];

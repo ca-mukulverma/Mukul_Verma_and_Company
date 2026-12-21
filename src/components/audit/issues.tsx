@@ -85,6 +85,10 @@ export function IssuesTab({ code, o, reload }: { code: string; o: Overview; relo
   });
   return (
     <div className="space-y-4">
+      <p className="text-xs text-muted-foreground">
+        Only queries on vouchers / bills dated from <b>{day(o.settings.auditFrom ?? "2026-04-01")}</b> (the audit start) are shown, sent and reported; the
+        earlier books were taken only to learn the software. Admin can change the day in Client Setup → Audit from.
+      </p>
       <Card>
         <CardContent className="flex flex-wrap items-center gap-2 pt-6">
           {canWrite && (visit ? (

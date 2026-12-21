@@ -105,6 +105,9 @@ export interface AuditSettings {
   // Marg vs Tally (src/lib/audit/marg.ts): a Marg bill may be entered in Tally up to this many days after its date
   // before it is a query (default 1: the accounts team enters the day's bills the next day)
   margGraceDays?: number;
+  // Queries are kept only for vouchers / bills dated on or after this day (yyyy-mm-dd). The books before it were
+  // pulled only to learn the software (and for balances): no queries are raised, shown, sent or reported for them.
+  auditFrom?: string;
 }
 
 // ------------------------------------------------------------------ findings and issues

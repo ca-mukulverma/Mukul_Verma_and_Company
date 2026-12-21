@@ -37,6 +37,60 @@ export interface FileEntry {
   sha256: string;
   from: string; // "agent:<PC>" or a person's name
   at: string;
+  folder?: string; // the sub-folder of the client's documents folder it was found in ("Bank Statements/SBI")
+  modified?: string; // when the client's staff last saved it (from the PC)
+  copies?: { name: string; folder?: string; at: string }[]; // the same file found again under another name / folder
+}
+
+/** What the checks made of a file the last time they read it (audit/<CODE>/files/read.json, by file key). */
+export interface FileRead { at: string; ok: boolean; note: string }
+
+export const kindName = (id: string) => FILE_KINDS.find((k) => k.id === id)?.name ?? id;
+
+/** The months from `from` to `to` (yyyy-mm), oldest first. */
+function monthList(from: string, to: string) {
+  const out: string[] = [];
+  let [y, m] = from.split("-").map(Number);
+  const [ty, tm] = to.split("-").map(Number);
+  while (y < ty || (y === ty && m <= tm)) {
+    out.push(`${y}-${String(m).padStart(2, "0")}`);
+    if (++m > 12) { m = 1; y++; }
+    if (out.length > 60) break;
+  }
+  return out;
+}
+
+export interface RegisterRow { month: string; document: string; kind: string; bank?: string; files: FileEntry[]; needed: boolean; optional: boolean }
+
+/**
+ * The documents register month by month from the audit start: each document the client should keep in the folder
+ * (a statement for each bank …) with the files received for it, so the missing ones can be followed up. Optional
+ * kinds appear only in months a file of them came in.
+ */
+export function docRegister(files: FileEntry[], s: AuditSettings, banks: string[], fromMonth: string, toMonth: string): RegisterRow[] {
+  const rows: RegisterRow[] = [];
+  for (const month of monthList(fromMonth, toMonth).reverse()) {
+    const have = files.filter((f) => f.month === month);
+    const missing = new Set(missingFiles(files, s, month, banks));
+    for (const k of FILE_KINDS) {
+      const optional = "optional" in k && !!k.optional;
+      if ("marg" in k && k.marg && s.software !== "tally+marg") continue;
+      if (k.id === "bank" && banks.length) {
+        for (const b of banks) {
+          const got = have.filter((f) => f.kind === "bank" && (f.bank ?? "") === b);
+          rows.push({ month, document: `${k.name} - ${b}`, kind: k.id, bank: b, files: got, needed: missing.has(`${k.name} - ${b}`), optional: false });
+        }
+        const loose = have.filter((f) => f.kind === "bank" && !banks.includes(f.bank ?? ""));
+        if (loose.length) rows.push({ month, document: `${k.name} - bank not chosen`, kind: k.id, files: loose, needed: false, optional: true });
+        continue;
+      }
+      const got = have.filter((f) => f.kind === k.id);
+      if (optional && !got.length) continue;
+      const name = k.name + ("byMvc" in k && k.byMvc ? " (MVC downloads)" : "");
+      rows.push({ month, document: name, kind: k.id, files: got, needed: missing.has(name), optional });
+    }
+  }
+  return rows;
 }
 
 export function missingFiles(files: FileEntry[], s: AuditSettings, ym: string, bankLedgers: string[]): string[] {

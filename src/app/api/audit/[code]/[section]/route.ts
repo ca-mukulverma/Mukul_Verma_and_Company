@@ -11,7 +11,7 @@ import { onVisitList } from "@/lib/audit/categories";
 import { clientReport, clientReportDoc } from "@/lib/audit/clientreport";
 import { safeFile, shareExcel, sharePdf, type ShareDoc } from "@/lib/audit/export";
 import { followUps, makeFollowUp, markRead, sendFollowUp, yesterday } from "@/lib/audit/followup-desk";
-import { margTallyOf, refreshMargTally } from "@/lib/audit/margtally-desk";
+import { margTallyFrom, margTallyOf, refreshMargTally } from "@/lib/audit/margtally-desk";
 import { followUpText } from "@/lib/audit/followup";
 import { newLedgerRows, type LedgerRegister } from "@/lib/audit/newledgers";
 import { logSent, mailDoc } from "@/lib/audit/share";
@@ -21,11 +21,11 @@ import { cashCountDifference, cashLedgers } from "@/lib/audit/cash";
 import { LEDGER_PROMPT, ledgerAnswer, ledgerRequest, queryList } from "@/lib/audit/claude";
 import { guessMonth, safeName } from "@/lib/audit/files";
 import { allowed, awaitingVerdict, handover, manualIssue, newId, syncFindings, visitOrder, type Action, type HandoverSheet } from "@/lib/audit/issues";
-import { checklist, FILE_KINDS, missingFiles, type FileEntry, type FileKind, type Report15 } from "@/lib/audit/report";
+import { checklist, docRegister, FILE_KINDS, missingFiles, type FileEntry, type FileKind, type FileRead, type Report15 } from "@/lib/audit/report";
 import { lastWindow, makeReport, notifyPush, sendReport } from "@/lib/audit/notify";
 import { CHECK_AREAS, withDefaults } from "@/lib/audit/settings";
 import {
-  actOn, addCashCount, addFile, addIssue, bad, cashCounts, fileIndex, forClient, handovers, issuesOf, K, lastRun, ledgerRegister, loadBooks, makeVouching,
+  actOn, addCashCount, auditFrom, addFile, addIssue, bad, cashCounts, fileIndex, forClient, handovers, issuesOf, K, lastRun, ledgerRegister, loadBooks, makeVouching,
   markFullDone, markVouch, read, storeMasters, storeVouchers, vouchIssues, reportsOf, runFor, saveSnapshot, saveVisit, syncState, update, visitsOf, vouchingLists, vouchingOf,
 } from "@/lib/audit/server";
 import { AREAS, DENOMINATIONS, VOUCH_PROBLEMS, type Area, type AuditSettings, type CashCount, type Issue, type Masters, type Visit } from "@/lib/audit/types";
@@ -96,7 +96,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     const q = req.nextUrl.searchParams;
     switch (section) {
       case "overview": {
-        const [st, files, issues, run, cash, visits, m] = await Promise.all([syncState(code), fileIndex(code), issuesOf(code), lastRun(code), cashCounts(code), visitsOf(code), read<Masters | null>(K.masters(code), null)]);
+        const [st, files, issues, run, cash, visits, m] = await Promise.all([syncState(code), fileIndex(code), issuesOf(code, { settings: s }), lastRun(code), cashCounts(code), visitsOf(code), read<Masters | null>(K.masters(code), null)]);
         const banks = m ? (() => { const t = new Tree(m); return m.ledgers.filter((l) => t.isBank(l.name)).map((l) => l.name); })() : [];
         const month = q.get("month") ?? new Date(Date.now() - 20 * 86400000).toISOString().slice(0, 7);
         const vl = (await vouchingLists(code)).filter((v) => v.from.slice(0, 7) <= month && v.to.slice(0, 7) >= month);
@@ -130,7 +130,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         const month = q.get("month") ?? prevYm(today());
         if (!/^\d{4}-\d{2}$/.test(month)) return bad("Bad month");
         const [g, mails, margTally] = await Promise.all([gstMonth(code, s, month), read<SentMail[]>(K.mails(code), []), margTallyOf(code)]);
-        return NextResponse.json({ ...g, margTally, software: s.software, mails: mails.slice(0, 30), contacts: s.contacts.filter((c) => c.email) });
+        return NextResponse.json({ ...g, margTally: margTallyFrom(margTally, auditFrom(s)), auditFrom: auditFrom(s), software: s.software, mails: mails.slice(0, 30), contacts: s.contacts.filter((c) => c.email) });
       }
       case "parties":
         return NextResponse.json({ run: await read<PartyRun | null>(K.parties(code), null) });
@@ -146,7 +146,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         return NextResponse.json({ run: await lastRun(code) });
       case "issues": {
         // GST follow-up points (2B lists, filed GSTR-1 / 3B) stay on the GST tab and in the 15-day report
-        const issues = (await issuesOf(code)).filter(onVisitList);
+        const issues = (await issuesOf(code, { settings: s })).filter(onVisitList);
         const view = q.get("view") ?? "open";
         const list = view === "visit" ? visitOrder(issues) : view === "verdict" ? awaitingVerdict(issues) : view === "all" ? issues : issues.filter((i) => i.status !== "closed");
         return NextResponse.json({ issues: list, total: issues.length });
@@ -171,8 +171,19 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       }
       case "visit":
         return NextResponse.json({ visits: await visitsOf(code) });
-      case "files":
-        return NextResponse.json({ files: await fileIndex(code), kinds: FILE_KINDS });
+      case "files": {
+        // the files, what the checks made of each, and the register month by month from the audit start (what came
+        // from the documents folder and what is still to be kept there)
+        const [files, reads, m, cdocs] = await Promise.all([fileIndex(code), read<Record<string, FileRead>>(K.fileReads(code), {}), read<Masters | null>(K.masters(code), null), complianceDocs(code, s.gstin).catch(() => [])]);
+        const banks = m ? (() => { const t = new Tree(m); return m.ledgers.filter((l) => t.isBank(l.name)).map((l) => l.name); })() : [];
+        // a 2B / filed GSTR-1 already kept in Compliance counts as there
+        const fromCompliance: FileEntry[] = cdocs.map((d) => ({ key: d.key, name: d.name, kind: (d.kind === "2b" ? "gstr2b" : "gstr1_json") as FileKind, month: d.month, size: 0, sha256: "", from: "Compliance", at: d.at }));
+        const since = auditFrom(s);
+        return NextResponse.json({
+          files, reads, kinds: FILE_KINDS, auditFrom: since, sharedFolder: s.sharedFolder ?? null,
+          register: docRegister([...files, ...fromCompliance], s, banks, since.slice(0, 7), today().slice(0, 7)),
+        });
+      }
       case "view": {
         const key = q.get("key") ?? "";
         const f = (await fileIndex(code)).find((x) => x.key === key);
@@ -212,7 +223,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       case "client-report": {
         const from = q.get("from") ?? "", to = q.get("to") ?? "";
         if (!ymd.safeParse(from).success || !ymd.safeParse(to).success || from > to) return bad("Choose the period");
-        return NextResponse.json({ report: clientReport(await issuesOf(code), s, from, to, who.name) });
+        return NextResponse.json({ report: clientReport(await issuesOf(code, { settings: s }), s, from, to, who.name) });
       }
       default:
         return bad("Unknown request", 404);
@@ -231,7 +242,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         if (!p.success || p.data.from > p.data.to) return bad("Choose the period");
         if (monthsBetween(p.data.from, p.data.to).length > 12) return bad("Up to 12 months at a time");
         const r = await runFor(code, s, p.data.from, p.data.to, who);
-        return NextResponse.json({ ok: true, findings: r.run.findings.length, skipped: r.run.skipped, problems: r.run.problems, ...r.sync });
+        return NextResponse.json({ ok: true, from: r.run.from, findings: r.run.findings.length, skipped: r.run.skipped, problems: r.run.problems, ...r.sync });
       }
       case "issues": {
         const p = z.object({
@@ -310,7 +321,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         let sheet: HandoverSheet | null = null;
         const [cash, visits] = await Promise.all([cashCounts(code), visitsOf(code)]);
         await update<Issue[]>(K.issues(code), () => [], (issues) => {
-          const r = handover(issues, from, { id: p.data.toId, name: p.data.toName }, { by: who.name, pending: p.data.pending ?? [], contacts: s.contacts, lastVisit: visits[0]?.date, lastCashCount: cash[0] ? { at: cash[0].at, total: cash[0].total, difference: cash[0].difference } : undefined });
+          const r = handover(issues, from, { id: p.data.toId, name: p.data.toName }, { by: who.name, since: auditFrom(s), pending: p.data.pending ?? [], contacts: s.contacts, lastVisit: visits[0]?.date, lastCashCount: cash[0] ? { at: cash[0].at, total: cash[0].total, difference: cash[0].difference } : undefined });
           sheet = r.sheet;
           return r.issues;
         });
@@ -329,7 +340,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
           // one click: the newest Marg sales book against Tally as pulled now, bill by bill
           const r = await refreshMargTally(code, who);
           if (!r) return bad("This client has no Marg (Client Setup → software)");
-          return NextResponse.json({ ok: true, state: r });
+          return NextResponse.json({ ok: true, state: margTallyFrom(r, auditFrom(s)) });
         }
         if (p.data.action === "refresh") {
           const r = await refresh2b(code);
@@ -452,7 +463,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         await update<Issue[]>(K.issues(code), () => [], (issues) => {
           // Claude's points are added; earlier Claude points that are not repeated stay as they are (no auto-close)
           const fresh = r.findings.filter((f) => !issues.some((i) => i.key === f.key && i.status !== "closed"));
-          const x = syncFindings(issues, fresh, { areas: [], from: "0000-00-00", to: "0000-00-00" }, s.staff ? { id: s.staff.id, name: s.staff.name } : null);
+          const x = syncFindings(issues, fresh, { areas: [], from: "0000-00-00", to: "0000-00-00", since: auditFrom(s) }, s.staff ? { id: s.staff.id, name: s.staff.name } : null);
           opened = x.opened;
           return x.issues;
         });
@@ -460,7 +471,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       }
       case "query": {
         const p = z.object({ areas: z.array(z.string()).optional(), ids: z.array(z.string()).optional() }).safeParse(b ?? {});
-        const issues = (await issuesOf(code)).filter(onVisitList);
+        const issues = (await issuesOf(code, { settings: s })).filter(onVisitList);
         const text = queryList(issues, s, { areas: p.success ? p.data.areas : undefined, ids: p.success ? p.data.ids : undefined, by: who.name });
         const ids = p.success && p.data.ids?.length ? p.data.ids : [];
         if (ids.length) await actOn(code, ids, { kind: "ask", whom: s.contacts[0]?.name ?? "Accounts team", note: "Sent in the problem list" }, who);
@@ -507,7 +518,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       case "client-report": {
         const p = z.object({ from: ymd, to: ymd, format: z.enum(["xlsx", "pdf"]).optional(), mail: z.object({ to: z.array(z.string().email()).min(1).max(10), note: z.string().max(2000).optional() }).optional() }).safeParse(b);
         if (!p.success || p.data.from > p.data.to) return bad("Choose the period");
-        const r = clientReport(await issuesOf(code), s, p.data.from, p.data.to, who.name);
+        const r = clientReport(await issuesOf(code, { settings: s }), s, p.data.from, p.data.to, who.name);
         const doc = clientReportDoc(r);
         if (p.data.format) return fileResponse(p.data.format, doc);
         if (!p.data.mail) return NextResponse.json({ report: r });
@@ -550,6 +561,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
         if (!pairs.success) return bad("Ledger pairs: this company's ledger and the other's");
         next.pairs = pairs.data;
         if (next.contacts.some((c) => c.email && !z.string().email().safeParse(c.email).success)) return bad("A contact's email is not valid");
+        if (next.auditFrom && (!/^\d{4}-\d{2}-\d{2}$/.test(next.auditFrom) || isNaN(Date.parse(next.auditFrom)))) return bad("Audit from: a date");
         if (!Number.isInteger(next.margGraceDays ?? 1) || (next.margGraceDays ?? 1) < 0 || (next.margGraceDays ?? 1) > 15) return bad("Marg bill to be in Tally within: 0 to 15 days");
         await writeJson(K.settings(code), next, undefined);
         await update<{ code: string; name: string }[]>(K.clients, () => [], (list) => list.map((c) => (c.code === code ? { code, name: next.name } : c)));

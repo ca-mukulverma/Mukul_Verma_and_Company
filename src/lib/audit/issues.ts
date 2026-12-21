@@ -14,6 +14,20 @@ export function newId(prefix = "i") {
   return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/**
+ * A point the audit looks at: one the checks found on a voucher / bill dated on or after `since` (the client's
+ * "Audit from" day). Points without a date or month (a ledger in the wrong group …), points added by hand and the
+ * opening check (last year's closing = this year's opening) are always in.
+ */
+export function inFocus(x: { key?: string; date?: string; period?: string; source?: string }, since?: string | null): boolean {
+  if (!since) return true;
+  if (x.source && x.source !== "check") return true;
+  if (x.key?.startsWith("ledgers:opening:")) return true;
+  if (x.date) return x.date >= since;
+  if (x.period) return x.period.slice(0, 7) >= since.slice(0, 7);
+  return true;
+}
+
 export interface SyncResult {
   issues: Issue[];
   opened: number;
@@ -30,7 +44,8 @@ export function syncFindings(
   issues: Issue[],
   findings: Finding[],
   // keys: only points whose key starts so are this run's (a separate check: the 2B lists, parties); skip: never these
-  run: { areas: Area[]; from: string; to: string; keys?: string[]; skip?: string[] },
+  // since: the client's "Audit from" day: findings dated earlier are not raised, and earlier points are left alone
+  run: { areas: Area[]; from: string; to: string; keys?: string[]; skip?: string[]; since?: string | null },
   owner?: { id: string; name: string } | null,
   now = new Date(),
 ): SyncResult {
@@ -42,6 +57,7 @@ export function syncFindings(
   const index = new Map(out.map((i, n) => [i.key, n]));
   for (const f of findings) {
     seen.add(f.key);
+    if (!inFocus(f, run.since)) continue;
     const old = byKey.get(f.key);
     if (!old) {
       out.push({
@@ -64,7 +80,7 @@ export function syncFindings(
     run.areas.includes(i.area) && (!i.period || (i.period >= run.from.slice(0, 7) && i.period <= run.to.slice(0, 7))) &&
     (!run.keys || run.keys.some((k) => i.key.startsWith(k))) && !(run.skip ?? []).some((k) => i.key.startsWith(k));
   for (const i of out) {
-    if (i.source !== "check" || seen.has(i.key) || i.status === "closed" || !inRun(i)) continue;
+    if (i.source !== "check" || seen.has(i.key) || i.status === "closed" || !inRun(i) || !inFocus(i, run.since)) continue;
     i.events.push(ev("Desk", "closed", i.status === "done" ? "Done, and the checks confirm it" : "No longer found: cleared in the data", at));
     i.status = "closed";
     closed++;
@@ -212,7 +228,7 @@ export function handover(
   issues: Issue[],
   from: { id: string; name: string } | null,
   to: { id: string; name: string },
-  extra: { by: string; pending: string[]; contacts: HandoverSheet["contacts"]; lastVisit?: string; lastCashCount?: HandoverSheet["lastCashCount"] },
+  extra: { by: string; pending: string[]; contacts: HandoverSheet["contacts"]; lastVisit?: string; lastCashCount?: HandoverSheet["lastCashCount"]; since?: string | null },
   now = new Date(),
 ): { issues: Issue[]; sheet: HandoverSheet } {
   const at = iso(now);
@@ -220,7 +236,7 @@ export function handover(
     isOpen(i) ? { ...i, owner: to.id, ownerName: to.name, events: [...i.events, ev(extra.by, `moved to ${to.name}`, from ? `from ${from.name}` : undefined, at)] } : i,
   );
   const groups = new Map<Area, Issue[]>();
-  for (const i of moved.filter(isOpen)) groups.set(i.area, [...(groups.get(i.area) ?? []), i]);
+  for (const i of moved.filter((x) => isOpen(x) && inFocus(x, extra.since))) groups.set(i.area, [...(groups.get(i.area) ?? []), i]);
   const open = [...groups.entries()].map(([area, list]) => {
     const sorted = [...list].sort((a, b) => a.firstFound.localeCompare(b.firstFound));
     return { area, count: list.length, oldest: sorted[0].firstFound, items: sorted.map((i) => ({ id: i.id, title: i.title, since: i.firstFound, status: i.status, reason: i.reason })) };

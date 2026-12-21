@@ -29,12 +29,12 @@ import { mergeVouching, vouchingList } from "./cash";
 import { readHsn, readSales, type HsnRow, type SaleDoc } from "./gst-returns";
 import { readSalesSheet } from "./marg";
 import { parse2b, type B2bDoc } from "./gstr2b";
-import { act, isOpen, manualIssue, syncFindings, type Action, type Actor, type HandoverSheet } from "./issues";
+import { act, inFocus, isOpen, manualIssue, syncFindings, type Action, type Actor, type HandoverSheet } from "./issues";
 import { snapshot, type Snapshot } from "./ledgers";
 import { updateRegister, type LedgerRegister } from "./newledgers";
-import type { AgentHealth, FileEntry, Report15 } from "./report";
+import type { AgentHealth, FileEntry, FileRead, Report15 } from "./report";
 import { runChecks, type RunResult } from "./run";
-import { withDefaults } from "./settings";
+import { DEFAULT_AUDIT_FROM, withDefaults } from "./settings";
 import { readJsonFile, readSheets } from "./sheets";
 import { complianceDocs, newestByMonth, readCDoc } from "./compliance-src";
 import { emptyState, istDay, logPull, mergeMonth, noteTouched, planMerge, sweepMonth, type GuidIndex, type SyncState } from "./sync";
@@ -50,6 +50,7 @@ export const K = {
   state: (c: string) => P(c) + "books/state.json",
   deleted: (c: string) => P(c) + "books/deleted.json",
   files: (c: string) => P(c) + "files/index.json",
+  fileReads: (c: string) => P(c) + "files/read.json", // file key -> what the checks made of it the last time (report.ts FileRead)
   issues: (c: string) => P(c) + "issues.json",
   lastRun: (c: string) => P(c) + "runs/last.json",
   vouching: (c: string, from: string, to: string) => P(c) + `vouching/${from}_${to}.json`,
@@ -281,26 +282,35 @@ export interface Inputs {
   hsn: HsnRow[];
   gstr1: SaleDoc[];
   problems: string[];
+  reads: Record<string, FileRead>; // file key -> read or not, and what was found in it
 }
 
 /** Everything uploaded for the months of the period, read into what the checks use. The newest file of a kind wins. */
 export async function loadInputs(code: string, from: string, to: string): Promise<Inputs> {
   const months = new Set(monthsBetween(from, to));
   const files = (await fileIndex(code)).filter((f) => months.has(f.month));
-  const out: Inputs = { b2b: [], statements: {}, marg: [], finalSales: [], hsn: [], gstr1: [], problems: [] };
+  const out: Inputs = { b2b: [], statements: {}, marg: [], finalSales: [], hsn: [], gstr1: [], problems: [], reads: {} };
+  const at = new Date().toISOString();
+  const note = (f: FileEntry, ok: boolean, text: string) => { out.reads[f.key] = { at, ok, note: text }; };
+  const used = new Set<string>();
   const newest = (kind: string) => {
     const per = new Map<string, FileEntry>();
     for (const f of latestBy(files.filter((x) => x.kind === kind))) {
       const k = f.month + "|" + (f.bank ?? "");
       if (!per.has(k)) per.set(k, f);
+      else note(f, true, `Not used: a newer ${kind === "bank" ? "statement" : "file"} of ${f.month} (${per.get(k)!.name}) is read instead`);
     }
+    for (const f of per.values()) used.add(f.key);
     return [...per.values()];
   };
   for (const f of newest("gstr2b")) {
     try {
-      out.b2b.push(...parse2b(readJsonFile(await readFileBuf(f))));
+      const docs = parse2b(readJsonFile(await readFileBuf(f)));
+      out.b2b.push(...docs);
+      note(f, true, `Read: ${docs.length} bill(s) of suppliers`);
     } catch {
       out.problems.push(`${f.name}: not a GSTR-2B JSON file`);
+      note(f, false, "Not read: not a GSTR-2B JSON file");
     }
   }
   // months with no 2B on the Files tab: the one already kept in Compliance (no second download)
@@ -314,11 +324,12 @@ export async function loadInputs(code: string, from: string, to: string): Promis
     }
   }
   for (const f of newest("bank")) {
-    if (!f.bank) { out.problems.push(`${f.name}: choose the Tally bank ledger for this statement`); continue; }
+    if (!f.bank) { out.problems.push(`${f.name}: choose the Tally bank ledger for this statement`); note(f, false, "Not read: choose which bank this statement is for"); continue; }
     const r = await readSheets(await readFileBuf(f), f.name);
-    if (r.problem) { out.problems.push(r.problem); continue; }
+    if (r.problem) { out.problems.push(r.problem); note(f, false, `Not read: ${r.problem}`); continue; }
     const st = readStatement(r.sheets[0]?.rows ?? []);
     if (st.problem) out.problems.push(`${f.name}: ${st.problem}`);
+    note(f, !st.problem || st.lines.length > 0, st.problem ? `${st.lines.length ? `Read ${st.lines.length} line(s), but: ` : "Not read: "}${st.problem}` : `Read: ${st.lines.length} statement line(s)`);
     out.statements[f.bank] = [...(out.statements[f.bank] ?? []), ...st.lines];
   }
   const sales = async (kind: string, into: SaleDoc[]) => {
@@ -326,16 +337,19 @@ export async function loadInputs(code: string, from: string, to: string): Promis
     const covered: { from: string; to: string }[] = [];
     for (const f of newest(kind).sort((a, b) => b.at.localeCompare(a.at))) {
       const r = await readSheets(await readFileBuf(f), f.name);
-      if (r.problem) { out.problems.push(r.problem); continue; }
-      let any = false;
+      if (r.problem) { out.problems.push(r.problem); note(f, false, `Not read: ${r.problem}`); continue; }
+      let any = false, n = 0;
       for (const sh of r.sheets) {
         const x = readSalesSheet(sh.rows, sh.name, readSales); // Marg's register (.xls as Marg saves it) or any layout
         if (x.problem) continue;
         any = true;
-        into.push(...x.docs.filter((d) => !covered.some((c) => d.date >= c.from && d.date <= c.to)));
+        const fresh = x.docs.filter((d) => !covered.some((c) => d.date >= c.from && d.date <= c.to));
+        into.push(...fresh);
+        n += fresh.length;
         if (x.book?.period) covered.push(x.book.period);
       }
-      if (!any) out.problems.push(`${f.name}: no sheet with invoice no. / date and taxable value columns`);
+      if (!any) { out.problems.push(`${f.name}: no sheet with invoice no. / date and taxable value columns`); note(f, false, "Not read: no sheet with invoice no. / date and taxable value columns"); }
+      else note(f, true, n ? `Read: ${n} bill(s)` : "Read: its days are already in a newer file");
     }
   };
   await sales("marg", out.marg);
@@ -343,12 +357,20 @@ export async function loadInputs(code: string, from: string, to: string): Promis
   await sales("gstr1", out.gstr1);
   for (const f of newest("hsn")) {
     const r = await readSheets(await readFileBuf(f), f.name);
-    if (r.problem) { out.problems.push(r.problem); continue; }
+    if (r.problem) { out.problems.push(r.problem); note(f, false, `Not read: ${r.problem}`); continue; }
+    let n = 0;
     for (const sh of r.sheets) {
       const b2b = /b2b/i.test(sh.name) ? true : /b2c/i.test(sh.name) ? false : null;
       const x = readHsn(sh.rows, b2b);
-      if (!x.problem) out.hsn.push(...x.rows);
+      if (!x.problem) { out.hsn.push(...x.rows); n += x.rows.length; }
     }
+    note(f, n > 0, n ? `Read: ${n} HSN row(s)` : "Not read: no sheet with HSN, quantity and taxable value columns");
+  }
+  // kept for the visit only (voucher scans, declarations …): not read by the checks
+  for (const f of files) {
+    if (out.reads[f.key] || used.has(f.key)) continue;
+    if (f.kind === "gstr1_json") note(f, true, "Used on the GST tab: the filed GSTR-1 against the books");
+    else note(f, true, "Kept: not read by the checks (for the visit / records)");
   }
   return out;
 }
@@ -363,7 +385,14 @@ export async function latestSnapshot(code: string, before: string): Promise<Snap
 
 export interface StoredRun extends RunResult { problems: string[]; by: string }
 
-export async function runFor(code: string, s: AuditSettings, from: string, to: string, who: Actor): Promise<{ run: StoredRun; sync: { opened: number; reopened: number; closed: number } }> {
+/** The client's "Audit from" day (Client Setup): queries are kept only for vouchers / bills dated from it. */
+export const auditFrom = (s: AuditSettings | null | undefined) => s?.auditFrom || DEFAULT_AUDIT_FROM;
+
+export async function runFor(code: string, s: AuditSettings, asked: string, to: string, who: Actor): Promise<{ run: StoredRun; sync: { opened: number; reopened: number; closed: number } }> {
+  // the books before the audit start were pulled only to learn the software: they are not checked for queries
+  const since = auditFrom(s);
+  if (to < since) throw new Refused(`The internal audit starts on ${since} (Client Setup → Audit from): choose dates from then on`);
+  const from = asked < since ? since : asked;
   const books = await loadBooks(code, from, to);
   if (!books) throw new Refused("No books from Tally yet. The agent sends them after it is set up on the client's PC.");
   const inputs = await loadInputs(code, from, to);
@@ -381,7 +410,9 @@ export async function runFor(code: string, s: AuditSettings, from: string, to: s
     declarations: new Set(s.declarations.map(normName)),
     partner,
   });
+  result.findings = result.findings.filter((f) => inFocus(f, since));
   const run: StoredRun = { ...result, problems: inputs.problems, by: who.name };
+  if (Object.keys(inputs.reads).length) await update<Record<string, FileRead>>(K.fileReads(code), () => ({}), (cur) => ({ ...cur, ...inputs.reads })).catch(() => null);
   await writeJson(K.lastRun(code), run, undefined);
   // the ledger snapshot is kept by itself at an audit (the next audit compares with it): when there is none yet, or
   // the last is over a month old (Admin can still keep one for any date in Client Setup)
@@ -391,7 +422,7 @@ export async function runFor(code: string, s: AuditSettings, from: string, to: s
   const areas = [...new Set(result.ran.flatMap((r) => areaOf[r] ?? []))];
   let counts = { opened: 0, reopened: 0, closed: 0 };
   await update<Issue[]>(K.issues(code), () => [], (issues) => {
-    const r = syncFindings(issues, result.findings, { areas, from, to, skip: SEPARATE }, s.staff ? { id: s.staff.id, name: s.staff.name } : null);
+    const r = syncFindings(issues, result.findings, { areas, from, to, skip: SEPARATE, since }, s.staff ? { id: s.staff.id, name: s.staff.name } : null);
     counts = { opened: r.opened, reopened: r.reopened, closed: r.closed };
     return r.issues;
   });
@@ -409,8 +440,15 @@ export async function saveSnapshot(code: string, date: string) {
 
 // ------------------------------------------------------------------ issues
 
-export async function issuesOf(code: string) {
-  return read<Issue[]>(K.issues(code), []);
+/**
+ * The queries staff work on: only those on vouchers / bills dated from the client's "Audit from" day (points dated
+ * earlier stay stored, unseen; moving the day back in Client Setup brings them back). `all` for every point.
+ */
+export async function issuesOf(code: string, opts: { settings?: AuditSettings | null; all?: boolean } = {}) {
+  const [list, s] = await Promise.all([read<Issue[]>(K.issues(code), []), opts.all || opts.settings !== undefined ? opts.settings : settingsOf(code)]);
+  if (opts.all) return list;
+  const since = auditFrom(s);
+  return list.filter((i) => inFocus(i, since));
 }
 
 export async function actOn(code: string, ids: string[], a: Action, who: Actor) {
