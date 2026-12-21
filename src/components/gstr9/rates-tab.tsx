@@ -521,7 +521,7 @@ export function RatesTab({
         <table className="text-xs">
           <thead>
             <tr className="border-b text-muted-foreground">
-              {["", "Rate", "Taxable value", "Central tax", "State / UT tax", "Integrated tax", "Cess"].map((h) => (
+              {["", "Rate", "Taxable value", "Integrated tax", "Central tax", "State / UT tax", "Cess"].map((h) => (
                 <th key={h} className="px-2 py-1 text-right font-medium first:text-left">
                   {h}
                 </th>
@@ -534,9 +534,9 @@ export function RatesTab({
                 <td className="px-2 py-0.5 text-muted-foreground">{String.fromCharCode(65 + i)}</td>
                 <td className="px-2 py-0.5 text-right font-medium">{r.label}</td>
                 <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.taxable)}</td>
+                <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.igst)}</td>
                 <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.cgst)}</td>
                 <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.sgst)}</td>
-                <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.igst)}</td>
                 <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.cess)}</td>
               </tr>
             ))}
@@ -552,7 +552,7 @@ export function RatesTab({
                   <td className="px-2 py-0.5">{code as string}</td>
                   <td className="px-2 py-0.5 text-right">{label as string}</td>
                   <td />
-                  {(["cgst", "sgst", "igst", "cess"] as const).map((k) => (
+                  {(["igst", "cgst", "sgst", "cess"] as const).map((k) => (
                     <td key={k} className={cn("px-2 py-0.5 text-right tabular-nums", diff && Math.abs(x[k]) >= 1 && "text-red-700 dark:text-red-400")}>
                       {money(x[k])}
                     </td>

@@ -47,8 +47,8 @@ export interface PeriodInput {
 }
 
 export type RowKey =
-  | "g1_b2b" | "g1_b2c" | "g1_amend" | "g1_cn" | "g1_dn" | "g1_free" | "g1_exp" | "g1_adv" | "g1_net"
-  | "a_b2b" | "a_b2c" | "a_amend" | "a_cn" | "a_dn" | "a_free" | "a_exp" | "a_adv" | "a_net"
+  | "g1_b2b" | "g1_b2c" | "g1_amend" | "g1_amend_b2c" | "g1_cn" | "g1_dn" | "g1_free" | "g1_exp" | "g1_adv" | "g1_net"
+  | "a_b2b" | "a_b2c" | "a_amend" | "a_amend_b2c" | "a_amend_known" | "a_cn" | "a_dn" | "a_free" | "a_exp" | "a_adv" | "a_net"
   | "net_after_1a" | "g3_sales" | "diff_sales"
   | "rcm_out" | "rcm_in" | "rcm_diff"
   | "itc_in" | "itc_rev" | "itc_net" | "itc_2b" | "itc_diff"
@@ -179,6 +179,9 @@ function salesRowsOf(prefix: "g1" | "a", rows: SalesRows | null): Partial<Record
     [`${prefix}_b2b`]: rows.b2b,
     [`${prefix}_b2c`]: rows.b2c,
     [`${prefix}_amend`]: rows.amendments,
+    ...(rows.amendB2c && { [`${prefix}_amend_b2c`]: rows.amendB2c }),
+    // GSTR-1A amendments whose B2C part is known (the PDF read with it)
+    ...(prefix === "a" && rows.amendB2c && { a_amend_known: rows.amendments }),
     [`${prefix}_cn`]: rows.creditNotes,
     [`${prefix}_dn`]: rows.debitNotes,
     [`${prefix}_free`]: rows.taxFree,
@@ -194,6 +197,9 @@ function addRows(a: SalesRows | null, b: SalesRows): SalesRows {
     b2b: addHeads(a.b2b, b.b2b),
     b2c: addHeads(a.b2c, b.b2c),
     amendments: addHeads(a.amendments, b.amendments),
+    // Known only where every file read has it: else the amendments not split
+    // would count as B2B
+    ...(a.amendB2c && b.amendB2c ? { amendB2c: addHeads(a.amendB2c, b.amendB2c) } : {}),
     creditNotes: addHeads(a.creditNotes, b.creditNotes),
     debitNotes: addHeads(a.debitNotes, b.debitNotes),
     taxFree: addHeads(a.taxFree, b.taxFree),

@@ -133,7 +133,7 @@ export function autoBookAdds(state: WorkingState, detail: JobDetail | null, peri
   return out.sort((a, b) => a.key.localeCompare(b.key));
 }
 
-export const COLS = ["taxable", "central", "state", "integrated", "cess", "payable", "cash", "itc", "itcCentral", "itcState", "itcIntegrated", "itcCess", "paid", "interest", "penalty", "fee"] as const;
+export const COLS = ["taxable", "integrated", "central", "state", "cess", "payable", "cash", "itc", "itcIntegrated", "itcCentral", "itcState", "itcCess", "paid", "interest", "penalty", "fee"] as const;
 export type Col = (typeof COLS)[number];
 export type Values = Partial<Record<Col, number>>;
 
@@ -416,16 +416,16 @@ export function readState(raw: unknown): WorkingState {
 
 export const COL_LABELS: Record<Col, string> = {
   taxable: "Taxable value",
+  integrated: "Integrated tax",
   central: "Central tax",
   state: "State / UT tax",
-  integrated: "Integrated tax",
   cess: "Cess",
   payable: "Tax payable",
   cash: "Paid in cash",
   itc: "Paid through ITC",
+  itcIntegrated: "ITC used: Integrated tax",
   itcCentral: "ITC used: Central tax",
   itcState: "ITC used: State / UT tax",
-  itcIntegrated: "ITC used: Integrated tax",
   itcCess: "ITC used: Cess",
   paid: "Paid",
   interest: "Interest",
@@ -433,17 +433,18 @@ export const COL_LABELS: Record<Col, string> = {
   fee: "Late fee / others",
 };
 
-const TV: Col[] = ["taxable", "central", "state", "integrated", "cess"];
-const TAX: Col[] = ["central", "state", "integrated", "cess"];
+// Tax heads always in this order: IGST, CGST, SGST, cess
+const TV: Col[] = ["taxable", "integrated", "central", "state", "cess"];
+const TAX: Col[] = ["integrated", "central", "state", "cess"];
 // Table 9: paid through ITC by the credit used, as on the portal
-const PAY: Col[] = ["payable", "cash", "itcCentral", "itcState", "itcIntegrated", "itcCess"];
+const PAY: Col[] = ["payable", "cash", "itcIntegrated", "itcCentral", "itcState", "itcCess"];
 const PAY_CASH: Col[] = ["payable", "cash"];
 const PAID: Col[] = ["payable", "paid"];
-const DEMAND: Col[] = ["central", "state", "integrated", "cess", "interest", "penalty", "fee"];
+const DEMAND: Col[] = ["integrated", "central", "state", "cess", "interest", "penalty", "fee"];
 
 // Heads (the readers' shape) in the portal's columns
 export const toValues = (h: Heads | null | undefined, withTaxable = true): Values =>
-  h ? { ...(withTaxable && { taxable: h.taxable }), central: h.cgst, state: h.sgst, integrated: h.igst, cess: h.cess } : {};
+  h ? { ...(withTaxable && { taxable: h.taxable }), integrated: h.igst, central: h.cgst, state: h.sgst, cess: h.cess } : {};
 
 const v = (values: Values, col: Col) => values[col] ?? 0;
 const combine = (sign: number[], list: Values[], cols: Col[]): Values => {
@@ -545,7 +546,8 @@ export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearRetur
     amendments: periods.map((p) => ({
       start: p.start,
       months: p.months,
-      pdf: addHeads(p.rows.g1_amend, p.rows.a_amend),
+      // GSTR-1's own: the portal nets GSTR-1A's amendments into 4A / 4B
+      pdf: addHeads(p.rows.g1_amend),
       pdfMonths: p.files.filter((f) => f.kind === "GSTR1_PDF" && f.state === "ok").map((f) => f.month),
     })),
   };
@@ -685,13 +687,14 @@ export function amendSplit(y: YearReturns, detail: JobDetail | null): AmendSplit
   const list = y.amendments ?? [];
   if (!list.length) {
     // A year read before the periods' amendments were kept: as before
-    out.thisYear = addHeads(y.rows.g1_amend, y.rows.a_amend);
+    out.thisYear = addHeads(y.rows.g1_amend);
     return out;
   }
   const fy = Number(list[0].start.slice(0, 4));
   const all = detail?.gstr1.amendments;
   for (const p of list) {
-    const lines = (all ?? []).filter((l) => p.months.includes(l.filed));
+    // GSTR-1A's amended documents are in 4A / 4B (oneAAmend), not here
+    const lines = (all ?? []).filter((l) => p.months.includes(l.filed) && !l.oneA);
     const hasPdf = !isNil(p.pdf, 0.01);
     if (!detail || !all) {
       // Not read invoice by invoice (or read before amendments were kept)
@@ -728,6 +731,16 @@ export function amendSplit(y: YearReturns, detail: JobDetail | null): AmendSplit
     }
   }
   return out;
+}
+
+// GSTR-1A's amendments, which the portal nets into 4A (B2C: the PDF's 9A to
+// unregistered persons and 10) and 4B (the rest), not 4K / 4L. A 1A PDF read
+// before the B2C part was kept counts as B2B until it is read again
+export function oneAAmend(y: YearReturns): { b2c: Heads; b2b: Heads; unsplit: Heads } {
+  const all = y.rows.a_amend ?? { ...ZERO };
+  const b2c = y.rows.a_amend_b2c ?? { ...ZERO };
+  const unsplit = subHeads(all, y.rows.a_amend_known ?? ZERO);
+  return { b2c, b2b: subHeads(all, b2c), unsplit };
 }
 
 // 2B figures for the year, whatever the periods' completeness (8A)
@@ -797,8 +810,8 @@ export const GSTR9_TABLES: Table9[] = [
     no: "4",
     title: "Details of advances, inward and outward supplies on which tax is payable",
     rows: [
-      { code: "4A", label: "Supplies made to un-registered persons (B2C)", cols: TV, kind: "auto", calc: (c) => toValues(addHeads(c.y.rows.g1_b2c, c.y.rows.a_b2c)), hint: "GSTR-1 and 1A B2C (tables 5, 7)" },
-      { code: "4B", label: "Supplies made to registered persons (B2B)", cols: TV, kind: "auto", calc: (c) => toValues(addHeads(c.y.rows.g1_b2b, c.y.rows.a_b2b)), hint: "GSTR-1 and 1A B2B (tables 4A, 4C)" },
+      { code: "4A", label: "Supplies made to un-registered persons (B2C)", cols: TV, kind: "auto", calc: (c) => toValues(addHeads(c.y.rows.g1_b2c, c.y.rows.a_b2c, oneAAmend(c.y).b2c)), hint: "GSTR-1 and 1A B2C (tables 5, 7), with GSTR-1A's B2C amendments net (tables 9A to unregistered persons, 10), as the portal does" },
+      { code: "4B", label: "Supplies made to registered persons (B2B)", cols: TV, kind: "auto", calc: (c) => toValues(addHeads(c.y.rows.g1_b2b, c.y.rows.a_b2b, oneAAmend(c.y).b2b)), hint: "GSTR-1 and 1A B2B (tables 4A, 4C), with GSTR-1A's other amendments net (tables 9A, 9C), as the portal does" },
       { code: "4C", label: "Zero rated supply (Export) on payment of tax (except supplies to SEZs)", cols: TV, kind: "auto", calc: (c) => toValues(exportsTaxed(c.y)), hint: "GSTR-1 exports, SEZ and deemed exports with tax are shown here together: move SEZ and deemed exports to 4D / 4E" },
       { code: "4D", label: "Supply to SEZs on payment of tax", cols: TV, kind: "typed" },
       { code: "4E", label: "Deemed Exports", cols: TV, kind: "typed" },
@@ -814,7 +827,7 @@ export const GSTR9_TABLES: Table9[] = [
         cols: TV,
         kind: "auto",
         calc: (c) => toValues(positivePart(amendSplit(c.y, c.detail).thisYear)),
-        hint: "Amendments of this year's documents, net by head (GSTR-1 / 1A PDFs, split by the JSONs). Earlier years' invoices amended this year are kept out: they go to that year's GSTR-9 tables 10 / 11",
+        hint: "Amendments made through GSTR-1 to this year's documents, net by head (GSTR-1 PDFs, split by the JSONs). GSTR-1A's amendments are netted in 4A / 4B, as the portal does. Earlier years' invoices amended this year are kept out: they go to that year's GSTR-9 tables 10 / 11",
       },
       { code: "4L", label: "Supplies / tax reduced through Amendments (-)", cols: TV, kind: "auto", calc: (c) => toValues(negativePart(amendSplit(c.y, c.detail).thisYear)) },
       { code: "4M", label: "Sub-total (I to L above)", cols: TV, kind: "formula", calc: (c) => combine([-1, 1, 1, -1], [c.get("4I"), c.get("4J"), c.get("4K"), c.get("4L")], TV) },
@@ -1112,6 +1125,8 @@ export function gstr9Checks(
       if (d.gstr1.later.length) checks.push({ level: "warn", text: `${d.gstr1.later.length} document(s) in this year's GSTR-1 are dated after the year: check their dates` });
     }
     checks.push(...amendChecks(amendSplit(y, d), label));
+    const unsplit1a = oneAAmend(y).unsplit;
+    if (!isNil(unsplit1a, 1)) checks.push({ level: "warn", text: `GSTR-1A amendments of ${rupees(unsplit1a.taxable)} are counted in 4B: the GSTR-1A PDFs were read before B2C amendments were kept apart. Press "Read everything again" so B2C amendments go to 4A` });
     if (d && more.state) {
       const a = oneAWorking(y, d, more.state);
       if (a.readAgain) checks.push({ level: "warn", text: 'GSTR-1A zip is not compared with its PDF yet: press "Read everything again"' });
@@ -1227,7 +1242,7 @@ export function gstr9Checks(
   const typedRules = ["7A", "7A1", "7A2", "7B", "7C", "7D", "7E", "7F", "7G"].some((x) => Math.abs(taxOf(g(x))) >= 1);
   if (Math.abs(taxOf(reversed)) >= 1 && !typedRules) checks.push({ level: "warn", text: `GSTR-3B 4B reversals of ${rupees(taxOf(reversed))} are all in 7H1: split them by rule` });
   if (y.missingPaid.length) checks.push({ level: "warn", text: `GSTR-3B 6.1 (tax paid) not read for ${y.missingPaid.map(label).join(", ")}: table 9 is short. Press "Read everything again"; if it stays, the PDF has no 6.1 the app can read: type table 9` });
-  for (const head of ["CGST", "SGST", "IGST", "CESS"] as const) {
+  for (const head of ["IGST", "CGST", "SGST", "CESS"] as const) {
     const row = g(`9-${head}`);
     const gap = round2(v(row, "payable") - v(row, "cash") - itcUsed(row));
     if (!y.missingPaid.length && Math.abs(gap) >= 1) {
@@ -1600,7 +1615,7 @@ const headsOf = (x: Values | null | undefined): Heads => ({ taxable: v(x ?? {}, 
 const HEAD_COL: Record<keyof Heads, Col> = { taxable: "taxable", igst: "integrated", cgst: "central", sgst: "state", cess: "cess" };
 const TABLE9: Record<Exclude<keyof Heads, "taxable">, string> = { igst: "9-IGST", cgst: "9-CGST", sgst: "9-SGST", cess: "9-CESS" };
 const TABLE14: Record<Exclude<keyof Heads, "taxable">, string> = { igst: "14A", cgst: "14B", sgst: "14C", cess: "14D" };
-const ITC_USED: Col[] = ["itcCentral", "itcState", "itcIntegrated", "itcCess"];
+const ITC_USED: Col[] = ["itcIntegrated", "itcCentral", "itcState", "itcCess"];
 
 // The summary and the figures it is made of
 export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, books: BooksYear, state: WorkingState, detail: JobDetail | null = null): { sections: BaseSection[]; sources: BaseSource[] } {
