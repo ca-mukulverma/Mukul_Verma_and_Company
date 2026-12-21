@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiError } from "@/components/compliance/types";
-import { GSTR9_STATUSES, R9C_LABELS, R9C_LIMIT, R9C_MODES, STATUS_LABELS, croreText, files9c, needs9cByLaw, type R9cMode } from "@/lib/gstr9";
+import { GSTR9_STATUSES, R9C_LABELS, R9C_LIMIT, R9C_MODES, STATUS_LABELS, croreText, files9c, needs9cByLaw, quarterLabel, yearQuarters, type R9cMode } from "@/lib/gstr9";
 import type { Gstr9JobDetail } from "@/lib/gstr9-server";
 import { AmountInput } from "./cells";
 import { PartyForm, partyPayload, type PartyFields } from "./party-form";
@@ -182,6 +182,8 @@ export function DetailsTab({
         </div>
       </section>
 
+      <FilingFrequency job={job} busy={busy === "quarters"} onSave={(filingQuarters) => patch({ filingQuarters }, "quarters")} />
+
       <section className="space-y-3 rounded-md border p-3">
         <h3 className="text-sm font-semibold">Filing</h3>
         <p className="text-xs text-muted-foreground">
@@ -284,5 +286,59 @@ export function DetailsTab({
         </ul>
       </section>
     </div>
+  );
+}
+
+// Monthly or quarterly (QRMP), period by period. Usually read from the
+// returns; set by hand for a party that was a quarterly filer for some or all
+// of the year and is monthly now, so its months aren't shown as missing
+// GSTR-1s and 3Bs.
+function FilingFrequency({ job, busy, onSave }: { job: Gstr9JobDetail; busy: boolean; onSave: (quarters: string[] | null) => void }) {
+  const quarters = yearQuarters(job.financialYear);
+  const set = job.filingQuarters;
+  // What the working uses now: a quarter is quarterly when its period is
+  const inUse = quarters.filter((q) => job.periods.some((p) => p.start === q && p.quarterly));
+  const toggle = (q: string, on: boolean) => {
+    const now = set ?? inUse;
+    onSave(quarters.filter((x) => (x === q ? on : now.includes(x))));
+  };
+  return (
+    <section className="space-y-3 rounded-md border p-3">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">Return filing: monthly or quarterly</h3>
+        {busy && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+      </div>
+      <Select value={set ? "hand" : "auto"} disabled={busy} onValueChange={(v) => onSave(v === "auto" ? null : inUse)}>
+        <SelectTrigger>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="auto">From the returns (automatic)</SelectItem>
+          <SelectItem value="hand">Set by hand: choose the quarters filed quarterly</SelectItem>
+        </SelectContent>
+      </Select>
+      {set ? (
+        <>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {quarters.map((q) => (
+              <label key={q} className="flex items-center gap-2 text-sm">
+                <Checkbox checked={set.includes(q)} disabled={busy} onCheckedChange={(v) => toggle(q, !!v)} />
+                {quarterLabel(q)}: quarterly (QRMP)
+              </label>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {set.length
+              ? `Quarterly: ${set.map(quarterLabel).join(", ")}. Every other month is monthly. In a quarter, GSTR-3B (and 2B) is for the quarter, GSTR-1 is in its last month, and the first two months' IFF is optional.`
+              : "Monthly all year: no quarter is taken as quarterly, whatever the returns say."}
+          </p>
+        </>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {inUse.length ? `Now quarterly: ${inUse.map(quarterLabel).join(", ")}; monthly otherwise.` : "Now monthly all year."} Taken from {job.regular ? "the client's GST work in Compliance" : "the uploaded GSTR-3Bs (a quarterly 3B makes its quarter quarterly)"}. If the party was a quarterly (QRMP) filer this year and is monthly now, and months are shown missing,
+          set it by hand.
+        </p>
+      )}
+    </section>
   );
 }

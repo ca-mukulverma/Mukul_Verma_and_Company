@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { badRequest, dateString, forbidden, notFound, parseBody, requireComplianceAccess } from "@/lib/compliance-api";
-import { GSTR9_STATUSES, R9C_MODES, R9C_LABELS, STATUS_LABELS, settle9cMode, rupeeText } from "@/lib/gstr9";
+import { Prisma } from "@prisma/client";
+import { GSTR9_STATUSES, R9C_MODES, R9C_LABELS, STATUS_LABELS, quarterLabel, settle9cMode, rupeeText, yearQuarters } from "@/lib/gstr9";
 import { billIfFiled, loadJob, logGstr9 } from "@/lib/gstr9-server";
 import { r2Configured, deleteObject } from "@/lib/r2";
 
@@ -38,6 +39,8 @@ const patchSchema = z.object({
   gstr9FiledOn: dateString.nullable().optional(),
   gstr9cArn: arn.nullable().optional(),
   gstr9cFiledOn: dateString.nullable().optional(),
+  // Quarters filed quarterly, set by hand (their first months); null: from the returns
+  filingQuarters: z.array(z.string().regex(/^20\d{2}-(01|04|07|10)$/)).max(4).nullable().optional(),
 });
 
 const dateOf = (s: string | null | undefined) => (s == null ? s : new Date(`${s}T00:00:00Z`));
@@ -52,7 +55,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   const d = body.data;
   const job = await prisma.gstr9Job.findUnique({
     where: { id },
-    select: { id: true, status: true, panTurnover: true, gstr9cMode: true, gstr9Arn: true, gstr9cArn: true, billId: true },
+    select: { id: true, financialYear: true, status: true, panTurnover: true, gstr9cMode: true, gstr9Arn: true, gstr9cArn: true, billId: true },
   });
   if (!job) return notFound("GSTR-9 not found");
   if (job.billId && (d.gstr9Arn !== undefined || d.gstr9cArn !== undefined || d.gstr9cMode !== undefined)) {
@@ -62,6 +65,9 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   if ((d.gstr9Arn && !d.gstr9FiledOn) || (d.gstr9cArn && !d.gstr9cFiledOn)) {
     return badRequest("Enter the date of filing with the ARN");
   }
+
+  const quarters = d.filingQuarters ? yearQuarters(job.financialYear).filter((q) => d.filingQuarters!.includes(q)) : d.filingQuarters;
+  if (d.filingQuarters && quarters!.length !== new Set(d.filingQuarters).size) return badRequest("Choose quarters of this GSTR-9's year");
 
   const panTurnover = d.panTurnover !== undefined ? d.panTurnover : job.panTurnover == null ? null : Number(job.panTurnover);
   const mode = settle9cMode(d.gstr9cMode ?? job.gstr9cMode, panTurnover);
@@ -73,6 +79,9 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   if (d.status && d.status !== job.status) notes.push(`Status: ${STATUS_LABELS[d.status]}`);
   if (d.panTurnover !== undefined) notes.push(`Aggregate turnover ${rupeeText(d.panTurnover)}`);
   if (mode !== job.gstr9cMode) notes.push(R9C_LABELS[mode]);
+  if (quarters !== undefined) {
+    notes.push(quarters === null ? "Filing frequency: from the returns" : quarters.length ? `Quarterly (QRMP): ${quarters.map(quarterLabel).join(", ")}; monthly otherwise` : "Filing frequency: monthly all year");
+  }
   if (d.gstr9Arn !== undefined && d.gstr9Arn !== job.gstr9Arn) notes.push(d.gstr9Arn ? `GSTR-9 filed: ${d.gstr9Arn}` : "GSTR-9 ARN removed");
   if (d.gstr9cArn !== undefined && d.gstr9cArn !== job.gstr9cArn) notes.push(d.gstr9cArn ? `GSTR-9C filed: ${d.gstr9cArn}` : "GSTR-9C ARN removed");
 
@@ -83,6 +92,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       ...(d.assignedToId !== undefined && { assignedToId: d.assignedToId }),
       ...(d.panTurnover !== undefined && { panTurnover: d.panTurnover }),
       ...(d.prevYearAato !== undefined && { prevYearAato: d.prevYearAato }),
+      ...(quarters !== undefined && { filingQuarters: quarters === null ? Prisma.DbNull : quarters }),
       gstr9cMode: mode,
       ...(d.remarks !== undefined && { remarks: d.remarks || null }),
       ...(d.removePassword !== undefined && { removePassword: d.removePassword }),

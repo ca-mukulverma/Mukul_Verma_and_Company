@@ -96,6 +96,27 @@ export function billDescription(fy: number, with9c: boolean) {
   return `Preparation and filing of GSTR-9${with9c ? " and GSTR-9C" : ""} for FY ${fyLabel(fy)}`;
 }
 
+// ── Filing frequency set by hand ──
+
+// The year's quarters by their first month: FY 2025 → 2025-04, 2025-07,
+// 2025-10, 2026-01
+export const yearQuarters = (fy: number) => [`${fy}-04`, `${fy}-07`, `${fy}-10`, `${fy + 1}-01`];
+
+const SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// "2025-04" → "Apr – Jun 2025"
+export function quarterLabel(start: string) {
+  const [y, m] = start.split("-").map(Number);
+  return `${SHORT[m - 1]} – ${SHORT[m + 1]} ${y}`;
+}
+
+// The quarters filed quarterly, as kept on the job (a list of the year's
+// quarter starts); null: not set, the frequency comes from the returns
+export function readFilingQuarters(value: unknown, fy: number): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const year = yearQuarters(fy);
+  return year.filter((q) => value.includes(q));
+}
+
 // ── Files kept on a job ──
 
 // Monthly return files: the ones the GST portal extension fetches, and

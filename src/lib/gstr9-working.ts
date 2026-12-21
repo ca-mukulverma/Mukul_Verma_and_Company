@@ -20,12 +20,15 @@ function addMonth(month: string, n: number) {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
 }
 
-export function buildPartyPeriods(docs: DocRead[], first: string, last: string): PeriodResult[] {
+// quarters: the quarters filed quarterly, set by hand on the job (null: from
+// the returns)
+export function buildPartyPeriods(docs: DocRead[], first: string, last: string, quarters: string[] | null = null): PeriodResult[] {
   const periods: PeriodResult[] = [];
   for (let m = first; m <= last; ) {
     const quarterStart = ["04", "07", "10", "01"].includes(m.slice(5, 7));
     const end = addMonth(m, 2);
-    const quarterly = quarterStart && end <= last && docs.some((d) => d.read.form === "GSTR3B" && d.read.quarterly && d.read.month === end);
+    const quarterly =
+      quarterStart && end <= last && (quarters ? quarters.includes(m) : docs.some((d) => d.read.form === "GSTR3B" && d.read.quarterly && d.read.month === end));
     const months = quarterly ? [m, addMonth(m, 1), end] : [m];
     periods.push(buildPeriod({ start: m, months, quarterly, docs: docs.filter((d) => months.includes(d.read.month)), gstr1: null, gstr3b: null }));
     m = addMonth(m, months.length);
