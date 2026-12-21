@@ -48,7 +48,8 @@ HEAD_WORDS = [
     ("Courier & Postage", r"COURIER|POSTAGE|SPEED ?POST|DTDC|BLUE ?DART|POST OFFICE"),
     ("Petrol & Diesel", r"PETROL|DIESEL|\bFUEL\b|\bCNG\b|PUMP"),
     ("Ambulance Expenses", r"AMBULANCE"),
-    ("Tea & Refreshment", r"\bTEA\b|COFFEE|REFRESH|WATER|SNACK|NASHTA|MILK|BISCUIT"),
+    ("Water Expenses", r"\bWATER\b|\bJAR\b|SARVAJAL|BISLERI"),
+    ("Tea & Refreshment", r"\bTEA\b|COFFEE|REFRESH|SNACK|NASHTA|MILK|BISCUIT"),
     ("Conveyance", r"\bAUTO\b|CONVEYANCE|TRAVEL|\bFARE\b|TAXI|RAPIDO|\bOLA\b|UBER|BUS\b|TRAIN"),
     ("Electricity", r"ELECTRICITY|MPEB|MPMKVVCL|BIJLI|LIGHT BILL"),
     ("Telephone & Internet", r"MOBILE|RECHARGE|INTERNET|BROADBAND|\bPHONE\b|JIO|AIRTEL|\bBSNL\b|WIFI"),
@@ -165,7 +166,14 @@ class ExpensesModule(EntryModule):
         narr = f"Vch {vno or '-'} dt {d:%d-%m-%Y}: {desc}" if d else desc
         dr_head = "CONSUMABLES" if consumable else exp_head
         vs = []
-        if mode == "CASH" and not party:
+        party_led = self.resolve(f"PARTY:{party}", self._map(), MS.get(self.s)["ledgers"])[0] if party else ""
+        if mode == "CASH" and party and not party_led:
+            # paid in cash to someone with no ledger (e.g. an ambulance driver): a plain cash expense, as in the books
+            vs.append(self.voucher("Payment", day, narr if party.upper() in narr.upper() else f"{narr} ({party})",
+                                   [{"head": dr_head, "side": "Dr", "amount": amt},
+                                    {"head": "CASH", "side": "Cr", "amount": amt}], vno))
+            notes.append(f"{party} has no ledger: booked as a cash expense")
+        elif mode == "CASH" and not party:
             vs.append(self.voucher("Payment", day, narr, [{"head": dr_head, "side": "Dr", "amount": amt},
                                                           {"head": "CASH", "side": "Cr", "amount": amt}], vno))
         elif party:

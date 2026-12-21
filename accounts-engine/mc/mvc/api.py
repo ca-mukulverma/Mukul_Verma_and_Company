@@ -379,7 +379,8 @@ def ledger_map(s) -> list[dict]:
     out = []
     for h in heads:
         led, sure = probe.resolve(h, m, leds)
-        out.append({"head": h, "label": label(h), "ledger": led, "sure": sure, "set": h in m})
+        out.append({"head": h, "label": label(h), "ledger": led, "sure": sure, "set": h in m,
+                    "how": (m[h].get("how") or "chosen") if h in m else ("guessed" if led else "not set")})
     return out
 
 
@@ -395,14 +396,61 @@ def ledger_map_set(s, head: str, ledger: str = "") -> None:
 
 
 def set_vch_type(s, kind: str, vch_type: str) -> None:
-    if kind not in ("sales_cash", "sales_upi", "sales_credit") or vch_type not in ("Receipt", "Journal"):
+    if kind not in ("sales_cash", "sales_upi", "sales_credit") or vch_type not in ("Receipt", "Journal", "Sales"):
         raise ValueError("unknown voucher type setting")
     s.db.set(f"vchtype:{s.code}:{kind}", vch_type)
+    s.db.set(f"vchtype_set:{s.code}:{kind}", True)          # chosen by staff: learning does not change it
 
 
 def vch_types(s) -> dict:
     return {k: s.db.get(f"vchtype:{s.code}:{k}") or d for k, d in
-            (("sales_cash", "Receipt"), ("sales_upi", "Journal"), ("sales_credit", "Journal"))}
+            (("sales_cash", "Receipt"), ("sales_upi", "Receipt"), ("sales_credit", "Sales"))}
+
+
+def learn_from_tally(s, years: int = 1, progress=None) -> dict:
+    """Read this company's books from the start of last year (Work from − 1 year) up to today and learn the ledgers
+    and voucher types the client uses (core/learn.py). A ledger staff already chose is never changed."""
+    import datetime as _dt
+    from .core.learn import learn
+    start = s.db.get(f"books_from:{s.code}") or f"{_dt.date.today().year - 1}-04-01"
+    d1 = _dt.date.fromisoformat(start).replace(year=_dt.date.fromisoformat(start).year - years)
+    MS.refresh(s)
+    vs = s.tally().vouchers(d1, _dt.date.today(), progress)
+    names = set(MS.names(s))
+    r = learn(vs, start)
+    probe = next(module(s, k) for k in s.pack.registry if isinstance(module(s, k), EntryModule))
+    m = probe._map()
+    applied, kept = [], []
+    for head, led in r["map"].items():
+        if led not in names:
+            continue
+        if head in m and m[head].get("how") != "learnt":
+            kept.append(head)
+            continue
+        m[head] = {"ledger": led, "sure": True, "how": "learnt"}
+        applied.append(f"{label(head)} → {led}")
+    s.db.set(f"ledgermap:{s.code}", m)
+    for k, v in r["vch_types"].items():
+        if v in ("Receipt", "Journal", "Sales") and not s.db.get(f"vchtype_set:{s.code}:{k}"):
+            s.db.set(f"vchtype:{s.code}:{k}", v)
+    s.db.set(f"learnt:{s.code}", {"staff": [l for l in r["staff"] if l in names],
+                                  "tds_parties": {k: [l for l in v if l in names] for k, v in r["tds_parties"].items()},
+                                  "notes": r["notes"], "at": _dt.datetime.now().isoformat(timespec="seconds"),
+                                  "recent": {k: v for k, v in r["recent"].items() if k in names},
+                                  "uses": {k: v for k, v in r["uses"].items() if k in names},
+                                  "from": d1.isoformat(), "vouchers": len(vs)})
+    for k, c in s.pack.registry.items():
+        if issubclass(c, EntryModule):
+            module(s, k).reassess()
+    msg = (f"Read {len(vs)} vouchers from {d1:%d-%b-%Y}.\n" + "\n".join(r["notes"]) +
+           (f"\n\nLedger map: {len(applied)} set from the books" + (f", {len(kept)} kept as staff chose them"
+                                                                       if kept else "") + "."))
+    s.db.log(s.code, "settings", "Learnt from Tally", msg)
+    return {"message": msg, "applied": applied, "kept": kept}
+
+
+def learnt_info(s) -> dict:
+    return s.db.get(f"learnt:{s.code}") or {}
 
 
 # ------------------------------------------------------------------ Reports & Send: visit list and questions

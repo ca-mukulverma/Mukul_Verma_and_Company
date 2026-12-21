@@ -302,3 +302,43 @@ brings in only this year's instalments. FY 2025-26 in Tally is still read to lea
 
 Tests: `advitiya_engine_test.py` now has 16 tests (the four client layouts added). `advitiya-engine.test.mjs` has 5
 (a PDF schedule read inside Pyodide). Both windows still work end to end.
+
+### 6.2 Learnt from the client's Tally (Day Book FY 2025-26 → 2026-27, 21-Dec-2026)
+
+MVC sent the Day Book (XML, 3,873 vouchers, 200 ledgers). The company is called
+**"ADVITIYA IMAGING AND MEDICAL SYSTEMS P Ltd 2024-2025 - (from 1-Apr-25)"**. The pack now uses that name. The
+"- (from 1-Apr-25)" part is matched by itself, and every request names the company exactly as Tally has it loaded.
+
+**Settings → Learn from Tally** reads the company's vouchers from a year before *Work from* up to today
+(`core/learn.py`). It sets the ledger map ("learnt from Tally") and the sales voucher types; a ledger staff chose
+themselves is kept. On the real books it learns:
+
+| Part | Client's way |
+|---|---|
+| Cash sales | Receipt, one a day: Cash Dr / RECEIPT-MRI/CT/USG/OTHERS-CASH Cr |
+| UPI sales | Receipt: UPI/PHONE PAY Dr / the same sales ledger Cr |
+| Madhuban credit | **Sales** voucher, **one a bill**: Madhuban Hospital Dr / RECEIPT-MRI/CT/USG/OTHERS-CREDIT Cr (the desk now does the same; new head "Credit sales") |
+| UPI charges | PHONE PAY CHARGES/COMMISSION Dr / UPI/PHONE PAY Cr |
+| Salary | Journal at month end: Salary to Staff Dr / each person's own ledger Cr. There are no EPF ledgers in FY 2025-26. |
+| Staff advance | Paid during the month to the person's own ledger. So the salary journal credits the person payable + advance recovered (no separate advance ledger). |
+| Loan interest | Journal: Interest-Bajaj Dr / Bajaj Finance-476413828 Cr. All of FY 2026-27 is already entered, so the desk shows all 9 instalments grey. |
+| TDS | TDS Payable-94 A / TDS Payable-94 J / TDS-Payable-94 I / Tds-Payable-94C. On Bajaj interest the party is **Bajaj Finance-TDS Receivable**. |
+| Expenses | AMBULANCE EXPENSES, CONSUMABLE, Printing and Stationery Exp, Repair and Maintanance Exp, Diesel Petrol Exp (this year), COURIER EXPENSES, Tea Exp., Water Expenses, Sanitation and Cleaning, TELEPHONE EXP. … When more than one ledger fits, the desk takes the one used most this year. |
+
+**Names in the sheets vs ledgers.** Staff ("MR SOURABH NINAVE" → Saurabh Ninave, "MRS VINEETA CHANDALIYA" → Vineeta
+Bai Chandaliya) and TDS parties ("PRADEEP AGRAWAL" → Pradeep Kumar Agrawal-Rent Payable) are matched within the
+ledgers the books use for them. Titles, "-Salary" tails and small spelling slips are allowed. A person with no ledger
+is **asked about, never guessed**. September has six new staff without a ledger: create them in Tally, or choose. A
+party is never matched to an expense or income ledger. A cash voucher whose party has no ledger (e.g. an ambulance
+driver) is a plain cash expense, as in the books.
+
+**Where the books really stand (from this Day Book):** sales up to 31-May-2026, bank up to 31-Jul-2026, expenses
+to June, TDS journals to June, no salary journal in FY 2026-27, Bajaj interest for the whole year. This is behind the
+status sheet of 21-Dec-2026, which says sales to September and bank to October. It must be confirmed which Tally copy
+is current before posting.
+
+Dry run (not committed; client data stays out of the repository): a fake Tally loaded with the real Day Book, then
+Learn from Tally, then the September files. Result: all 30 sales days green on the client's own ledgers, Bajaj
+interest grey, TDS on the right party and section ledgers (amber only for blank PANs), salary asking only for the
+six new staff and the EPF ledgers. Tests: `advitiya_engine_test.py` 18 (the learner on made-up vouchers in the
+client's style, and Learn from Tally through the desk).

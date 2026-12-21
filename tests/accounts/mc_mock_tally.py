@@ -73,7 +73,7 @@ def fresh_companies():
 
 def advitiya():
     """Advitiya Imaging desk tests (tests/accounts/advitiya_engine_test.py): made-up ledgers and history only."""
-    return {"ADVITIYA IMAGING & MEDICAL SYSTEMS PRIVATE LIMITED": _company(
+    return {"ADVITIYA IMAGING AND MEDICAL SYSTEMS P Ltd 2024-2025 - (from 1-Apr-25)": _company(
         "",
         [("ALPHA BANK", "99998888777766", "ABCD0009999")],
         [("ALPHA BANK", "Bank Accounts", -100000.0, False), ("Cash", "Cash-in-Hand", -5000.0, False),
@@ -94,7 +94,17 @@ def advitiya():
          ("20261005", "Journal", "1", "Bajaj interest Oct", [("Interest on Bajaj Finance Loan", -2500.0),
                                                               ("Bajaj Finance Loan", 2500.0)]),
          ("20261005", "Payment", "1", "ACH BAJAJ FINANCE EMI", [("Bajaj Finance Loan", -10000.0), ("ALPHA BANK", 10000.0)]),
-         ("20261012", "Receipt", "2", "PAYTM SETTLEMENT", [("ALPHA BANK", -4900.0), ("UPI A/c", 4900.0)])])}
+         ("20261012", "Receipt", "2", "PAYTM SETTLEMENT", [("ALPHA BANK", -4900.0), ("UPI A/c", 4900.0)]),
+         # last year, in the client's own way (made-up amounts): learnt by 'Learn from Tally'
+         ("20250405", "Receipt", "3", "", [("Cash", -60000.0), ("Sales - Diagnostic", 60000.0)]),
+         ("20250405", "Receipt", "4", "", [("UPI A/c", -40000.0), ("Sales - Diagnostic", 40000.0)]),
+         ("20250406", "Receipt", "5", "", [("UPI A/c", -30000.0), ("Sales - Diagnostic", 30000.0)]),
+         ("20250406", "Journal", "2", "", [("UPI Charges", -51.66), ("UPI A/c", 51.66)]),
+         ("20250410", "Sales", "1", "", [("Madhuban Hospital", -5000.0), ("Sales - Diagnostic", 5000.0)]),
+         ("20250430", "Journal", "3", "being salary booked for april month",
+          [("Salary", -23000.0), ("Ramesh Kumar", 13200.0), ("Salary Payable", 9800.0)]),
+         ("20250430", "Journal", "4", "being tds booked for consultancy service",
+          [("Dr. Anil Sharma", -5000.0), ("TDS Payable 194J", 5000.0)])])}
 
 
 class State:

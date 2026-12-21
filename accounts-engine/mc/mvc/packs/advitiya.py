@@ -18,7 +18,9 @@ PACK = ClientPack(
     app_name="Advitiya Imaging Desk",
     data_dir_name="AdvitiyaDesk",
     companies=(
-        CompanySpec("AIM", "ADVITIYA IMAGING & MEDICAL SYSTEMS PRIVATE LIMITED", "Advitiya Imaging", "#0F6E78",
+        # the company's name in the client's Tally (the export shows 'ADVITIYA IMAGING AND MEDICAL SYSTEMS P Ltd
+        # 2024-2025 - (from 1-Apr-25)'; the '- (from …)' part is matched by itself)
+        CompanySpec("AIM", "ADVITIYA IMAGING AND MEDICAL SYSTEMS P Ltd 2024-2025", "Advitiya Imaging", "#0F6E78",
                     "all bank accounts (statements from Dr. Rajeev Misra)"),
     ),
     # SOP section 1: sales, expense vouchers, bank, loans, salary + EPF, TDS. No GST (screen hidden, not removed).

@@ -214,18 +214,21 @@ interface MapRow {
   ledger: string;
   sure: boolean;
   set: boolean;
+  how: string;
 }
 function AdvSettings() {
   const { engine, st, setSt, company } = useMc();
-  const { run, toast } = React.useContext(DeskContext)!;
+  const { run, toast, info } = React.useContext(DeskContext)!;
   const [name, setName] = useState(st.tally_names?.[company.code] ?? "");
   const [from, setFrom] = useState(st.books_from?.[company.code] ?? "");
   const [map, setMap] = useState<MapRow[]>([]);
   const [ledgers, setLedgers] = useState<string[]>([]);
   const [vt, setVt] = useState<Record<string, string>>({});
   const [edit, setEdit] = useState<{ head: string; ledger: string } | null>(null);
+  const [learnt, setLearnt] = useState<{ at?: string; vouchers?: number } | null>(null);
   const load = useCallback(async () => {
     setMap(await engine.call<MapRow[]>("ledger_map"));
+    setLearnt(await engine.call<{ at?: string; vouchers?: number }>("learnt_info"));
     setVt(await engine.call<Record<string, string>>("vch_types"));
   }, [engine]);
   useEffect(() => {
@@ -270,6 +273,25 @@ function AdvSettings() {
           />
         </Row>
       </Card>
+      <Card title="Learn from Tally (last year's books)">
+        <span className="gk-muted">
+          Reads this company&apos;s vouchers from a year before &quot;Work from&quot; up to today and sets the ledgers and voucher types the client uses: Day Sheet sales, UPI, UPI charges, Madhuban credit sales, salary and staff ledgers, loan interest, TDS ledger of each section. Nothing is posted. Ledgers staff chose themselves are kept.
+        </span>
+        <Row>
+          <Btn
+            text="Learn from Tally"
+            kind="primary"
+            onClick={async () => {
+              const r = await run("Reading last year's books from Tally …", () => engine.call<{ message: string }>("learn_from_tally"));
+              if (r) {
+                await info("Learnt from Tally", r.message);
+                load();
+              }
+            }}
+          />
+          {learnt?.at && <span className="gk-muted">Last learnt {learnt.at.replace("T", " ")} from {learnt.vouchers} vouchers.</span>}
+        </Row>
+      </Card>
       <Card title="Ledger map: which Tally ledger each part of an entry goes to">
         <span className="gk-muted">Guessed from the Tally ledger names until someone confirms (Accept, or Choose ledger with Remember). Change one here when needed.</span>
         <Table
@@ -278,7 +300,7 @@ function AdvSettings() {
             ["ledger", "Tally ledger", 260, "text"],
             ["how", "How", 120, "text"],
           ]}
-          rows={map.map((m) => ({ ...m, how: !m.ledger ? "not set" : m.set ? "chosen" : "guessed" }))}
+          rows={map.map((m) => ({ ...m, how: m.how === "learnt" ? "learnt from Tally" : m.how }))}
           maxHeight={340}
           onDouble={(r) => setEdit({ head: r.head, ledger: r.ledger })}
           tint={(r) => (!r.ledger ? { color: "#FBE0DE" } : r.set ? null : { color: "#FFF1D6" })}
@@ -312,12 +334,12 @@ function AdvSettings() {
           <Row key={k}>
             <span style={{ width: 300 }}>{label}</span>
             <Select
-              value={vt[k] ?? "Journal"}
+              value={vt[k] ?? "Receipt"}
               onChange={async (v) => {
                 await run("Saving …", () => engine.call("set_vch_type", [k, v]));
                 setVt({ ...vt, [k]: v });
               }}
-              options={["Receipt", "Journal"]}
+              options={["Receipt", "Journal", "Sales"]}
               width={160}
             />
           </Row>

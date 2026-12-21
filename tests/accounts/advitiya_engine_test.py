@@ -28,7 +28,7 @@ from mvc.core.db import DB  # noqa: E402
 from mvc.core.session import Session  # noqa: E402
 from mvc.packs.advitiya import PACK  # noqa: E402
 
-CO = "ADVITIYA IMAGING & MEDICAL SYSTEMS PRIVATE LIMITED"
+CO = "ADVITIYA IMAGING AND MEDICAL SYSTEMS P Ltd 2024-2025 - (from 1-Apr-25)"
 
 
 def xlsx(path: str, sheets: dict[str, list[list]]) -> str:
@@ -229,8 +229,11 @@ class Advitiya(unittest.TestCase):
         by = {(e["ledger"], e["side"]): e["amount"] for e in sal}
         self.assertEqual(by[("Salary", "Dr")], 23000.0)
         self.assertEqual(by[("Ramesh Kumar", "Cr")], 13200.0)              # own ledger
-        self.assertEqual(by[("Salary Payable", "Cr")], 8000.0)            # no ledger: salary payable
+        self.assertEqual(by[("", "Cr")], 8000.0)                          # no ledger: asked, never guessed
+        self.assertIn("Staff: Sita Devi", row["reason"])
         self.assertEqual(by[("EPF Payable (Employee Contribution)", "Cr")], 1800.0)
+        sita = next(h["head"] for h in api.mod_heads(self.s, "payroll", [row["id"]]) if "Sita" in h["head"])
+        api.mod_set_ledger(self.s, "payroll", [row["id"]], sita, "Salary Payable")
         er = row["vouchers"][1]["entries"]
         self.assertEqual((er[0]["ledger"], er[1]["ledger"]), ("EPF (Employer Contribution)",
                                                               "EPF Payable (Employer Contribution)"))
@@ -312,12 +315,12 @@ class Advitiya(unittest.TestCase):
         self.assertIn("CASH", txt)
         sal = {(e["ledger"], e["side"]): e["amount"] for e in row["vouchers"][0]["entries"]}
         self.assertEqual(sal[("Salary", "Dr")], 4667 + 10000 + 40000 + 9500)
-        self.assertEqual(sal[("Ramesh Kumar", "Cr")], 17000.0)           # payable salary, not 'Net Salary'
-        adv = [e["amount"] for e in row["vouchers"][0]["entries"] if e["head"] == "SALARY_ADVANCE"]
-        self.assertEqual(adv, [20000.0])
+        # payable salary (not 'Net Salary') + the advance recovered: the advance was debited to the person when paid
+        self.assertEqual(sal[("Ramesh Kumar", "Cr")], 17000.0 + 20000.0)
+        self.assertNotIn("SALARY_ADVANCE", [e["head"] for e in row["vouchers"][0]["entries"]])
         self.assertEqual([v["vch_type"] for v in row["vouchers"]], ["Journal", "Journal", "Payment"])
         api.mod_accept(self.s, "payroll", [row["id"]])
-        api.ledger_map_set(self.s, "SALARY_ADVANCE", "Salary Payable")
+        api.ledger_map_set(self.s, "SALARY_PAYABLE", "Salary Payable")      # people without a ledger: chosen once
         self.assertEqual(api.mod_post(self.s, "payroll", [row["id"]])["posted"], 1)
         body = next(b for b in self.posted() if "Salary for September" in b)
         self.assertEqual(body.count("<LEDGERNAME>Salary Payable</LEDGERNAME>"), 1)   # same ledger: one line
@@ -345,6 +348,69 @@ class Advitiya(unittest.TestCase):
         r = api.mod_bring_in(self.s, "loans", path, lender="Bajaj Finance Loan")
         self.assertIn("1 instalment(s) before 2026-04-01 not taken", r["message"])
         self.assertEqual([x["date"] for x in self.rows("loans")], ["2026-09-02"])
+
+    # ------------------------------------------------------------------------------------------------ learning
+    def test_learn_from_the_clients_way(self):
+        from mvc.core.learn import learn, match_name, section_in
+        V = lambda d, t, narr, lines: {"date": d, "type": t, "number": "", "party": "", "narration": narr,
+                                       "lines": lines}
+        S, C, U = "RECEIPT-MRI/CT/USG/OTHERS-CASH", "Cash", "UPI/PHONE PAY"
+        vs = [V("2025-04-01", "Receipt", "", [(S, 69900.0), (C, -69900.0)]),
+              V("2025-04-01", "Receipt", "", [(S, 16400.0), (U, -16400.0)]),
+              V("2025-04-02", "Receipt", "", [(S, 52500.0), (U, -52500.0)]),
+              V("2025-04-02", "Journal", "", [("PHONE PAY CHARGES/COMMISSION", -51.66), (U, 51.66)]),
+              V("2025-04-03", "Contra", "NEFT ONE 97 COMMUNICATIONS SETTL", [(U, 52448.34), ("IDFC-CA-1", -52448.34)]),
+              V("2025-04-10", "Sales", "", [("Madhuban Hospital", -5000.0), ("RECEIPT-MRI/CT/USG/OTHERS-CREDIT", 5000.0)]),
+              V("2025-04-30", "Journal", "being salary booked for april month",
+                [("Salary to Staff", -15000.0), ("Saurabh Ninave", 5875.0), ("Vineeta Bai Chandaliya", 9125.0)]),
+              V("2025-04-02", "Journal", "being interest booked for april month",
+                [("Interest-Bajaj", -246368.0), ("Bajaj Finance-476413828", 246368.0)]),
+              V("2025-04-30", "Journal", "being tds deducted on interest",
+                [("Bajaj Finance-TDS Receivable", -24637.0), ("TDS Payable-94 A", 24637.0)]),
+              V("2025-04-30", "Journal", "", [("DR SHARAD GANGRADE", -4580.0), ("TDS Payable-94 J", 4580.0)]),
+              V("2025-04-30", "Journal", "", [("Pradeep  Kumar Agrawal-Rent Payable", -9160.0), ("TDS-Payable-94 I", 9160.0)]),
+              V("2025-05-30", "Journal", "", [("PHANTOM HEALTHCARE INDIA PVT LTD.-06AAFCP8618K1Z1", -3000.0),
+                                              ("Tds-Payable-94C", 3000.0)])]
+        r = learn(vs, "2026-04-01")
+        self.assertEqual({k: r["map"][k] for k in ("CASH", "SALES", "UPI", "UPI_CHARGES", "CREDIT_SALES", "SALARY")},
+                         {"CASH": C, "SALES": S, "UPI": U, "UPI_CHARGES": "PHONE PAY CHARGES/COMMISSION",
+                          "CREDIT_SALES": "RECEIPT-MRI/CT/USG/OTHERS-CREDIT", "SALARY": "Salary to Staff"})
+        self.assertEqual(r["map"]["INTEREST:Bajaj Finance-476413828"], "Interest-Bajaj")
+        self.assertEqual({k: v for k, v in r["map"].items() if k.startswith("TDS:")},
+                         {"TDS:194A": "TDS Payable-94 A", "TDS:194J": "TDS Payable-94 J",
+                          "TDS:194I": "TDS-Payable-94 I", "TDS:194C": "Tds-Payable-94C"})
+        self.assertEqual(r["vch_types"], {"sales_cash": "Receipt", "sales_upi": "Receipt", "sales_credit": "Sales"})
+        self.assertEqual(section_in("TDS Payable-94 J"), "194J")
+        # names in the client's sheets against their ledgers
+        self.assertEqual(match_name("MR SOURABH NINAVE", r["staff"], fuzzy=True), "Saurabh Ninave")
+        self.assertEqual(match_name("MRS VINEETA CHANDALIYA", r["staff"], fuzzy=True), "Vineeta Bai Chandaliya")
+        self.assertEqual(match_name("MR NEW PERSON", r["staff"], fuzzy=True), "")
+        pool = sorted({l for v in r["tds_parties"].values() for l in v})
+        self.assertEqual(match_name("BAJAJ FINANCE", pool, fuzzy=True), "Bajaj Finance-TDS Receivable")
+        self.assertEqual(match_name("PRADEEP AGRAWAL", pool, fuzzy=True), "Pradeep  Kumar Agrawal-Rent Payable")
+        self.assertEqual(match_name("PHANTOM", pool, fuzzy=True), "PHANTOM HEALTHCARE INDIA PVT LTD.-06AAFCP8618K1Z1")
+
+    def test_learn_from_tally_sets_the_desk(self):
+        r = api.learn_from_tally(self.s)
+        self.assertIn("Cash sales: Receipt", r["message"])
+        m = {x["head"]: x for x in api.ledger_map(self.s)}
+        self.assertEqual((m["SALES"]["ledger"], m["SALES"]["how"]), ("Sales - Diagnostic", "learnt"))
+        self.assertEqual(m["UPI"]["ledger"], "UPI A/c")
+        self.assertEqual(api.vch_types(self.s)["sales_credit"], "Sales")
+        # a credit sale is now its own Sales voucher, one a bill
+        path = xlsx(self.f("cr.xlsx"), {"S": [["Date", "Bill No", "Amount", "Remark"],
+                                              [dt.date(2026, 11, 2), "7", 1500, "Madhuban"],
+                                              [dt.date(2026, 11, 2), "8", 2500, "Madhuban"]]})
+        api.mod_bring_in(self.s, "sales", path)
+        day = self.rows("sales")[0]
+        self.assertEqual([v["vch_type"] for v in day["vouchers"]], ["Sales", "Sales"])
+        self.assertEqual(day["status"], "green", day["reason"])
+        self.assertEqual(api.mod_post(self.s, "sales", [day["id"]])["posted"], 1)
+        self.assertTrue(any('VCHTYPE="Sales"' in b for b in self.posted()))
+        # a ledger staff chose is not changed by learning again
+        api.ledger_map_set(self.s, "SALES", "Madhuban Hospital")
+        r = api.learn_from_tally(self.s)
+        self.assertIn("SALES", r["kept"])
 
     # ------------------------------------------------------------------------------------------------ other
     def test_ledger_map_and_questions(self):

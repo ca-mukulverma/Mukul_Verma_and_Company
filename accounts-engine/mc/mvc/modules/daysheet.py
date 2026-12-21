@@ -107,7 +107,7 @@ class SalesModule(EntryModule):
 
     def vch_type(self, kind: str) -> str:
         return (self.s.db.get(f"vchtype:{self.s.code}:sales_{kind}") or
-                {"cash": "Receipt", "upi": "Journal", "credit": "Journal"}[kind])
+                {"cash": "Receipt", "upi": "Receipt", "credit": "Sales"}[kind])
 
     # ① ----------------------------------------------------------------------------------------------------------
     def bring_in(self, path: str, progress=None, **kw) -> dict:
@@ -221,11 +221,13 @@ class SalesModule(EntryModule):
             vouchers.append(self.voucher(self.vch_type("upi"), day, f"{tagline}: UPI / Paytm sales ({n} bills)",
                                          [{"head": "UPI", "side": "Dr", "amount": upi},
                                           {"head": "SALES", "side": "Cr", "amount": upi}]))
-        for party, amt in credit.items():
-            bills = ", ".join(l["bill"] or l["name"] for l in lines if l["kind"] == "CREDIT" and l["party"] == party)
-            vouchers.append(self.voucher(self.vch_type("credit"), day, f"{tagline}: credit sales {party} ({bills})"[:300],
-                                         [{"head": f"PARTY:{party}", "side": "Dr", "amount": amt},
-                                          {"head": "SALES", "side": "Cr", "amount": amt}]))
+        for l in lines:                    # credit sales: one voucher a bill (as in the client's books)
+            if l["kind"] == "CREDIT" and l["amount"]:
+                who = " ".join(x for x in (f"bill {l['bill']}" if l["bill"] else "", l["name"]) if x)
+                vouchers.append(self.voucher(self.vch_type("credit"), day,
+                                             f"{tagline}: credit sale to {l['party']} – {who}"[:300],
+                                             [{"head": f"PARTY:{l['party']}", "side": "Dr", "amount": l["amount"]},
+                                              {"head": "CREDIT_SALES", "side": "Cr", "amount": l["amount"]}]))
         title = f"{d:%d-%b-%Y} ({d:%a})"
         return {"key": day, "kind": "day", "date": day, "title": title, "amount": total, "cash": cash, "upi": upi,
                 "credit": r2(sum(credit.values())), "lines": lines, "sheet_total": sheet_total,

@@ -22,6 +22,7 @@ import re
 from . import masters as MS
 from . import standard as S
 from .bankmemory import find_ledger, squash
+from .learn import match_name
 from .db import now
 from .modules import PostResult, WorkModule
 from .vouchers import VoucherError, check_entries, r2, voucher_xml
@@ -33,11 +34,13 @@ HEADS: dict[str, tuple[str, list[tuple[str, ...]], tuple[str, ...]]] = {
     "CASH": ("Cash", [("CASH",)], ("Cash-in-Hand",)),
     "UPI": ("UPI A/c (money taken on Paytm / UPI)", [("UPI",), ("PAYTM",)], ()),
     "SALES": ("Sales", [("SALES",), ("INCOME", "DIAGNOS"), ("RECEIPT", "PATIENT")], ("Sales Accounts", "Direct Incomes")),
+    "CREDIT_SALES": ("Credit sales (Madhuban Hospital …)", [("RECEIPT", "CREDIT"), ("CREDIT", "SALE")],
+                     ("Sales Accounts", "Direct Incomes")),
     "UPI_CHARGES": ("UPI charges", [("UPI", "CHARGE"), ("PAYTM", "CHARGE"), ("MDR",), ("BANK", "CHARGE")],
                     ("Indirect Expenses",)),
     "CONSUMABLES": ("Consumables purchase", [("CONSUMABLE",)], ("Purchase Accounts", "Direct Expenses")),
     "SALARY": ("Salary (expense)", [("SALARY",), ("WAGES",)], ("Indirect Expenses", "Direct Expenses")),
-    "SALARY_PAYABLE": ("Salary payable / staff A/c", [("SALARY", "PAYABLE"), ("STAFF",)],
+    "SALARY_PAYABLE": ("Salary payable / staff A/c", [("SALARY", "PAYABLE")],
                        ("Current Liabilities",)),
     "SALARY_ADVANCE": ("Staff advance (recovered from salary)", [("ADVANCE", "STAFF"), ("SALARY", "ADVANCE")], ()),
     "EPF_EE_PAYABLE": ("EPF payable (employee contribution)", [("EPF", "EMPLOYEE"), ("PF", "EMPLOYEE"),
@@ -73,10 +76,10 @@ class EntryModule(WorkModule):
     def _map(self) -> dict:
         return self.s.db.get(f"ledgermap:{self.s.code}") or {}
 
-    def set_map(self, head: str, ledger: str | None, sure: bool = True) -> None:
+    def set_map(self, head: str, ledger: str | None, sure: bool = True, how: str = "chosen") -> None:
         m = self._map()
         if ledger:
-            m[head] = {"ledger": ledger, "sure": sure}
+            m[head] = {"ledger": ledger, "sure": sure, "how": how}
         else:
             m.pop(head, None)
         self.s.db.set(f"ledgermap:{self.s.code}", m)
@@ -95,16 +98,26 @@ class EntryModule(WorkModule):
                         if all(w in u for w in need) and not (head == "UPI" and "CHARGE" in u):
                             return l["name"]
             return None
+        if kind == "PARTY":                        # a party is never an expense / income / sales ledger
+            not_party = EXPENSE_GROUPS + ("Sales Accounts", "Direct Incomes", "Indirect Incomes")
+            names = [l["name"] for l in leds if l.get("primary") not in not_party and l.get("parent") not in not_party]
         if kind in ("PARTY", "STAFF", "LOAN"):
             exact = next((n for n in names if squash(n) == squash(rest)), None)
-            return exact or find_ledger(rest, names)
+            if exact:
+                return exact
+            lt = self.learnt()                     # first among the ledgers the books use for such entries
+            pool = lt.get("staff", []) if kind == "STAFF" else sorted({l for v in lt.get("tds_parties", {}).values()
+                                                                       for l in v})
+            hit = match_name(rest, [n for n in pool if n in set(names)], fuzzy=True) or match_name(rest, names)
+            return hit or (None if kind == "STAFF" else find_ledger(rest, names))
         if kind == "EXP":
             exp = [l["name"] for l in leds if l.get("primary") in EXPENSE_GROUPS]
-            words = [w for w in re.split(r"[^A-Z]+", rest.upper()) if len(w) >= 4]
-            for w in words:
-                hit = next((n for n in exp if w[:6] in n.upper()), None)
-                if hit:
-                    return hit
+            words = [w for w in re.split(r"[^A-Z]+", rest.upper()) if len(w) >= 3 and w not in ("AND", "EXP", "EXPENSE", "EXPENSES", "CHARGES", "OTHER", "OTHERS")]
+            hits = [n for n in exp if any(re.search(r"\b" + re.escape(w[:6]), n.upper()) for w in words)]
+            if hits:                               # the ledger the client used most this year, then last year
+                recent = self.learnt().get("recent", {})
+                uses = self.learnt().get("uses", {})
+                return max(hits, key=lambda n: (recent.get(n, 0), uses.get(n, 0), -hits.index(n)))
             return find_ledger(rest, exp)
         if kind == "TDS":
             sec = rest.upper()
@@ -123,11 +136,12 @@ class EntryModule(WorkModule):
             return m[head]["ledger"], bool(m[head].get("sure"))
         g = self.guess(head, leds)
         if g:
-            return g, head.startswith(("STAFF:", "PARTY:", "LOAN:")) and squash(g) == squash(head.split(":", 1)[1])
+            return g, (head.startswith(("STAFF:", "PARTY:", "LOAN:")) and
+                       match_name(head.split(":", 1)[1], [g]) == g)
         fb = self.fallback(head)
         if fb and fb in m:
             return m[fb]["ledger"], False
-        if fb:
+        if fb and not head.startswith("STAFF:"):     # a person without a ledger is asked, never guessed
             g = self.guess(fb, leds)
             if g:
                 return g, False
@@ -135,7 +149,12 @@ class EntryModule(WorkModule):
 
     def fallback(self, head: str) -> str | None:
         """A head to use when a person's own ledger is not in Tally (e.g. staff -> salary payable)."""
+        if head == "CREDIT_SALES":
+            return "SALES"
         return "SALARY_PAYABLE" if head.startswith("STAFF:") else None
+
+    def learnt(self) -> dict:
+        return self.s.db.get(f"learnt:{self.s.code}") or {}
 
     # ------------------------------------------------------------------ drafts
     def add(self, payload: dict, posted_tags: set[str]) -> str:

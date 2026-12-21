@@ -65,9 +65,12 @@ class PayrollModule(EntryModule):
                  "without PF and EPF staff) are read. The month is taken from the sheet's title. Amounts are booked "
                  "exactly as in the sheet.",
         check="Red: the sheet's own figures do not agree for someone (salary for the days, PF, advance and payable). "
+              "Amber 'choose the ledger for Staff: …': a person with no ledger in Tally yet – create it in Tally (F5) "
+              "or choose one. "
               "Amber: staff without PF (stipend / no-PF – pending SOP point), salary on HOLD, staff paid in CASH. "
               "Each person's salary goes to their own ledger when Tally has one.",
-        post="Salary journal: Salary Dr / Staff Cr (payable) + EPF payable (employee) Cr + advance recovered Cr. "
+        post="Salary journal: Salary Dr / each person Cr (payable + advance recovered, as the advance was debited to "
+             "them when paid) + EPF payable (employee) Cr. "
              "Employer EPF journal. Staff paid in cash: Payment Staff Dr / Cash Cr. Salary and EPF paid from the bank "
              "are booked in Bank.",
         report="Salary summary of the month (Excel), and EPF payable in Tally vs the sheet.")
@@ -137,10 +140,12 @@ class PayrollModule(EntryModule):
                              "day – change the date in Tally if paid on another day): " + ", ".join(cash_paid)})
         tot = {k: r2(sum(p[k] for p in people)) for k in ("gross", "epf_ee", "epf_er", "other", "net")}
         narr = f"Salary for {d2:%B %Y} as per salary sheet ({len(people)} staff)"
+        # The client's books (FY 2025-26): advances paid during the month are debited to the person's own ledger, so
+        # the person is credited payable + advance recovered, and their ledger nets off.
         entries = [{"head": "SALARY", "side": "Dr", "amount": tot["gross"]}]
-        entries += [{"head": f"STAFF:{p['name']}", "side": "Cr", "amount": p["net"]} for p in people if p["net"]]
-        entries += [{"head": "EPF_EE_PAYABLE", "side": "Cr", "amount": tot["epf_ee"]},
-                    {"head": "SALARY_ADVANCE", "side": "Cr", "amount": tot["other"]}]
+        entries += [{"head": f"STAFF:{p['name']}", "side": "Cr", "amount": r2(p["net"] + p["other"])}
+                    for p in people if p["net"] + p["other"]]
+        entries += [{"head": "EPF_EE_PAYABLE", "side": "Cr", "amount": tot["epf_ee"]}]
         vs = [self.voucher("Journal", d2.isoformat(), narr, entries)]
         if tot["epf_er"]:
             vs.append(self.voucher("Journal", d2.isoformat(), f"Employer EPF contribution for {d2:%B %Y}",

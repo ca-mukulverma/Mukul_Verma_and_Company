@@ -118,7 +118,7 @@ const noProblem = async (what) => {
 await page.goto(`http://127.0.0.1:${port}/`);
 await page.waitForSelector(".gk-nav", { timeout: 90000 });
 await settle(2000);
-ok((await page.locator(".mc-top").innerText()).includes("ADVITIYA IMAGING & MEDICAL SYSTEMS PRIVATE LIMITED"), "company bar shows Advitiya");
+ok((await page.locator(".mc-top").innerText()).includes("ADVITIYA IMAGING AND MEDICAL SYSTEMS P Ltd 2024-2025"), "company bar shows Advitiya");
 ok(/loaded/.test(await page.locator(".mc-top").innerText()), "Tally status: loaded");
 ok((await page.getByRole("button", { name: /Switch company/ }).count()) === 0, "one company: no switch button");
 const menu = await page.locator(".gk-nav").allInnerTexts();

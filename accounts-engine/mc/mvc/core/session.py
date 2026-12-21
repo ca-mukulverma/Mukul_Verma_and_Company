@@ -78,7 +78,15 @@ class Session:
 
     # ----------------------------------------------------------------- Tally
     def tally(self, code: str | None = None) -> Tally:
-        return Tally(self.tally_url, self.pack.company(code or self.code).tally_name)
+        """The Tally link for a company, named exactly as Tally has it loaded (e.g. with '- (from 1-Apr-25)')."""
+        t = Tally(self.tally_url, self.pack.company(code or self.code).tally_name)
+        try:
+            hit = next((n for n in loaded_companies(self.tally_url, timeout=15) if same_company(n, t.company)), None)
+            if hit:
+                t.company = hit
+        except TallyError:
+            pass
+        return t
 
     def tally_status(self, code: str | None = None) -> TallyStatus:
         name = self.pack.company(code or self.code).tally_name

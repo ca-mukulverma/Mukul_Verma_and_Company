@@ -78,10 +78,10 @@ test("the Advitiya Imaging window (1.8.0) may read and enter one voucher for its
   const { ask, posted } = await load();
   const r = await ask(`${ORIGIN}/accounts/advitiya`, { type: "gk-tally-export", xml: EXPORT, timeoutMs: 20000 });
   assert.equal(r.ok, true, r.error);
-  const co = "ADVITIYA IMAGING &amp; MEDICAL SYSTEMS PRIVATE LIMITED";
-  const i = await ask(`${ORIGIN}/accounts/advitiya`, { type: "gk-tally-import", xml: IMPORT(co), company: "ADVITIYA IMAGING & MEDICAL SYSTEMS PRIVATE LIMITED" });
+  const co = "ADVITIYA IMAGING AND MEDICAL SYSTEMS P Ltd 2024-2025";
+  const i = await ask(`${ORIGIN}/accounts/advitiya`, { type: "gk-tally-import", xml: IMPORT(co), company: "ADVITIYA IMAGING AND MEDICAL SYSTEMS P Ltd 2024-2025" });
   assert.equal(i.ok, true, i.error);
-  const alter = await ask(`${ORIGIN}/accounts/advitiya`, { type: "gk-tally-import", xml: IMPORT(co, "Alter"), company: "ADVITIYA IMAGING & MEDICAL SYSTEMS PRIVATE LIMITED" });
+  const alter = await ask(`${ORIGIN}/accounts/advitiya`, { type: "gk-tally-import", xml: IMPORT(co, "Alter"), company: "ADVITIYA IMAGING AND MEDICAL SYSTEMS P Ltd 2024-2025" });
   assert.equal(alter.ok, false);
   assert.equal(posted.length, 2);
 });
