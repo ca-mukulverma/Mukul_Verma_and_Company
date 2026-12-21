@@ -127,6 +127,10 @@ export interface Gstr1Detail {
   // As filed in the year's own returns, for the year
   ratesAsFiled: RateTable;
   hsn: HsnLine[];
+  // Taxable value in each of the year's returns' HSN summaries (GSTR-1 with
+  // its 1A), by the month of the return: a month with sales and no HSN here
+  // leaves table 17 short. Missing in a detail read before it was kept
+  hsnMonths?: Record<string, number>;
   // The year's documents changed or first filed in April – October next year
   nextYear: { lines: ChangeLine[]; added: Heads; reduced: Heads };
   // Documents of earlier years filed or amended in the year's returns
@@ -346,9 +350,11 @@ function readReturn(f: ReturnFile, docs: Map<string, Doc>, hsnByReturn: Map<stri
     put({ key: `nil|${filed}${isGstr1A(f) ? "|1A" : ""}`, sec: "nil", date: firstOf(filed), filed, items: items.filter((i) => i.h.taxable) });
   }
 
-  // HSN (table 12): one list, or split B2B / B2C (from May 2025)
+  // HSN (table 12): one list, or split B2B / B2C (from May 2025). Every list
+  // the file has is read: a split file can still carry an empty "data"
   const hsn = data.hsn;
-  const rows: any[] = Array.isArray(hsn?.data) ? hsn.data : [...(hsn?.hsn_b2b ?? []), ...(hsn?.hsn_b2c ?? [])];
+  const list = (x: unknown): any[] => (Array.isArray(x) ? x : []);
+  const rows: any[] = [...list(hsn?.data), ...list(hsn?.hsn_b2b), ...list(hsn?.hsn_b2c)];
   if (rows.length) {
     hsnByReturn.set(
       `${filed}${isGstr1A(f) ? "|1A" : ""}`,
@@ -466,7 +472,10 @@ export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gst
   }
 
   // HSN of the year's returns (with their GSTR-1A)
-  const hsn = mergeHsn([...hsnByReturn.entries()].filter(([k]) => k.slice(0, 7) >= `${fy}-04` && k.slice(0, 7) <= yearEnd).map(([, v]) => v));
+  const yearHsn = [...hsnByReturn.entries()].filter(([k]) => k.slice(0, 7) >= `${fy}-04` && k.slice(0, 7) <= yearEnd);
+  const hsn = mergeHsn(yearHsn.map(([, v]) => v));
+  const hsnMonths: Record<string, number> = {};
+  for (const [k, v] of yearHsn) hsnMonths[k.slice(0, 7)] = round2((hsnMonths[k.slice(0, 7)] ?? 0) + v.reduce((t, l) => t + l.taxable, 0));
 
   // Compact documents for matching with the books (as corrected)
   const salesDocs: SalesDoc[] = [];
@@ -488,6 +497,7 @@ export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gst
       ratesByType,
       ratesAsFiled,
       hsn,
+      hsnMonths,
       nextYear: { lines: nextLines.sort((a, b) => a.date.localeCompare(b.date)), added, reduced },
       // Amended ones count only where their change is known (the rest is in
       // the GSTR-1 PDF: see the GSTR-9 tab's earlier years' amendments)

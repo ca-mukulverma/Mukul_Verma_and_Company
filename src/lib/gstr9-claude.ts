@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Heads } from "@/lib/gst-read/types";
-import type { Hsn17Line, RateRow } from "@/lib/gstr9-detail";
+import type { Hsn17Line, HsnMonth, RateRow } from "@/lib/gstr9-detail";
 import type { ReviewPoint, Values } from "@/lib/gstr9-working";
 
 // Claude's two jobs at the end of a GSTR-9 (docs/GSTR9.md §7.6), without an
@@ -20,17 +20,21 @@ The attached JSON file (format "mvc-gstr9-hsn-request") has the client's GSTR-9 
 - "gstr9": the final GSTR-9 tables 4, 5, 10 and 11 (taxable value and tax by head).
 - "target": the final outward supplies by rate (taxable value, IGST, CGST, SGST, cess) that table 17 must add up to, rate by rate. It is the books by rate where the books were given by rate, else GSTR-1 as corrected.
 - "gstr1Hsn": the HSN summaries (table 12) the client filed in the year's GSTR-1 / 1A, merged.
+- "hsnByMonth": for each month, the sales (GSTR-1, all rates) and the taxable value in that month's HSN summary as read. "hsnCoverage" sums it up, with the months whose HSN is short.
 - "booksHsn": HSN of the stock items sold, from the books (when the books keep stock).
 - "table17Now": table 17 as it stands in the working (the starting point).
-- "rules": the number of HSN digits needed for this client and other rules.
+- "rules": the minimum number of HSN digits for this client and other rules.
 
 Make table 17 so that:
 1. For each rate, the taxable value and each tax head add up to "target" for that rate (within one rupee). Exempt, nil-rated and non-GST supplies have their own lines at rate 0 where HSN is reported for them.
-2. Every HSN code is one the client actually used (gstr1Hsn, booksHsn or table17Now). Do not invent codes. Use the number of digits the rules say (pad or correct a short code only from the same evidence).
+2. Every HSN code is one the client actually used (gstr1Hsn, booksHsn or table17Now). Do not invent codes. "hsnDigits" is a minimum: keep every code exactly as filed with all its digits (07149090 stays 07149090, never cut to 0714). Lengthen a code shorter than the minimum only from the same evidence. The same HSN at two rates stays as two lines.
 3. Services use SAC (starting 99) with UQC "NA" and quantity 0. Goods keep their UQC (a valid GST UQC code) and quantity.
 4. Tax heads follow the supply: IGST for inter-state, CGST = SGST within the state. Keep the split each HSN already has unless the totals need a change.
-5. Put differences into the HSN lines that most likely carry them (the largest line of that rate, or the code the books show), not spread across every line.
-6. Change nothing outside table 17. If table 17 cannot be made to agree (for example a rate in "target" with no HSN at all), say so in "notes" instead of guessing.
+5. Put small differences (rounding, a few invoices) into the HSN line that most likely carries them (the largest line of that rate, or the code the books show), not spread across every line.
+   But if "hsnCoverage" shows months with sales and no (or short) HSN, the HSN read is incomplete: do NOT load those months' sales onto the codes of other months. Scale a code up only where gstr1Hsn / booksHsn show that code at that rate; leave the rest out and list, in "notes", the months and amounts whose HSN is missing so staff can bring the GSTR-1 JSON or the books' HSN.
+   Cess goes only on lines of goods that attract compensation cess (by the evidence: a code that already carries cess). Never put cess on a code that carries none.
+6. Change nothing outside table 17. If table 17 cannot be made to agree (for example a rate in "target" with no HSN at all), say so in "notes" instead of guessing. The notes come first in what staff read: put the gaps there plainly (rate, amount, months).
+7. Nil-rated, exempt and non-GST supplies: use the same rate key as "target" ("nil", "exempt", "nongst"), with HSN only from the evidence.
 
 Reply with one JSON file named hsn.json, and nothing else, in exactly this shape:
 {
@@ -39,7 +43,7 @@ Reply with one JSON file named hsn.json, and nothing else, in exactly this shape
   "changes": [ { "hsn": "8424", "rate": "18", "what": "taxable +2,000", "why": "books by rate higher than GSTR-1 HSN" } ],
   "notes": "anything staff must look at"
 }
-"rate" is the GST rate as text ("18", "12", "5", "0.25", "0" for exempt / nil).`;
+"rate" is the GST rate as text ("18", "12", "5", "0.25", "40"), or "nil", "exempt", "nongst" as in "target".`;
 
 export interface HsnRequestInput {
   client: { name: string; gstin: string; fy: string };
@@ -51,6 +55,17 @@ export interface HsnRequestInput {
   gstr1Hsn: Hsn17Line[];
   booksHsn: { hsn: string; rate: string; taxable: number; qty: number }[] | null;
   table17Now: Hsn17Line[];
+  hsnByMonth: HsnMonth[];
+}
+
+function coverageOf(list: HsnMonth[]) {
+  const sales = list.reduce((t, m) => t + m.sales, 0);
+  const known = list.every((m) => m.hsn !== null);
+  const hsn = list.reduce((t, m) => t + (m.hsn ?? 0), 0);
+  const short = list.filter((m) => m.hsn !== null && m.sales - m.hsn > Math.max(1000, Math.abs(m.sales) * 0.01)).map((m) => m.month);
+  return known
+    ? { sales: Math.round(sales * 100) / 100, hsn: Math.round(hsn * 100) / 100, complete: short.length === 0, monthsShort: short }
+    : { sales: Math.round(sales * 100) / 100, hsn: null, complete: null, monthsShort: [], why: "HSN by month not known: read the JSONs again" };
 }
 
 export function hsnRequest(i: HsnRequestInput) {
@@ -68,6 +83,8 @@ export function hsnRequest(i: HsnRequestInput) {
     gstr9: i.gstr9,
     target: i.target,
     rateWise: i.rates.map((r) => ({ rate: r.key, gstr1AsFiled: r.asFiled, gstr1Corrected: r.corrected, books: r.books, hsnNow: r.hsn })),
+    hsnByMonth: i.hsnByMonth,
+    hsnCoverage: coverageOf(i.hsnByMonth),
     gstr1Hsn: i.gstr1Hsn,
     booksHsn: i.booksHsn ?? [],
     table17Now: i.table17Now,
@@ -98,6 +115,15 @@ const hsnAnswer = z.object({
   notes: z.string().max(5000).optional().nullable(),
 });
 
+// Claude's rate as the working's key: "18%" → "18", "0" / "0.0" → "nil"
+function rateOf(rate: string): string {
+  const r = rate.trim().replace(/%$/, "").toLowerCase();
+  if (["nil", "exempt", "nongst"].includes(r)) return r;
+  const n = Number(r);
+  if (!Number.isFinite(n)) return r;
+  return n === 0 ? "nil" : String(Math.round(n * 100) / 100);
+}
+
 export function readHsnAnswer(text: string): { lines: Hsn17Line[]; notes: string; changes: { hsn: string; rate?: string; what: string; why?: string }[] } {
   let raw: unknown;
   try {
@@ -109,7 +135,7 @@ export function readHsnAnswer(text: string): { lines: Hsn17Line[]; notes: string
   if (!parsed.success) throw new Error(`Claude's file isn't in the expected shape: ${parsed.error.issues[0]?.path.join(".")} ${parsed.error.issues[0]?.message}`);
   const r2 = (n: number) => Math.round(n * 100) / 100;
   return {
-    lines: parsed.data.lines.map((l) => ({ ...l, rate: l.rate.replace(/%$/, ""), qty: r2(l.qty), taxable: r2(l.taxable), igst: r2(l.igst), cgst: r2(l.cgst), sgst: r2(l.sgst), cess: r2(l.cess) })),
+    lines: parsed.data.lines.map((l) => ({ ...l, rate: rateOf(l.rate), qty: r2(l.qty), taxable: r2(l.taxable), igst: r2(l.igst), cgst: r2(l.cgst), sgst: r2(l.sgst), cess: r2(l.cess) })),
     notes: parsed.data.notes ?? "",
     changes: parsed.data.changes ?? [],
   };

@@ -101,6 +101,28 @@ export function rateRows(detail: JobDetail | null, books: RateTable | null, hsn:
 
 // ── HSN (table 17) ──
 
+export interface HsnMonth {
+  month: string;
+  // Sales of the month (GSTR-1 as corrected, net of notes), all rates
+  sales: number;
+  // Taxable value in the month's HSN summary as read; null: not known (a
+  // detail read before HSN was kept by month)
+  hsn: number | null;
+}
+
+// Month by month: the sales against the HSN summary read from GSTR-1, so a
+// month whose HSN wasn't read (or wasn't filed) shows before table 17 is made
+export function hsnCoverage(detail: JobDetail | null): HsnMonth[] {
+  if (!detail) return [];
+  const known = detail.gstr1.hsnMonths;
+  return Object.keys(detail.gstr1.ratesByMonth)
+    .sort()
+    .map((month) => ({ month, sales: round2(rateTableTotal(detail.gstr1.ratesByMonth[month]).taxable), hsn: known ? (known[month] ?? 0) : null }));
+}
+
+// Months whose HSN falls short of the sales by more than 1% (and ₹1,000)
+export const hsnShortMonths = (list: HsnMonth[]) => list.filter((m) => m.hsn !== null && m.sales - m.hsn > Math.max(1000, Math.abs(m.sales) * 0.01));
+
 export interface Hsn17Line extends HsnLine {
   // Concessional rate (Y/N in the offline tool)
   conc?: boolean;
