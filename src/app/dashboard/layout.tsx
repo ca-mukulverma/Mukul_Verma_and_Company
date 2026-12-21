@@ -167,7 +167,9 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
               </Link>
             </div>
 
-            <ScrollArea className="flex-1 py-2">
+            {/* min-h-0: the menu scrolls within the sidebar's height, rather
+                than growing past the screen with the lower options cut off */}
+            <ScrollArea className="min-h-0 flex-1 py-2">
               <nav className="space-y-3 px-2">
                 {groups.map((group) => (
                   <div key={group.title} className="space-y-1">

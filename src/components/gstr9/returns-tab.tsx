@@ -16,7 +16,7 @@ import type { Gstr9JobDetail } from "@/lib/gstr9-server";
 import { cn } from "@/lib/utils";
 import { HeadsTd, HeadsTh } from "./cells";
 import { uploadGstr9File } from "./upload";
-import { identifyFiles, type Identified } from "./identify";
+import { identifyFiles, looksLikeMonthlyReturn, type Identified } from "./identify";
 import { YearDownloads } from "./year-downloads";
 
 // The year's returns, period by period (docs/GSTR9.md §6): which files are
@@ -58,63 +58,91 @@ export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onC
   // Any files: each is read for what it is, checked against this GSTR-9's
   // GSTIN and year, and kept where it is read from (a client's monthly
   // returns: its Compliance documents; the rest: this GSTR-9)
-  const [report, setReport] = useState<{ name: string; ok: boolean; message: string }[]>([]);
+  type Report = { name: string; ok: boolean; message: string };
+  const [report, setReport] = useState<Report[]>([]);
+
+  // Files identified as returns of this GSTR-9: saved where they are read from
+  const place = async (good: Extract<Identified, { ok: true }>[], out: Report[]) => {
+    const toCompliance = good.filter((f) => !party && isMonthlyKind(f.kind));
+    for (const f of good.filter((x) => !toCompliance.includes(x))) {
+      try {
+        const r = await uploadGstr9File(job.id, f.file, isMonthlyKind(f.kind) ? undefined : { kind: f.kind });
+        out.push({ name: f.file.name, ok: true, message: `${f.what}${r.duplicate ? ": already saved" : ": saved"}` });
+      } catch (e) {
+        out.push({ name: f.file.name, ok: false, message: e instanceof Error && !axios.isAxiosError(e) ? e.message : `${f.what}: ${apiError(e, "couldn't be saved")}` });
+      }
+    }
+    if (!toCompliance.length) return;
+    if (!queue) {
+      for (const f of toCompliance) out.push({ name: f.file.name, ok: false, message: `${f.what}: upload it from the client's page (Compliance → Upload documents)` });
+      return;
+    }
+    try {
+      const { data: refs } = await axios.get<ClientRef[]>(`/api/gstr9/jobs/${job.id}/party`);
+      const saved = await queue.saveClientFiles(refs, toCompliance.map((f) => f.file));
+      saved.forEach((x, i) => {
+        const what = toCompliance[i]?.what ?? x.name;
+        out.push({ name: x.name, ok: x.ok, message: x.ok ? `${what}: saved to the client's Compliance documents${x.message ? ` (${x.message})` : ""}` : `${what}: ${x.message ?? "not saved"}` });
+      });
+    } catch (e) {
+      for (const f of toCompliance) out.push({ name: f.file.name, ok: false, message: `${f.what}: ${apiError(e, "couldn't be saved")}` });
+    }
+  };
+
+  const finish = (out: Report[]) => {
+    setUploading(null);
+    setReport(out);
+    const ok = out.filter((x) => x.ok).length;
+    if (ok) toast.success(`${ok} file${ok > 1 ? "s" : ""} saved`);
+    if (out.length > ok) toast.error(`${out.length - ok} file${out.length - ok > 1 ? "s" : ""} not saved: see the list under the buttons`);
+    onChanged();
+  };
+
   const uploadAny = async (list: FileList | null) => {
     if (!list?.length) return;
     setUploading("returns");
     setReport([]);
-    const out: { name: string; ok: boolean; message: string }[] = [];
+    const out: Report[] = [];
     try {
       const found = await identifyFiles(Array.from(list), { gstin: job.gstin, financialYear: job.financialYear });
       for (const f of found) if (!f.ok) out.push({ name: f.file.name, ok: false, message: f.why });
-      const good = found.filter((f): f is Extract<Identified, { ok: true }> => f.ok);
-      const toCompliance = good.filter((f) => !party && isMonthlyKind(f.kind));
-      for (const f of good.filter((x) => !toCompliance.includes(x))) {
-        try {
-          const r = await uploadGstr9File(job.id, f.file, isMonthlyKind(f.kind) ? undefined : { kind: f.kind });
-          out.push({ name: f.file.name, ok: true, message: `${f.what}${r.duplicate ? ": already saved" : ": saved"}` });
-        } catch (e) {
-          out.push({ name: f.file.name, ok: false, message: e instanceof Error && !axios.isAxiosError(e) ? e.message : `${f.what}: ${apiError(e, "couldn't be saved")}` });
-        }
-      }
-      if (toCompliance.length) {
-        if (!queue) {
-          for (const f of toCompliance) out.push({ name: f.file.name, ok: false, message: `${f.what}: upload it from the client's page (Compliance → Upload documents)` });
-        } else {
-          try {
-            const { data: refs } = await axios.get<ClientRef[]>(`/api/gstr9/jobs/${job.id}/party`);
-            const saved = await queue.saveClientFiles(refs, toCompliance.map((f) => f.file));
-            saved.forEach((x, i) => {
-              const what = toCompliance[i]?.what ?? x.name;
-              out.push({ name: x.name, ok: x.ok, message: x.ok ? `${what}: saved to the client's Compliance documents${x.message ? ` (${x.message})` : ""}` : `${what}: ${x.message ?? "not saved"}` });
-            });
-          } catch (e) {
-            for (const f of toCompliance) out.push({ name: f.file.name, ok: false, message: `${f.what}: ${apiError(e, "couldn't be saved")}` });
-          }
-        }
-      }
+      await place(found.filter((f): f is Extract<Identified, { ok: true }> => f.ok), out);
     } finally {
-      setUploading(null);
-      setReport(out);
-      const ok = out.filter((x) => x.ok).length;
-      if (ok) toast.success(`${ok} file${ok > 1 ? "s" : ""} saved`);
-      if (out.length > ok) toast.error(`${out.length - ok} file${out.length - ok > 1 ? "s" : ""} not saved: see the list under the buttons`);
-      onChanged();
+      finish(out);
     }
   };
 
+  // Files for the year, with the kind chosen. Each is read first: a monthly
+  // return (a GSTR-1A PDF, say) is placed as "Upload files" places it, never
+  // kept here as a year file it would not be read from; a year file the app
+  // recognises keeps its own kind when "Other file" was chosen
   const uploadAnnual = async (list: FileList | null) => {
     if (!list?.length) return;
     setUploading("annual");
-    for (const file of Array.from(list)) {
-      try {
-        await uploadGstr9File(job.id, file, { kind: annualKind });
-      } catch (e) {
-        toast.error(e instanceof Error && !axios.isAxiosError(e) ? e.message : `${file.name}: ${apiError(e, "couldn't be saved")}`);
+    setReport([]);
+    const out: Report[] = [];
+    try {
+      for (const file of Array.from(list)) {
+        // A ZIP is read file by file
+        const parts = await identifyFiles([file], { gstin: job.gstin, financialYear: job.financialYear });
+        const returns = parts.filter((f): f is Extract<Identified, { ok: true }> => f.ok && isMonthlyKind(f.kind));
+        const refused = parts.filter((f) => !f.ok && f.returnFile);
+        await place(returns, out);
+        for (const f of refused) if (!f.ok) out.push({ name: f.file.name, ok: false, message: `${f.why}. A monthly return is read under its own kind, never as a file for the year` });
+        // Every file in it a monthly return: nothing kept as a year file
+        if (returns.length + refused.length === parts.length) continue;
+        const own = parts.length === 1 && parts[0].ok ? parts[0] : null;
+        const kind = annualKind === "OTHER" && own ? own.kind : annualKind;
+        try {
+          const r = await uploadGstr9File(job.id, file, { kind });
+          out.push({ name: file.name, ok: true, message: `${FILE_KIND_LABELS[kind]}${r.duplicate ? ": already saved" : ": saved"}` });
+        } catch (e) {
+          out.push({ name: file.name, ok: false, message: e instanceof Error && !axios.isAxiosError(e) ? e.message : `${file.name}: ${apiError(e, "couldn't be saved")}` });
+        }
       }
+    } finally {
+      finish(out);
     }
-    setUploading(null);
-    onChanged();
   };
 
   const remove = async (id: string, name: string) => {
@@ -258,7 +286,7 @@ export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onC
       <div className="space-y-2 rounded-md border p-3">
         <div className="text-sm font-semibold">Files for the year</div>
         <p className="text-xs text-muted-foreground">
-          The portal&apos;s system-computed GSTR-9, table 8A, last year&apos;s filed GSTR-9 / 9C and anything else. Download them from the portal above, or upload them here.
+          The portal&apos;s system-computed GSTR-9, table 8A, last year&apos;s filed GSTR-9 / 9C and anything else. Download them from the portal above, or upload them here. A monthly return (GSTR-1, 1A, 3B, 2B) uploaded here is read and placed as Upload files places it.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Select value={annualKind} onValueChange={(v) => setAnnualKind(v as Gstr9FileKind)}>
@@ -290,6 +318,10 @@ export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onC
                 <a href={`/api/gstr9/files/${f.id}`} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate hover:underline">
                   {f.fileName}
                 </a>
+                {/* Saved as a year file before monthly returns were refused here: never read */}
+                {f.kind === "OTHER" && looksLikeMonthlyReturn(f.fileName) && (
+                  <span className="text-amber-700 dark:text-amber-400">Not read: a monthly return. Remove it and upload it with Upload files</span>
+                )}
                 <span className="text-muted-foreground">{f.uploadedBy ?? ""}</span>
                 {!job.bill && (
                   <button onClick={() => remove(f.id, f.fileName)} className="text-muted-foreground hover:text-red-600" title="Remove">
