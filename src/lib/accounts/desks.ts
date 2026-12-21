@@ -5,7 +5,7 @@
 export type DeskLevel = "staff" | "reviewer";
 
 export interface AccountsDesk {
-  code: "sg" | "gudakesa" | "mc";
+  code: "sg" | "gudakesa" | "mc" | "amrapali";
   name: string;
   short: string;
   // The window the desk works in
@@ -46,6 +46,17 @@ export const ACCOUNTS_DESKS: AccountsDesk[] = [
     about: "Shri Mangalnath Constructions and Clump & Coppice: bank statements into Tally, Suspense list for the client and clearing (Mangalnath & Clump Desk).",
     hasReviewer: false,
   },
+  {
+    // The SG Desk engine and screens for a second client (docs/AMRAPALI_DESK.md)
+    code: "amrapali",
+    name: "Amrapali Jewellers Ratna Showroom",
+    short: "Amrapali",
+    window: "/accounts/amrapali",
+    page: "/dashboard/accounts/amrapali",
+    about:
+      "Sales from the billing software's Excel and handwritten bills, and purchases, into Amrapali's TallyPrime stock-wise (Jewellery 3%, Gems 0.25%, Gift 5% / 18%); GSTR-2B check (Amrapali Desk).",
+    hasReviewer: false,
+  },
 ];
 
 export const deskByCode = (code: string) => ACCOUNTS_DESKS.find((d) => d.code === code) ?? null;
@@ -70,7 +81,8 @@ export function accountsFlags(user: SessionLike | null | undefined) {
   const sgDesk = !!deskLevel(user, "sg");
   const gudakesa = !!deskLevel(user, "gudakesa");
   const mcDesk = !!deskLevel(user, "mc");
+  const amrapaliDesk = !!deskLevel(user, "amrapali");
   // Audit Desk (docs/AUDIT_DESK.md): any internal-audit client allotted ("audit:<CODE>" in accountsDesks)
   const audit = user?.role === "ADMIN" || Object.keys(user?.accountsDesks ?? {}).some((k) => k.startsWith("audit:"));
-  return { sgDesk, gudakesa, mcDesk, accounts: sgDesk || gudakesa || mcDesk, audit };
+  return { sgDesk, gudakesa, mcDesk, amrapaliDesk, accounts: sgDesk || gudakesa || mcDesk || amrapaliDesk, audit };
 }

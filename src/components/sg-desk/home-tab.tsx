@@ -28,7 +28,7 @@ export function HomeTab({ go }: { go: (tab: string) => void }) {
   }
   const steps: [boolean, string, string][] = [
     [extensionCanSg(ext), `MV Company Tally extension ${sgExtensionVersionNeeded()} on this computer (the PC where TallyPrime runs)`, "tally"],
-    [!!info?.at, "Read everything from Tally (ledgers, items and how SG enters sales)", "tally"],
+    [!!info?.at, `Read everything from Tally (ledgers, items and how ${desk.client.short} enters sales)`, "tally"],
     [desk.index.length > 0, "Bring in bills: the GSTR-1 Excel (credit bills) and the cash memo scan", "bring"],
     [desk.index.some((b) => b.checked > 0), "Check each bill against the hard copy and mark it checked", "check"],
     [desk.index.some((b) => b.posted > 0), "Enter checked bills in Tally", "check"],

@@ -351,7 +351,7 @@ export function BillEditor({ bill, batch, onNext }: { bill: Bill; batch: Batch; 
                   <RotateCcw className="mr-1 h-3 w-3" /> Undo changes
                 </Button>
               )}
-              <Button size="sm" variant="ghost" className="ml-auto text-destructive" disabled={busy || !!bill.post_result?.sales?.ok} onClick={() => confirm("Delete this bill from SG Desk? Tally is not touched.") && run(() => desk.deleteBill(bill.id), "Deleted")}>
+              <Button size="sm" variant="ghost" className="ml-auto text-destructive" disabled={busy || !!bill.post_result?.sales?.ok} onClick={() => confirm(`Delete this bill from ${desk.client.short} Desk? Tally is not touched.`) && run(() => desk.deleteBill(bill.id), "Deleted")}>
                 <Trash2 className="mr-1 h-3 w-3" /> Delete bill
               </Button>
             </div>
@@ -767,7 +767,7 @@ function ReasonDialog({ mode, onClose, bill }: { mode: null | "alter" | "create"
         <p className="text-sm text-muted-foreground">
           {mode === "create"
             ? "Tally no longer has this bill's voucher. Write why it is entered again; it goes into the narration and the log."
-            : "The voucher SG Desk entered in Tally will be changed in place (never deleted). Write why; it goes into the narration and the log."}
+            : `The voucher ${desk.client.short} Desk entered in Tally will be changed in place (never deleted). Write why; it goes into the narration and the log.`}
         </p>
         <Textarea rows={3} value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Reason" />
         <DialogFooter>

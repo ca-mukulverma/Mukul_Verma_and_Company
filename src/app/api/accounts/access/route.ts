@@ -51,7 +51,7 @@ export async function GET() {
 export async function PUT(req: NextRequest) {
   if (!(await admin())) return NextResponse.json({ error: "Only Admin allots the Accounts desks" }, { status: 403 });
   const parsed = z
-    .object({ userId: z.string().min(1).max(60), desk: z.enum(["sg", "gudakesa", "mc"]), level: z.enum(["none", "staff", "reviewer"]) })
+    .object({ userId: z.string().min(1).max(60), desk: z.enum(["sg", "gudakesa", "mc", "amrapali"]), level: z.enum(["none", "staff", "reviewer"]) })
     .safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Bad request" }, { status: 400 });
   const { userId, desk, level } = parsed.data;

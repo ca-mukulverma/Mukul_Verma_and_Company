@@ -56,12 +56,12 @@ export function emails(s: string | string[] | undefined): string[] {
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 export const monthLong = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1] ?? ""} ${m.slice(0, 4)}`;
 
-export function defaultMail(month: string) {
+export function defaultMail(month: string, firm = "S.G Industrial Traders") {
   const mon = monthLong(month);
   return {
-    subject: `S.G Industrial Traders – sales data for ${mon}`,
+    subject: `${firm} – sales data for ${mon}`,
     text:
-      `Dear Sir,\n\nThe sales data of S.G Industrial Traders for ${mon} is complete from our side. Please find:\n\n` +
+      `Dear Sir,\n\nThe sales data of ${firm} for ${mon} is complete from our side. Please find:\n\n` +
       `1. HSN summary for GSTR-1 (B2B and B2C in one file)\n2. Columnar sales register for the month\n3. Tally data (zip)\n\n` +
       `Please let us know if anything needs to be changed.\n\nThanking you,\nCA Mukul Verma`,
   };

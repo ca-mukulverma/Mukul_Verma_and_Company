@@ -13,6 +13,7 @@ import { extensionCanSg, sgExtensionVersionNeeded, saveTallyPort, tallyExtension
 import { RATE_MAP_KEYS } from "@/lib/sg-desk/learner";
 import { dmy, inr } from "@/lib/sg-desk/util";
 import { attempt, useDesk } from "./use-desk";
+import { StockRuleEditor } from "./stock-rule";
 
 export function TallyTab() {
   const desk = useDesk();
@@ -51,7 +52,7 @@ export function TallyTab() {
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-base">SG&apos;s TallyPrime</CardTitle>
+            <CardTitle className="text-base">{desk.client.short}&apos;s TallyPrime</CardTitle>
             <CardDescription>
               Work on the PC where TallyPrime runs, in Chrome with the MV Company Tally extension {sgExtensionVersionNeeded()} or later. On this computer:{" "}
               {ext ? `version ${ext}${extensionCanSg(ext) ? "" : " – please update"}` : "not installed"}.
@@ -172,13 +173,14 @@ function PatternEditor() {
     setDirty(true);
   };
   const vts = [...(p.sales_voucher_types ?? []), ...(p.receipt_voucher_types ?? [])];
+  const party = desk.client.salesExcel === "party-summary";
   const save = () => attempt(() => desk.saveProfile(p), "Pattern saved");
 
   return (
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-center gap-2 space-y-0 pb-2">
         <div>
-          <CardTitle className="text-base">How SG enters sales (learned from Tally – change if needed)</CardTitle>
+          <CardTitle className="text-base">How {desk.client.short} enters sales (learned from Tally – change if needed)</CardTitle>
           <CardDescription>
             Learned from {p.learned_from?.sales ?? 0} sales and {p.learned_from?.receipts ?? 0} receipts
           </CardDescription>
@@ -223,7 +225,8 @@ function PatternEditor() {
           const rates = Object.keys(s.rate_map ?? {}).sort((a, b) => (a === "default" ? 1 : b === "default" ? -1 : Number(a) - Number(b)));
           return (
             <div key={side} className="space-y-2">
-              <h3 className="font-semibold">{side === "credit" ? "Credit bills" : "Cash memos"}</h3>
+              <h3 className="font-semibold">{side === "credit" ? (party ? "Sales bills (Excel)" : "Credit bills") : party ? "Handwritten bills" : "Cash memos"}</h3>
+              {(s.stock_rule || desk.client.stockRule) && <StockRuleEditor rule={s.stock_rule} onChange={(r) => set([side, "stock_rule"], r)} />}
               <div className="grid gap-2 lg:grid-cols-2">
                 {row("Voucher type", ["voucher_type"], "vt")}
                 <label className="grid grid-cols-[12rem_1fr] items-center gap-2">
@@ -239,6 +242,7 @@ function PatternEditor() {
                 {row("Bill reference type", ["bill_type"])}
                 {row("Transport without GST", ["transport_nogst_ledger"], "ledger")}
                 {side === "credit" && row("New party ledgers under", ["party_group"])}
+                {side === "credit" && row("Customers without GSTIN (no ledger of their own) to", ["unregistered_ledger"], "ledger")}
                 {side === "cash" && row("Each customer's own ledger", ["match_party_ledger"], "bool")}
                 {side === "cash" && !s.match_party_ledger && row("Party ledger for all memos", ["party_ledger"], "ledger")}
                 {side === "cash" && row("Cash receipt with each memo", ["post_receipt"], "bool")}

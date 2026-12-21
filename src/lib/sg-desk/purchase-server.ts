@@ -9,18 +9,18 @@ import { Refused, type SgUser, key, update } from "./server";
 import { newId } from "./util";
 
 export const P = (name: string) => key(`purchase/${name}`);
-export const PINDEX = P("index.json");
+export const pIndexKey = () => P("index.json");
 export const pBatchKey = (id: string) => P(`batches/${id}.json`);
-export const PATTERN = P("pattern.json");
-export const RECORD = P("reco.json");
+export const patternKey = () => P("pattern.json");
+export const recordKey = () => P("reco.json");
 export const twoBKey = (month: string) => P(`gstr2b/${month}.json`);
 
 export async function readPIndex(): Promise<PBatchSummary[]> {
-  return (await readJson<PBatchSummary[]>(PINDEX))?.data ?? [];
+  return (await readJson<PBatchSummary[]>(pIndexKey()))?.data ?? [];
 }
 
 async function putSummary(batch: PBatch | null, id: string) {
-  await update<PBatchSummary[]>(PINDEX, () => [], (list) => {
+  await update<PBatchSummary[]>(pIndexKey(), () => [], (list) => {
     const rest = list.filter((b) => b.id !== id);
     return batch ? [...rest, summarizePurchase(batch)].sort((a, b) => b.created_at - a.created_at) : rest;
   });
@@ -113,5 +113,5 @@ export async function deletePBatch(id: string) {
 }
 
 export async function readRecord(): Promise<RecoRecord> {
-  return (await readJson<RecoRecord>(RECORD))?.data ?? emptyRecord();
+  return (await readJson<RecoRecord>(recordKey()))?.data ?? emptyRecord();
 }

@@ -21,7 +21,8 @@
 // stock items) and its vouchers month by month, and gives them to that page.
 // Export requests only, built here: nothing is changed in Tally.
 //
-// SG Desk (docs/SG_DESK.md, from 1.5.0), from the app's SG Desk pages only:
+// SG Desk (docs/SG_DESK.md, from 1.5.0), from the app's SG Desk pages only (and from 1.8.0 the Amrapali Desk
+// window, the same engine for Amrapali Jewellers):
 //   sg-tally-export  any Export request the page builds (reading SG's
 //                    company: masters, sales and receipt vouchers)
 //   sg-tally-import  one object into the company the page names, after a
@@ -32,8 +33,11 @@
 const APP_ORIGIN = "__APP_ORIGIN__";
 const HOSTS = ["127.0.0.1", "localhost"];
 
+// The pages of the SG Desk engine: SG Desk (old page and its window) and, from 1.8.0, the Amrapali Desk window
+// (docs/AMRAPALI_DESK.md). Same rules for all: each request names its company, nothing deleted or cancelled.
+const SG_DESK_PAGES = ["/dashboard/sg-desk", "/accounts/sg", "/accounts/amrapali"];
 function fromSgDesk(sender) {
-  return typeof sender.url === "string" && (sender.url.startsWith(`${APP_ORIGIN}/dashboard/sg-desk`) || sender.url.startsWith(`${APP_ORIGIN}/accounts/sg`));
+  return typeof sender.url === "string" && SG_DESK_PAGES.some((p) => sender.url.startsWith(`${APP_ORIGIN}${p}`));
 }
 
 // The desk windows that run their own engine (docs/ACCOUNTS.md): Gudakesa Desk, and from 1.7.0 Mangalnath &

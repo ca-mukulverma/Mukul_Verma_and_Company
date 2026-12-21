@@ -10,8 +10,9 @@ made from made-up data (see "Tests").
 
 ## 1. What staff see
 
-- Menu **Accounts** (key `g y`): one card per client: **SG Industrial Traders** (`g j`) and
-  **Gudakesa Technologies** (`g g`). Staff see only the clients the Admin gave them.
+- Menu **Accounts** (key `g y`): one card per client: **SG Industrial Traders** (`g j`),
+  **Gudakesa Technologies** (`g g`), **Mangalnath & Clump** (`g n`) and **Amrapali Jewellers** (`g v`,
+  docs/AMRAPALI_DESK.md). Staff see only the clients the Admin gave them.
 - A card's **Open** button opens the desk in **its own browser window**, so the MVC app itself stays light.
   - SG: `/accounts/sg`, the same SG Desk screens as before. The old page still works.
   - Gudakesa: `/accounts/gudakesa`, the desktop Gudakesa Desk (v1.4.1): the same dark menu with the same 19

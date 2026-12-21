@@ -9,13 +9,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { inr, monthName } from "@/lib/sg-desk/util";
-import { PROMPT, type SgDesk } from "./desk-client";
+import { type SgDesk } from "./desk-client";
 import { attempt, useDesk } from "./use-desk";
 
 type Seen = Awaited<ReturnType<SgDesk["creditInspect"]>>;
 
 export function BringInTab({ go }: { go: (tab: string) => void }) {
   const desk = useDesk();
+  const party = desk.client.salesExcel === "party-summary";
   return (
     <div className="space-y-4">
       <div className="grid gap-4 lg:grid-cols-2">
@@ -47,7 +48,7 @@ export function BringInTab({ go }: { go: (tab: string) => void }) {
                 {desk.index.map((b) => (
                   <tr key={b.id} className="border-t">
                     <td className="py-1">{b.filename}</td>
-                    <td>{b.kind === "credit" ? "Credit bills" : "Cash memos"}</td>
+                    <td>{b.kind === "credit" ? (party ? "Sales Excel" : "Credit bills") : party ? "Handwritten bills" : "Cash memos"}</td>
                     <td>{b.month ? monthName(b.month) : "-"}</td>
                     <td className="text-right">{b.count}</td>
                     <td className="text-right">{b.posted}</td>
@@ -59,7 +60,7 @@ export function BringInTab({ go }: { go: (tab: string) => void }) {
                           size="icon"
                           variant="ghost"
                           title="Delete this file"
-                          onClick={() => confirm(`Delete '${b.filename}' and its ${b.count} bill(s) from SG Desk? Tally is not touched.`) && attempt(() => desk.deleteBatch(b.id), "Deleted")}
+                          onClick={() => confirm(`Delete '${b.filename}' and its ${b.count} bill(s) from ${desk.client.short} Desk? Tally is not touched.`) && attempt(() => desk.deleteBatch(b.id), "Deleted")}
                         >
                           <Trash2 className="h-4 w-4" />
                         </Button>
@@ -79,18 +80,28 @@ export function BringInTab({ go }: { go: (tab: string) => void }) {
 function CreditCard({ go }: { go: (tab: string) => void }) {
   const desk = useDesk();
   const input = useRef<HTMLInputElement>(null);
+  const input2 = useRef<HTMLInputElement>(null);
+  const party = desk.client.salesExcel === "party-summary";
   const [file, setFile] = useState<File | null>(null);
+  const [gstr1, setGstr1] = useState<File | null>(null);
   const [seen, setSeen] = useState<Seen | null>(null);
   const [withDupes, setWithDupes] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const pick = async (f: File | undefined) => {
+  const look = async (f: File | null, g: File | null) => {
     setSeen(null);
-    setFile(f ?? null);
     if (!f) return;
     setBusy(true);
-    setSeen((await attempt(() => desk.creditInspect(f))) ?? null);
+    setSeen((await attempt(() => desk.creditInspect(f, g))) ?? null);
     setBusy(false);
+  };
+  const pick = async (f: File | undefined) => {
+    setFile(f ?? null);
+    await look(f ?? null, gstr1);
+  };
+  const pick2 = async (g: File | undefined) => {
+    setGstr1(g ?? null);
+    await look(file, g ?? null);
   };
   const bring = async () => {
     if (!file || !seen) return;
@@ -101,7 +112,9 @@ function CreditCard({ go }: { go: (tab: string) => void }) {
       toast.success(`${r.count} credit bill(s) brought in` + (r.skipped.length ? `; ${r.skipped.length} already brought in earlier were left out` : ""));
       setSeen(null);
       setFile(null);
+      setGstr1(null);
       if (input.current) input.current.value = "";
+      if (input2.current) input2.current.value = "";
       go("check");
     }
   };
@@ -110,18 +123,39 @@ function CreditCard({ go }: { go: (tab: string) => void }) {
     <Card>
       <CardHeader className="pb-2">
         <CardTitle className="flex items-center gap-2 text-base">
-          <FileSpreadsheet className="h-4 w-4" /> Credit bills – GSTR-1 Excel
+          <FileSpreadsheet className="h-4 w-4" /> {party ? "Sales bills – Party wise GSTR1 Summary" : "Credit bills – GSTR-1 Excel"}
         </CardTitle>
-        <CardDescription>The GSTR-1 Excel (.xlsx) from the billing software. Its HSN sheet is read too.</CardDescription>
+        <CardDescription>
+          {party
+            ? "1. The Party wise GSTR1 Summary (.xls or .xlsx) from the billing software. 2. The month's GSTR-1 Excel of the offline tool (the 'HSN' workbook, optional but better): it gives the GST rates of the B2B bills, the B2C rate totals the other bills are split to, and the HSN summary."
+            : "The GSTR-1 Excel (.xlsx) from the billing software. Its HSN sheet is read too."}
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
-        <input ref={input} type="file" accept=".xlsx,.xlsm" disabled={busy} onChange={(e) => pick(e.target.files?.[0])} className="block text-sm" />
+        <div>
+          {party && <div className="mb-1 font-medium">1. Party wise GSTR1 Summary</div>}
+          <input ref={input} type="file" accept={party ? ".xls,.xlsx,.xlsm" : ".xlsx,.xlsm,.xls"} disabled={busy} onChange={(e) => pick(e.target.files?.[0])} className="block text-sm" />
+        </div>
+        {party && (
+          <div>
+            <div className="mb-1 font-medium">2. GSTR-1 Excel (offline tool workbook) – optional</div>
+            <input ref={input2} type="file" accept=".xlsx,.xlsm" disabled={busy} onChange={(e) => pick2(e.target.files?.[0])} className="block text-sm" />
+          </div>
+        )}
+        {busy && <p className="text-muted-foreground">Reading…</p>}
         {seen && (
           <div className="space-y-2 rounded border p-3">
             <div>
               <b>{seen.bills.length}</b> bills, {inr(total)} (sheet &apos;{seen.sheet}&apos;)
+              {seen.period ? ` – ${seen.period.from.split("-").reverse().join("-")} to ${seen.period.to.split("-").reverse().join("-")}` : ""}
             </div>
-            <div>{seen.hsn ? `HSN sheet found: ${seen.hsn.rows.length} line(s)` : <span className="text-amber-600">No HSN sheet in this Excel – it can be loaded later.</span>}</div>
+            <div>{seen.hsn ? `HSN sheet found: ${seen.hsn.rows.length} line(s)` : <span className="text-amber-600">No HSN sheet {party ? "(no GSTR-1 Excel chosen)" : "in this Excel"} – it can be loaded later.</span>}</div>
+            {seen.docs && seen.docs.count !== seen.bills.length && (
+              <div className="text-amber-600">
+                The GSTR-1 Excel lists {seen.docs.count} invoices ({seen.docs.from} to {seen.docs.to}); the summary has {seen.bills.length}.
+              </div>
+            )}
+            {seen.report && <SplitReportView report={seen.report} />}
             {seen.dupes.length > 0 && (
               <div className="space-y-1">
                 <div className="text-amber-600">
@@ -165,7 +199,7 @@ function CashCard() {
     if (url) window.open(url, "_blank", "noopener");
   };
   const copy = async () => {
-    await navigator.clipboard.writeText(PROMPT);
+    await navigator.clipboard.writeText(desk.prompt);
     toast.success("Prompt copied. In claude.ai: attach the PDF, paste the prompt, send.");
   };
   const add = async () => {
@@ -174,7 +208,7 @@ function CashCard() {
     const n = await attempt(() => desk.cashPaste(current.id, reply));
     setBusy(false);
     if (n !== undefined) {
-      toast.success(`${n} cash memo(s) added – check them on Check & Post`);
+      toast.success(`${n} ${desk.client.memoWord} added – check them on Check & Post`);
       setReply("");
     }
   };
@@ -182,7 +216,7 @@ function CashCard() {
     <Card>
       <CardHeader className="pb-2">
         <CardTitle className="flex items-center gap-2 text-base">
-          <FileText className="h-4 w-4" /> Cash memos – scanned PDF
+          <FileText className="h-4 w-4" /> {desk.client.code === "sg" ? "Cash memos" : "Handwritten bills"} – scanned PDF
         </CardTitle>
         <CardDescription>Read with Claude (claude.ai): copy the prompt, attach the PDF there, paste Claude&apos;s whole reply here.</CardDescription>
       </CardHeader>
@@ -232,5 +266,44 @@ function CashCard() {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+// How the summary's bills were split by GST rate, and the check against the GSTR-1 Excel (Amrapali)
+function SplitReportView({ report }: { report: NonNullable<Seen["report"]> }) {
+  return (
+    <div className="space-y-1">
+      <div>
+        GST rates: {report.b2b_from_template} B2B bill(s) from the GSTR-1 Excel, {report.single_rate} of one rate, {report.worked_out} worked out from the tax
+        {report.worked_out ? " (marked on the bill – check them)" : ""}.
+      </div>
+      {report.check && (
+        <table className="text-xs">
+          <thead className="text-muted-foreground">
+            <tr>
+              <th className="pr-3 text-left">B2C + nil at</th>
+              <th className="pr-3 text-right">Bills</th>
+              <th className="pr-3 text-right">GSTR-1 Excel</th>
+              <th className="text-right">Difference</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.check.map((r) => (
+              <tr key={r.rate} className={Math.abs(r.diff) > 5 ? "text-destructive" : ""}>
+                <td className="pr-3">{r.rate}%</td>
+                <td className="pr-3 text-right">{inr(r.bills)}</td>
+                <td className="pr-3 text-right">{inr(r.gstr1)}</td>
+                <td className="text-right">{inr(r.diff)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {report.b2b_check.map((p) => (
+        <div key={p.bill_no} className="text-amber-600">
+          {p.bill_no}: {p.problem}
+        </div>
+      ))}
+    </div>
   );
 }

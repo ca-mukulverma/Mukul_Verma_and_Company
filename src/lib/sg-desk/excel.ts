@@ -313,12 +313,21 @@ export function cellValue(v: any): Cell {
 export class ExcelError extends Error {}
 
 export async function readSheets(buffer: ArrayBuffer): Promise<Sheets> {
+  // an old .xls (Excel 97-2003), as some billing software gives it
+  const { isCompoundFile, readXls } = await import("./xls");
+  if (isCompoundFile(new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 512)))) {
+    try {
+      return readXls(buffer);
+    } catch (e) {
+      throw new ExcelError(`This .xls file could not be read (${(e as Error).message}). Open it in Excel and save it as .xlsx.`);
+    }
+  }
   const ExcelJS = (await import("exceljs")).default;
   const book = new ExcelJS.Workbook();
   try {
     await book.xlsx.load(buffer);
   } catch {
-    throw new ExcelError("This file could not be read. It must be an Excel .xlsx file (an old .xls: open it in Excel and save it as .xlsx).");
+    throw new ExcelError("This file could not be read. It must be an Excel file (.xlsx or .xls).");
   }
   const out: Sheets = {};
   for (const ws of book.worksheets) {
