@@ -44,6 +44,8 @@ export interface DeskClient {
   memoWord: string;
   // Amrapali: every bill CGST + SGST unless "IGST (outside state)" is ticked on it
   gstTick: boolean;
+  // Amrapali: one HSN per stock item for the month, figures from the bills (item-hsn.ts); SG: the HSN sheet and rows per memo
+  hsnByItem: boolean;
   // Amrapali: how each bill was paid (cash / UPI / bank transfer / cards) and the receipt entered with it (null: none)
   payments: PaymentSetup | null;
 }
@@ -154,6 +156,7 @@ export const SG_CLIENT: DeskClient = {
   stockRule: null,
   memoWord: "cash memos",
   gstTick: false,
+  hsnByItem: false,
   payments: null,
 };
 
@@ -178,6 +181,7 @@ export const AMRAPALI_CLIENT: DeskClient = {
   stockRule: AMRAPALI_STOCK_RULE,
   memoWord: "handwritten bills",
   gstTick: true,
+  hsnByItem: true,
   payments: DEFAULT_PAYMENTS,
 };
 

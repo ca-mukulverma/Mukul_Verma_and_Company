@@ -49,7 +49,8 @@ Bring in bills → **Sales bills – Party wise GSTR1 Summary**:
    - `b2b`: each B2B invoice per rate;
    - `b2cs`: the B2C value per rate;
    - `exemp`: nil-rated sales;
-   - `hsn(b2b)` / `hsn(b2c)`: the HSN summary, which is the HSN gate for entering the bills;
+   - `hsn(b2b)` / `hsn(b2c)`: the software's total per rate, compared in **HSN by stock item** (see 2c). It does not
+     stop bills;
    - `docs`: the invoice count.
 
    It is read by `src/lib/sg-desk/xlsx-lite.ts`. That reader takes about half a second, where exceljs takes
@@ -111,8 +112,6 @@ handwritten pad, comes in as **CGST + SGST**. A bill is IGST only when **IGST (o
   the buyer's state.
 - **Points to look at:** a bill the summary calls Tax Type **Central**, or a handwritten bill on which IGST was read,
   says so and asks whether to tick it.
-- **The HSN gate** compares the bills with the GSTR-1 Excel per tax head. If the return has IGST on a bill that is
-  not ticked, the month stops there and the message names the Tax Type Central bills to tick.
 - In code: `setIgst()` in `excel.ts`; `bill.igst_tick` decides `isInterState()` in `voucher.ts`.
 
 ### 2b. Payment received, with every bill (from the client, 22-Dec-2026)
@@ -144,6 +143,33 @@ paid. Any mix is fine.
 - **Edits and Check against Tally:** the receipt is found in Tally by the party and the amount received.
 - In code: `PAY_MODES`, `activePayments()`, `paymentOf()`, `paymentFromMemo()` in `clients.ts`; the receipt in
   `plan()` and `receiptXml()` in `voucher.ts`.
+
+### 2c. HSN by stock item, and Clear HSN (from the client, 22-Dec-2026)
+
+Check & Post → **HSN by stock item**. It replaces, for Amrapali only, SG's HSN sheet gate and the HSN rows on each
+handwritten bill. SG Desk is unchanged (`hsnByItem` in `clients.ts`).
+
+- **One HSN per stock item for the month:** Gems, Jewellery, Gift 5%, Gift 18% (and Nil-rated when a bill has it).
+  Type it and **Save**. A new month starts with the last saved month's HSNs, to be looked at and saved.
+- **Figures come from the bills**, Excel and handwritten, split B2B / B2C by the buyer's GSTIN. So the working always
+  ties to the bills. Open a stock item to see its bills.
+- **Quantity:** typed on each bill (on the bill itself, or in the stock item's list of bills), also after the bill is
+  in Tally; it does not go to Tally. A handwritten line's weight is used when it is in the stock item's unit. A total
+  typed for the stock item (B2B, B2C) is used instead of the bills' sum. Missing quantity is a point to look at and
+  does not stop bills.
+- **Part under another HSN** (coins, silver articles): add it under the stock item with its value and quantity; the
+  rest stays under the stock item's HSN.
+- **Software's taxable:** the total of the billing software, typed or from the GSTR-1 Excel of Bring in bills. It is
+  compared with the Excel bills only (the software does not have the handwritten ones). A difference above ₹5 is
+  shown in red and does not stop bills.
+- **Estimated split:** bills whose two GST rates were worked out from the tax are marked until they are checked.
+- **Entering in Tally** (one bill, all checked, or the import file) needs a saved HSN for each stock item on the bills.
+- **Clear HSN** takes out the month's loaded HSN sheet, the HSNs and totals typed, and the HSN file under Send to
+  client. Bills, their quantities and payments, and vouchers in Tally stay. Then type the HSNs again and Save.
+- **Excel:** hsn(b2b), hsn(b2c), Check, Stock items, Bills by stock item. Send to client uses the same. After changing
+  HSNs or quantities, make the file there again.
+- In code: `item-hsn.ts` (the working), `item-hsn-dialog.tsx` (the screen), `amrapali-desk/hsn_items.json` (R2, one
+  entry per month), `hsn_qty` on the bill.
 
 ### 3. Purchases and GSTR-2B
 
@@ -238,7 +264,7 @@ November 2026: Party wise GSTR1 Summary (.xls) and the GSTR-1 offline-tool workb
 | Bills of one rate | 77 |
 | Bills worked out as two rates | 17 |
 | B2C + nil per rate vs GSTR-1 (0 / 0.25 / 3 / 5%) | −0.03 / −1.22 / +1.94 / −0.69 |
-| Bills vs `hsn(b2b)` + `hsn(b2c)` | taxable exact; tax within paise, so the HSN gate lets the bills be entered |
+| Bills vs `hsn(b2b)` + `hsn(b2c)` | taxable exact; tax within paise |
 
 The 4 sample handwritten bills (Sr. 1119–1122) were used to write the prompt.
 
@@ -257,6 +283,9 @@ The 4 sample handwritten bills (Sr. 1119–1122) were used to write the prompt.
 - the prompts;
 - the IGST tick (import, bill edit, HSN gate message) and the receipt for payments received (each way, part paid,
   credit bill, wrong amounts, the handwritten pad's boxes).
+
+`tests/sg-desk/item-hsn.test.mjs` covers HSN by stock item: ties to the bills, quantity, parts, the software's total,
+the stop before Tally, Clear.
 
 Fixture: `tests/sg-desk/files/party-summary.xls` (made-up parties and GSTINs).
 

@@ -30,6 +30,8 @@ export interface Ctx {
   existing: Record<string, string[]>;
   seller: Seller;
   company: string;
+  // Amrapali: HSN is typed per stock item for the month, not on each handwritten bill
+  hsnByItem: boolean;
 }
 
 export function makeCtx(p: {
@@ -40,6 +42,7 @@ export function makeCtx(p: {
   existing: Record<string, string[]> | null;
   seller: Seller;
   company: string;
+  hsnByItem?: boolean;
 }): Ctx {
   const m = p.masters;
   return {
@@ -53,6 +56,7 @@ export function makeCtx(p: {
     existing: p.existing ?? {},
     seller: p.seller,
     company: p.company,
+    hsnByItem: !!p.hsnByItem,
   };
 }
 
@@ -120,7 +124,7 @@ export function view(ctx: Ctx, bill: Bill): View {
       p = empty(`Could not prepare voucher: ${(e as Error).message}`);
     }
   } else p = empty("Read everything from Tally first (Tally & Pattern).");
-  if (!bill.posted) {
+  if (!bill.posted && !ctx.hsnByItem) {
     const hp = hsnProblems(bill);
     if (hp.length) p.errors = [...p.errors, ...hp];
   }
@@ -370,7 +374,7 @@ export function hsnSuggestions(ctx: Ctx): Record<string, { hsn: string; desc: st
 // Pre-filled HSN rows for a memo without any: one per memo line, the HSN
 // most used at its rate (not saved until a person acts)
 export function suggestedHsnRows(ctx: Ctx, bill: Bill) {
-  if (bill.kind !== "cash" || (bill.hsn_rows ?? []).length) return null;
+  if (ctx.hsnByItem || bill.kind !== "cash" || (bill.hsn_rows ?? []).length) return null;
   const sug = hsnSuggestions(ctx);
   const rows = (bill.items ?? [])
     .filter((i) => i.amount)

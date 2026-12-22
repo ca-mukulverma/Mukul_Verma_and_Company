@@ -14,6 +14,7 @@ import { readExcelQuick } from "@/lib/sg-desk/xlsx-lite";
 import * as D from "@/lib/sg-desk/desk";
 import { finalise, gstr1Bills, readSheets, setIgst } from "@/lib/sg-desk/excel";
 import * as H from "@/lib/sg-desk/hsn";
+import * as I from "@/lib/sg-desk/item-hsn";
 import { HsnRules, returnXlsx } from "@/lib/sg-desk/gstr-hsn";
 import { learn } from "@/lib/sg-desk/learner";
 import { Pack, PackSlot, monthLong } from "@/lib/sg-desk/pack";
@@ -54,6 +55,8 @@ export class SgDesk {
   settings: Settings = structuredClone(D.DEFAULT_SETTINGS) as Settings;
   profile: Profile | null = null;
   memory: Memory = { party: {}, item: {}, hsn: {} };
+  // Amrapali: each month's HSN per stock item
+  hsnMonths: I.HsnMonths = {};
   syncInfo: any = null;
   existing: Record<string, string[]> = {};
   masters: Masters | null = null;
@@ -82,7 +85,7 @@ export class SgDesk {
     const m = this.masters
       ? { ...this.masters, ledgers: [...this.masters.ledgers.filter((l) => !this.added.ledgers.some((a) => a.name === l.name)), ...this.added.ledgers], items: [...this.masters.items, ...this.added.items.filter((a) => !this.masters!.items.some((i) => i.name === a.name))] }
       : null;
-    this.ctx = D.makeCtx({ profile: this.profile, masters: m, memory: this.memory, index: this.index, existing: this.existing, seller: this.settings.seller, company: this.settings.company });
+    this.ctx = D.makeCtx({ profile: this.profile, masters: m, memory: this.memory, index: this.index, existing: this.existing, seller: this.settings.seller, company: this.settings.company, hsnByItem: this.client.hsnByItem });
     this.changed();
   }
 
@@ -94,6 +97,7 @@ export class SgDesk {
     this.settings = { ...D.DEFAULT_SETTINGS, ...(data.settings ?? {}), seller: { ...this.client.seller, ...(data.settings?.seller ?? {}) } };
     this.profile = this.withRule(data.profile);
     this.memory = { party: {}, item: {}, hsn: {}, ...(data.memory ?? {}) };
+    this.hsnMonths = data.hsn_items ?? {};
     this.syncInfo = data.sync_info;
     this.existing = data.existing ?? {};
     this.added = { ledgers: [], items: [], ...(data.masters_added ?? {}) };
@@ -399,11 +403,71 @@ export class SgDesk {
     );
   }
 
+  // ── HSN by stock item (Amrapali; item-hsn.ts) ───────────────────────────
+
+  // GST rate -> stock item, from the pattern's stock rule
+  ruleNames(): Record<string, string> {
+    return this.profile?.credit?.stock_rule?.items ?? this.client.stockRule?.items ?? {};
+  }
+
+  monthBatches(month: string, reload = false) {
+    return Promise.all(D.batchesOfMonth(this.index, month).map((b) => this.batch(b.id, reload)));
+  }
+
+  itemHsnWorking(batches: Batch[], table: I.HsnTable) {
+    return I.itemWorking(batches, table, this.ruleNames(), this.hsnRules());
+  }
+
+  async saveItemHsn(month: string, table: I.HsnTable) {
+    const rates = I.cleanTable(table);
+    for (const [rate, e] of Object.entries(rates)) {
+      const name = I.itemName(this.ruleNames(), rate);
+      if (e.hsn && !I.hsnValid(e.hsn)) throw new D.DeskError(`${name}: HSN ${e.hsn} must be 4, 6 or 8 digits.`);
+      for (const p of e.parts ?? []) if (!I.hsnValid(p.hsn)) throw new D.DeskError(`${name}: the other HSN ${p.hsn || "(blank)"} must be 4, 6 or 8 digits.`);
+    }
+    const { data } = await this.api.post("/api/sg-desk/doc", { op: "hsn_month", month, rates });
+    this.hsnMonths = { ...this.hsnMonths, [month]: data.saved };
+    this.changed();
+  }
+
+  // Takes out the month's HSN: the loaded HSN sheets, the HSNs typed and the HSN file of the month pack. Bills stay.
+  async clearHsn(month: string) {
+    for (const b of await this.monthBatches(month, true)) if (b.info?.hsn) await this.patch(b.id, [{ op: "info", info: { hsn: null, hsn_file: null } }]);
+    const { data } = await this.api.post("/api/sg-desk/doc", { op: "hsn_month", month, rates: null });
+    this.hsnMonths = { ...this.hsnMonths, [month]: data.saved };
+    this.changed();
+    if ((await this.pack(month)).pack.files.hsn) await this.packRemove(month, "hsn");
+  }
+
+  // Quantity is only for the HSN working, not in the Tally voucher: a checked or entered bill stays as it is
+  async setHsnQty(billId: string, rate: string, qty: number | null) {
+    const b = this.must(billId);
+    const all = { ...(b.hsn_qty ?? {}) };
+    if (qty === null) delete all[rate];
+    else all[rate] = qty;
+    b.hsn_qty = all;
+    await this.saveBills(b.batch_id, [b]);
+  }
+
+  // Why this file's bills cannot be entered because of HSN ("" = they can)
+  hsnStop(batch: Batch, bills: Bill[] = batch.bills): string {
+    if (this.client.hsnByItem) {
+      const month = this.index.find((x) => x.id === batch.id)?.month || String(bills[0]?.date ?? "").slice(0, 7);
+      return I.itemHsnStop(bills, this.hsnMonths, month, this.ruleNames());
+    }
+    if (batch.kind !== "credit") return "";
+    const hc = D.creditHsnCheck(batch);
+    return hc.ok ? "" : hc.message;
+  }
+
   // GSTR-1 Table 12: hsn(b2b), hsn(b2c) and a Check sheet in one Excel
   async hsnSave(month: string): Promise<Blob> {
-    const w = await this.hsnWorking(month);
+    const byItem = this.client.hsnByItem;
+    if (byItem && !I.monthTable(this.hsnMonths, month).saved) throw new D.DeskError(`HSN is not saved for ${monthLong(month)}. Check & Post → HSN by stock item: type one HSN for each stock item and Save.`);
+    const items = byItem ? this.itemHsnWorking(await this.monthBatches(month), I.monthTable(this.hsnMonths, month).table) : null;
+    const w = items ?? (await this.hsnWorking(month));
     if (!w.ret.b2b.length && !w.ret.b2c.length) throw new D.DeskError("Nothing to save: no HSN lines yet for this month.");
-    const out = await returnXlsx(w.ret, { firm: this.settings.seller.name || "S.G Industrial Traders", gstin: this.settings.seller.gstin, period: monthLong(month), tie: w.tie });
+    const out = await returnXlsx(w.ret, { firm: this.settings.seller.name || "S.G Industrial Traders", gstin: this.settings.seller.gstin, period: monthLong(month), tie: w.tie, sheets: items ? I.detailSheets(items) : undefined });
     return new Blob([out], { type: XLSX });
   }
 
@@ -426,7 +490,7 @@ export class SgDesk {
   }
 
   async packHsn(month: string) {
-    return this.packPut(month, "hsn", await this.hsnSave(month), `SG_HSN_B2B_B2C_${month}.xlsx`);
+    return this.packPut(month, "hsn", await this.hsnSave(month), `${this.client.short}_HSN_B2B_B2C_${month}.xlsx`);
   }
 
   // The month's sales vouchers from Tally, as the columnar register
@@ -704,9 +768,8 @@ export class SgDesk {
   }
 
   private async hsnGate(bill: Bill) {
-    if (bill.kind !== "credit") return;
-    const hc = D.creditHsnCheck(await this.batch(bill.batch_id));
-    if (!hc.ok) throw new D.DeskError(hc.message);
+    const stop = this.hsnStop(await this.batch(bill.batch_id), [bill]);
+    if (stop) throw new D.DeskError(stop);
   }
 
   // Sales voucher, then (cash memo) the cash Receipt. A retry sends only the
@@ -757,10 +820,8 @@ export class SgDesk {
     const batch = await this.batch(batchId, true);
     const todo = batch.bills.filter((b) => b.checked && !b.posted);
     if (!todo.length) throw new D.DeskError("No checked bill is waiting. Mark bills as checked first.");
-    if (batch.kind === "credit") {
-      const hc = D.creditHsnCheck(batch);
-      if (!hc.ok) throw new D.DeskError(hc.message);
-    }
+    const stopped = this.hsnStop(batch, batch.bills.filter((b) => b.checked && !b.posted));
+    if (stopped) throw new D.DeskError(stopped);
     const out: [boolean, string][] = [];
     for (const [n, b] of todo.entries()) {
       if (stop()) break;
@@ -781,10 +842,8 @@ export class SgDesk {
   // All checked bills of a file as one Tally import file
   async batchXml(batchId: string): Promise<Blob> {
     const batch = await this.batch(batchId, true);
-    if (batch.kind === "credit") {
-      const hc = D.creditHsnCheck(batch);
-      if (!hc.ok) throw new D.DeskError(hc.message);
-    }
+    const stopped = this.hsnStop(batch, batch.bills.filter((b) => b.checked && !b.posted));
+    if (stopped) throw new D.DeskError(stopped);
     const parts: string[] = [];
     for (const b of batch.bills) {
       if (!b.checked || b.posted || b.reentry) continue;

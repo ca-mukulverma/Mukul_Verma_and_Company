@@ -16,10 +16,12 @@ import { gstinValid, stateFromGstin } from "@/lib/sg-desk/matcher";
 import { billRates, taxableAt, transportRate } from "@/lib/sg-desk/excel";
 import { gstinCheck, nameMatch } from "@/lib/sg-desk/desk";
 import * as H from "@/lib/sg-desk/hsn";
+import * as I from "@/lib/sg-desk/item-hsn";
 import type { Batch, Bill } from "@/lib/sg-desk/types";
 import { dmy, inr } from "@/lib/sg-desk/util";
 import { cn } from "@/lib/utils";
 import { STATUS_STYLE } from "./check-post-tab";
+import { QtyInput } from "./item-hsn-dialog";
 import { attempt, useDesk } from "./use-desk";
 
 const num = (v: string) => (v.trim() === "" ? 0 : Number(v.replace(/,/g, "")) || 0);
@@ -265,7 +267,9 @@ export function BillEditor({ bill, batch, onNext }: { bill: Bill; batch: Batch; 
             )}
           </div>
 
-          {bill.kind === "cash" && (
+          {desk.client.hsnByItem && <BillQty bill={bill} dirty={dirty} />}
+
+          {bill.kind === "cash" && !desk.client.hsnByItem && (
             <div className="space-y-1 rounded border p-2">
               <div className="flex items-center gap-2 font-medium">
                 HSN for the GST return
@@ -847,5 +851,31 @@ function ReasonDialog({ mode, onClose, bill }: { mode: null | "alter" | "create"
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+// Amrapali: the bill's quantity per stock item for the HSN working; can be typed after the bill is in Tally too
+function BillQty({ bill, dirty }: { bill: Bill; dirty: boolean }) {
+  const desk = useDesk();
+  const names = desk.ruleNames();
+  const { table } = I.monthTable(desk.hsnMonths, desk.index.find((x) => x.id === bill.batch_id)?.month || String(bill.date ?? "").slice(0, 7));
+  const rates = Object.entries(I.billByRate(bill)).filter(([, h]) => h.taxable);
+  if (!rates.length) return null;
+  return (
+    <div className="space-y-2 rounded border p-2">
+      <div className="font-medium">
+        Quantity for the HSN working <span className="text-xs font-normal text-muted-foreground">{dirty ? "save the bill's changes first" : "saved as you leave the box; it does not go to Tally"}</span>
+      </div>
+      <div className="flex flex-wrap gap-3">
+        {rates.map(([rate, h]) => {
+          const uqc = table[rate]?.uqc || I.blankItem(rate, names).uqc;
+          return (
+            <Field key={rate} label={`${I.itemName(names, rate)} (${inr(h.taxable)}), ${uqc}`}>
+              <QtyInput billId={bill.id} rate={rate} {...I.billQty(bill, rate, uqc)} disabled={dirty} />
+            </Field>
+          );
+        })}
+      </div>
+    </div>
   );
 }

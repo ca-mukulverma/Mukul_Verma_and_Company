@@ -14,6 +14,7 @@ import * as H from "@/lib/sg-desk/hsn";
 import type { Batch, Bill } from "@/lib/sg-desk/types";
 import { dmy, inr, monthName } from "@/lib/sg-desk/util";
 import { cn } from "@/lib/utils";
+import { ItemHsnDialog } from "./item-hsn-dialog";
 import { BillEditor } from "./bill-editor";
 import { attempt, download, useDesk } from "./use-desk";
 
@@ -84,7 +85,8 @@ export function CheckPostTab() {
     setSel(n?.id ?? after.id);
   };
 
-  const hc = live?.kind === "credit" ? D.creditHsnCheck(live) : null;
+  const hc = live?.kind === "credit" && !desk.client.hsnByItem ? D.creditHsnCheck(live) : null;
+  const itemStop = live && desk.client.hsnByItem ? desk.hsnStop(live) : "";
   const counts = live ? live.bills.reduce((a, b) => ((a[desk.status(b)[0]] = (a[desk.status(b)[0]] ?? 0) + 1), a), {} as Record<string, number>) : {};
 
   const postAll = async () => {
@@ -153,9 +155,9 @@ export function CheckPostTab() {
               <ShieldCheck className="mr-1 h-4 w-4" /> Check against Tally
             </Button>
             <Button size="sm" variant="outline" onClick={() => setHsnOpen(true)}>
-              <FileSpreadsheet className="mr-1 h-4 w-4" /> HSN summary (B2B + B2C)
+              <FileSpreadsheet className="mr-1 h-4 w-4" /> {desk.client.hsnByItem ? "HSN by stock item" : "HSN summary (B2B + B2C)"}
             </Button>
-            <Button size="sm" variant="outline" disabled={!live} onClick={() => live && attempt(async () => download(await desk.batchXml(live.id), `SG_${live.kind}_${live.id}.xml`))}>
+            <Button size="sm" variant="outline" disabled={!live} onClick={() => live && attempt(async () => download(await desk.batchXml(live.id), `${desk.client.short}_${live.kind}_${live.id}.xml`))}>
               <Download className="mr-1 h-4 w-4" /> Tally import file
             </Button>
           </div>
@@ -169,6 +171,15 @@ export function CheckPostTab() {
           <input ref={hsnInput} type="file" accept=".xlsx,.xlsm" className="hidden" onChange={(e) => loadHsn(e.target.files?.[0])} />
           <Button size="sm" variant="outline" className="ml-auto" onClick={() => hsnInput.current?.click()}>
             Load HSN sheet
+          </Button>
+        </div>
+      )}
+
+      {itemStop && (
+        <div className="flex flex-wrap items-center gap-2 rounded border border-amber-400 bg-amber-50 p-2 text-sm dark:bg-amber-950/30">
+          <span>{itemStop}</span>
+          <Button size="sm" variant="outline" className="ml-auto" onClick={() => setHsnOpen(true)}>
+            HSN by stock item
           </Button>
         </div>
       )}
@@ -224,7 +235,22 @@ export function CheckPostTab() {
           )}
         </div>
       </div>
-      <HsnDialog open={hsnOpen} onOpenChange={setHsnOpen} months={months} month={m} />
+      {desk.client.hsnByItem ? (
+        <ItemHsnDialog
+          open={hsnOpen}
+          onOpenChange={setHsnOpen}
+          month={m}
+          onBill={(b) => {
+            setFileId(b.batch_id);
+            setFilter("all");
+            setQ("");
+            setSel(b.id);
+            setHsnOpen(false);
+          }}
+        />
+      ) : (
+        <HsnDialog open={hsnOpen} onOpenChange={setHsnOpen} months={months} month={m} />
+      )}
     </div>
   );
 }

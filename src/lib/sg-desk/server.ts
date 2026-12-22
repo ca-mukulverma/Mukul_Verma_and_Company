@@ -26,7 +26,7 @@ export const indexKey = () => key("batches/index.json");
 export const mastersKey = () => key("masters.json");
 
 // Documents the pages read and write whole
-export const DOCS = ["settings", "profile", "profile_learned", "memory", "sync_info", "existing", "masters_added"] as const;
+export const DOCS = ["settings", "profile", "profile_learned", "memory", "sync_info", "existing", "masters_added", "hsn_items"] as const;
 export type DocName = (typeof DOCS)[number];
 
 // The client a request is for (the x-desk header; none = SG, as the old pages send none)
