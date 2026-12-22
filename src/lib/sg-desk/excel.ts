@@ -100,6 +100,36 @@ export function transportTax(b: any, inter?: boolean): Record<string, number> {
 
 const sumBy = (rows: any[], k: string) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
 
+// Amrapali's GST tick: a bill's tax is CGST + SGST (half each, as the bills are split on import) unless "IGST (outside state)" is
+// ticked on it, then all IGST. The total tax and the bill's total do not change. A buyer with another state's
+// GSTIN charged CGST + SGST is served at the shop: place of supply the seller's state.
+export function setIgst<T extends Partial<Bill>>(b: T, on: boolean, sellerState = "Madhya Pradesh"): T {
+  const bb = b as any;
+  const split = (o: any) => {
+    const t = r2((Number(o.cgst) || 0) + (Number(o.sgst) || 0) + (Number(o.igst) || 0));
+    if (on) Object.assign(o, { igst: t, cgst: 0, sgst: 0 });
+    else {
+      const c = r2(t / 2);
+      Object.assign(o, { igst: 0, cgst: c, sgst: r2(t - c) });
+    }
+  };
+  const items: any[] = bb.items ?? [];
+  const lineTax = items.some((i) => i.cgst || i.sgst || i.igst);
+  if (lineTax) {
+    items.forEach(split);
+    bb.cgst = r2(sumBy(items, "cgst"));
+    bb.sgst = r2(sumBy(items, "sgst"));
+    bb.igst = r2(sumBy(items, "igst"));
+  } else split(bb);
+  bb.igst_tick = on;
+  bb.inter_state = on;
+  bb.extra = { ...(bb.extra ?? {}) };
+  const ps = stateFromGstin(String(bb.party?.gstin ?? ""));
+  if (!on && ps && ps !== sellerState) bb.extra.pos = sellerState;
+  else delete bb.extra.pos;
+  return b;
+}
+
 // Fill gaps (tax from rate etc.), work out the totals and the warnings
 export function finalise<T extends Partial<Bill>>(b: T): T {
   const w: string[] = [];

@@ -42,6 +42,86 @@ export interface DeskClient {
   stockRule: StockRule | null;
   // what the handwritten bills are called on screen
   memoWord: string;
+  // Amrapali: every bill CGST + SGST unless "IGST (outside state)" is ticked on it
+  gstTick: boolean;
+  // Amrapali: how each bill was paid (cash / UPI / bank transfer / cards) and the receipt entered with it (null: none)
+  payments: PaymentSetup | null;
+}
+
+// ── how a bill was paid (Amrapali) ───────────────────────────────────────────
+// Each bill says what was received in each way; the receipt voucher entered with the sale debits each way's ledger
+// (cash to Cash, the rest to its adjustment account) and credits the party. Nothing received: a credit bill.
+
+export type PayMode = "cash" | "upi" | "bank" | "credit_card" | "debit_card";
+
+export const PAY_MODES: { key: PayMode; label: string; ledger: string }[] = [
+  { key: "cash", label: "Cash", ledger: "Cash" },
+  { key: "upi", label: "UPI", ledger: "UPI Adjustment" },
+  { key: "bank", label: "Bank Transfer", ledger: "Bank Transfer Adjustment" },
+  { key: "credit_card", label: "Credit Card", ledger: "Credit Card Adjustment" },
+  { key: "debit_card", label: "Debit Card", ledger: "Debit Card Adjustment" },
+];
+
+export interface PaymentSetup {
+  enabled: boolean;
+  // the receipt voucher entered with the sale
+  voucher_type: string;
+  // way of payment -> the ledger debited for it
+  ledgers: Record<PayMode, string>;
+  narration_template: string;
+  // bill-wise reference of the receipt against the sale
+  bill_type: string;
+}
+
+export const DEFAULT_PAYMENTS: PaymentSetup = {
+  enabled: true,
+  voucher_type: "Receipt",
+  ledgers: Object.fromEntries(PAY_MODES.map((m) => [m.key, m.ledger])) as Record<PayMode, string>,
+  narration_template: "Received against bill no. {bill_no}",
+  bill_type: "Agst Ref",
+};
+
+/** The payment setup of a pattern side, when on. */
+export function activePayments(side: any): PaymentSetup | null {
+  const p = side?.payments;
+  return p && p.enabled ? ({ ...DEFAULT_PAYMENTS, ...p, ledgers: { ...DEFAULT_PAYMENTS.ledgers, ...(p.ledgers ?? {}) } } as PaymentSetup) : null;
+}
+
+/** A bill's payment, cleaned: known ways with an amount; anything else (an unsure "card", "cheque") kept to be sorted out. */
+export function paymentOf(bill: any): { modes: [PayMode, number][]; unknown: [string, number][]; received: number } {
+  const pay = bill?.payment && typeof bill.payment === "object" ? bill.payment : {};
+  const modes: [PayMode, number][] = [];
+  const unknown: [string, number][] = [];
+  for (const [k, v] of Object.entries(pay)) {
+    const n = Math.round((Number(v) || 0) * 100) / 100;
+    if (!n || k === "balance") continue;
+    if (PAY_MODES.some((m) => m.key === k)) modes.push([k as PayMode, n]);
+    else unknown.push([k, n]);
+  }
+  modes.sort((a, b) => PAY_MODES.findIndex((m) => m.key === a[0]) - PAY_MODES.findIndex((m) => m.key === b[0]));
+  const received = Math.round([...modes, ...unknown].reduce((a, [, n]) => a + n, 0) * 100) / 100;
+  return { modes, unknown, received };
+}
+
+/** The payment boxes read from a handwritten bill (CASH / CARD / UPI / CHEQUE / BALANCE) in the desk's ways. */
+export function paymentFromMemo(raw: Record<string, number>): { payment: Record<string, number>; notes: string[] } {
+  const out: Record<string, number> = {};
+  const notes: string[] = [];
+  const add = (k: string, v: number) => (out[k] = Math.round(((out[k] ?? 0) + v) * 100) / 100);
+  for (const [k0, v] of Object.entries(raw ?? {})) {
+    const n = Number(v) || 0;
+    if (!n) continue;
+    const k = k0.toLowerCase().replace(/[\s-]+/g, "_");
+    if (k === "balance") continue;
+    if (k === "cash" || k === "upi") add(k, n);
+    else if (k === "bank" || k === "bank_transfer" || k === "neft" || k === "rtgs" || k === "imps") add("bank", n);
+    else if (k === "credit_card" || k === "debit_card") add(k, n);
+    else if (k === "cheque" || k === "chq") {
+      add("bank", n);
+      notes.push(`Cheque ${n.toFixed(2)} is put under Bank Transfer: check it.`);
+    } else add(k, n); // "card": credit or debit is chosen on the bill
+  }
+  return { payment: out, notes };
 }
 
 // Amrapali (from the client, 21-Dec-2026): until they stop keeping stock in Tally, every bill goes item-wise with
@@ -73,6 +153,8 @@ export const SG_CLIENT: DeskClient = {
   salesExcel: "gstr1",
   stockRule: null,
   memoWord: "cash memos",
+  gstTick: false,
+  payments: null,
 };
 
 export const AMRAPALI_CLIENT: DeskClient = {
@@ -95,6 +177,8 @@ export const AMRAPALI_CLIENT: DeskClient = {
   salesExcel: "party-summary",
   stockRule: AMRAPALI_STOCK_RULE,
   memoWord: "handwritten bills",
+  gstTick: true,
+  payments: DEFAULT_PAYMENTS,
 };
 
 export const DESK_CLIENTS: Record<DeskCode, DeskClient> = { sg: SG_CLIENT, amrapali: AMRAPALI_CLIENT };

@@ -12,7 +12,7 @@ import { amrapaliSales } from "@/lib/sg-desk/amrapali";
 import { DESK_HEADER, type DeskClient, type DeskCode, deskClient } from "@/lib/sg-desk/clients";
 import { readExcelQuick } from "@/lib/sg-desk/xlsx-lite";
 import * as D from "@/lib/sg-desk/desk";
-import { finalise, gstr1Bills, readSheets } from "@/lib/sg-desk/excel";
+import { finalise, gstr1Bills, readSheets, setIgst } from "@/lib/sg-desk/excel";
 import * as H from "@/lib/sg-desk/hsn";
 import { HsnRules, returnXlsx } from "@/lib/sg-desk/gstr-hsn";
 import { learn } from "@/lib/sg-desk/learner";
@@ -107,12 +107,19 @@ export class SgDesk {
   }
 
   // The client's stock rule (Amrapali) in a pattern that has none yet: both sides, sales and handwritten bills
+  // and its payment setup (Amrapali: the receipt entered with each bill for what was received)
   withRule<T extends Profile | null>(p: T): T {
     const rule = this.client.stockRule;
-    if (!p || !rule) return p;
+    const pay = this.client.payments;
+    if (!p || (!rule && !pay)) return p;
     for (const side of ["credit", "cash"]) {
       const s = (p as any)[side];
-      if (s && !("stock_rule" in s)) s.stock_rule = structuredClone(rule);
+      if (s && rule && !("stock_rule" in s)) s.stock_rule = structuredClone(rule);
+      if (s && pay && !("payments" in s)) {
+        s.payments = structuredClone(pay);
+        // the receipt now comes from the bill's payment, not the old one cash receipt per memo
+        if (side === "cash") s.post_receipt = false;
+      }
     }
     return p;
   }
@@ -331,7 +338,15 @@ export class SgDesk {
   }
 
   async addMemos(batchId: string, memos: any[]) {
-    const bills = memos.map((m) => D.refresh(this.ctx, memoToBill(m)));
+    const bills = memos.map((m) => {
+      const b = memoToBill(m);
+      // Amrapali: CGST + SGST unless "IGST (outside state)" is ticked on the bill
+      if (this.client.gstTick) {
+        if (b.igst) b.warnings.push(`IGST ${b.igst.toFixed(2)} was read on the bill; it is entered as CGST + SGST. Tick 'IGST (outside state)' if the bill charged IGST.`);
+        setIgst(b, false, this.settings.seller.state || "Madhya Pradesh");
+      }
+      return D.refresh(this.ctx, b);
+    });
     const batch = await this.batch(batchId);
     await this.patch(batchId, [
       { op: "add", bills },
@@ -727,7 +742,7 @@ export class SgDesk {
         pr.receipt = { ok: rr.ok, vch_id: rr.result.last_vch_id, message: rr.msg, at, by: this.me.name };
         if (!rr.ok) {
           b.post_result = pr;
-          throw new D.DeskError(`Sales voucher entered, but Tally did not accept the cash receipt: ${rr.msg}. Fix it and press Enter in Tally again (only the receipt will be sent).`);
+          throw new D.DeskError(`Sales voucher entered, but Tally did not accept the receipt: ${rr.msg}. Fix it and press Enter in Tally again (only the receipt will be sent).`);
         }
       }
       b.post_result = pr;
@@ -754,7 +769,7 @@ export class SgDesk {
       try {
         await this.postBill(b.id);
         const r = this.find(b.id)?.post_result ?? {};
-        out.push([true, label + (r.receipt?.ok ? " (+ cash receipt)" : "")]);
+        out.push([true, label + (r.receipt?.ok ? " (+ receipt)" : "")]);
       } catch (e) {
         out.push([false, `${label}: ${errText(e)}`]);
         if (/isn't answering|didn't answer|extension/i.test(errText(e))) break;
@@ -810,6 +825,7 @@ export class SgDesk {
         total: b.total,
         receipt: !!pr.receipt?.ok,
         receipt_type: p.receipt?.voucher_type ?? "",
+        receipt_amount: p.receipt?.amount ?? null,
       },
       before,
     };
@@ -864,7 +880,7 @@ export class SgDesk {
     if (p.receipt && old.receipt) {
       const rt = old.receipt_type || p.receipt.voucher_type,
         pl = old.party_ledger,
-        amt = r2(old.total);
+        amt = r2(old.receipt_amount ?? old.total);
       rv = await this.findInTally(old.date, (v) => v.voucher_type === rt && v.party === pl && Math.abs(partyAmount(v, pl) - amt) < 0.01);
       if (!rv?.guid) throw new D.DeskError(`The cash receipt of ${inr(amt)} from '${pl}' on ${dmy(old.date)} was not found in Tally, so nothing was changed. Check Tally first.`);
     }
@@ -943,11 +959,11 @@ export class SgDesk {
       const r = { ...p.receipt };
       const rt = r.voucher_type,
         pl = p.party_ledger,
-        amt = r2(b.total);
+        amt = r2(r.amount ?? b.total);
       const isRcpt = (party: string, amount: number) => (v: Voucher) => v.voucher_type === rt && v.party === party && Math.abs(partyAmount(v, party) - amount) < 0.01;
       if (!(await this.vouchers(b.date)).some(isRcpt(pl, amt))) {
         const oPl = old.party_ledger || pl,
-          oAmt = r2(old.total);
+          oAmt = r2(old.receipt_amount ?? old.total);
         if ((oPl !== pl || oAmt !== amt || old.date !== b.date) && (await this.vouchers(old.date)).some(isRcpt(oPl, oAmt)))
           throw new D.DeskError(`Sales voucher entered. The cash receipt in Tally is still the old one (${inr(oAmt)} from '${oPl}' on ${dmy(old.date)}): change it in Tally by hand to ${inr(amt)}.`);
         r.narration = `${(r.narration || "").trim()}${note}`;
@@ -1016,7 +1032,7 @@ export class SgDesk {
       if (pr.receipt?.ok && p.receipt) {
         const rt = p.receipt.voucher_type,
           pl = p.party_ledger,
-          amt = r2(b.total);
+          amt = r2(p.receipt.amount ?? b.total);
         if (!take((v) => v.voucher_type === rt && v.party === pl && v.date === b.date && Math.abs(partyAmount(v, pl) - amt) < 0.01)) miss.push("receipt");
       }
       const nb = { ...structuredClone(b), tally_check: { at: Date.now(), missing: miss } };

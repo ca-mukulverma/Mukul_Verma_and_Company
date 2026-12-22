@@ -10,6 +10,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { TallyExtensionCard } from "@/components/billing/tally-extension-card";
 import { extensionCanSg, sgExtensionVersionNeeded, saveTallyPort, tallyExtensionVersion, tallyPort } from "@/components/billing/tally-extension";
+import { DEFAULT_PAYMENTS, PAY_MODES } from "@/lib/sg-desk/clients";
 import { RATE_MAP_KEYS } from "@/lib/sg-desk/learner";
 import { dmy, inr } from "@/lib/sg-desk/util";
 import { attempt, useDesk } from "./use-desk";
@@ -245,12 +246,38 @@ function PatternEditor() {
                 {side === "credit" && row("Customers without GSTIN (no ledger of their own) to", ["unregistered_ledger"], "ledger")}
                 {side === "cash" && row("Each customer's own ledger", ["match_party_ledger"], "bool")}
                 {side === "cash" && !s.match_party_ledger && row("Party ledger for all memos", ["party_ledger"], "ledger")}
-                {side === "cash" && row("Cash receipt with each memo", ["post_receipt"], "bool")}
-                {side === "cash" && s.post_receipt && row("Receipt voucher type", ["receipt", "voucher_type"], "vt")}
-                {side === "cash" && s.post_receipt && row("Cash ledger", ["receipt", "cash_ledger"], "ledger")}
-                {side === "cash" && s.post_receipt && row("Receipt narration", ["receipt", "narration_template"])}
-                {side === "cash" && s.post_receipt && row("Receipt bill reference", ["receipt", "bill_type"])}
+                {side === "cash" && !s.payments?.enabled && row("Cash receipt with each memo", ["post_receipt"], "bool")}
+                {side === "cash" && !s.payments?.enabled && s.post_receipt && row("Receipt voucher type", ["receipt", "voucher_type"], "vt")}
+                {side === "cash" && !s.payments?.enabled && s.post_receipt && row("Cash ledger", ["receipt", "cash_ledger"], "ledger")}
+                {side === "cash" && !s.payments?.enabled && s.post_receipt && row("Receipt narration", ["receipt", "narration_template"])}
+                {side === "cash" && !s.payments?.enabled && s.post_receipt && row("Receipt bill reference", ["receipt", "bill_type"])}
               </div>
+              {(s.payments || desk.client.payments) && (
+                <div className="space-y-2 rounded border p-2">
+                  <label className="flex items-center gap-2">
+                    <Checkbox checked={!!s.payments?.enabled} onCheckedChange={(c) => set([side, "payments"], { ...structuredClone(DEFAULT_PAYMENTS), ...(s.payments ?? {}), enabled: !!c })} />
+                    <span className="font-medium">Payment received: a receipt with each bill</span>
+                  </label>
+                  <div className="text-xs text-muted-foreground">
+                    Each bill says what was received by Cash / UPI / Bank Transfer / Credit Card / Debit Card (any mix). The receipt debits each way&apos;s ledger below and credits the party; what is not received stays due. Nothing received = a credit bill, no receipt.
+                  </div>
+                  {s.payments?.enabled && (
+                    <div className="grid gap-2 lg:grid-cols-2">
+                      {row("Receipt voucher type", ["payments", "voucher_type"], "vt")}
+                      {PAY_MODES.map((m) => (
+                        <div key={m.key}>
+                          {row(`${m.label} ledger`, ["payments", "ledgers", m.key], "ledger")}
+                          {s.payments.ledgers?.[m.key] && !desk.ctx.ledgers.has(s.payments.ledgers[m.key]) && desk.ctx.ledgers.size > 0 && (
+                            <div className="pl-[12.5rem] text-xs text-red-600">&apos;{s.payments.ledgers[m.key]}&apos; is not in Tally: create it there (e.g. under Current Assets), then Read everything from Tally.</div>
+                          )}
+                        </div>
+                      ))}
+                      {row("Receipt narration", ["payments", "narration_template"])}
+                      {row("Receipt bill reference", ["payments", "bill_type"])}
+                    </div>
+                  )}
+                </div>
+              )}
               {s.receipt?.note && side === "cash" && <div className="text-xs text-amber-600">{s.receipt.note}</div>}
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">

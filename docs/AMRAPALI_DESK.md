@@ -71,8 +71,8 @@ Bring in bills → **Sales bills – Party wise GSTR1 Summary**:
 **Tax and place of supply**
 
 - Tax per line is at its rate. The last line takes the paise, so the bill's tax stays exactly as in the summary.
-- Tax Type **Central** = IGST; **Local** = CGST + SGST.
-- A buyer with another state's GSTIN billed **Local** (served at the shop) keeps their state on the voucher, but
+- Every bill comes in as **CGST + SGST**, whatever the summary's Tax Type says (see "The IGST tick" below).
+- A buyer with another state's GSTIN billed CGST + SGST (served at the shop) keeps their state on the voucher, but
   the place of supply is Madhya Pradesh. This is shown on the bill.
 
 The Bring in card shows, before anything is saved:
@@ -95,9 +95,55 @@ the reply. The prompt (`memoPrompt("amrapali")` in `src/lib/sg-desk/cashmemo.ts`
 - **Old gold / silver taken in exchange** (e.g. "−25284" under the total) is **not** part of the sale. It is
   kept on the bill as `exchange` and shown as a point to look at: enter the exchange (purchase of old gold)
   separately.
-- **Payment boxes:** CASH / CARD / UPI / CHEQUE / BALANCE are kept as `payment`.
+- **Payment boxes:** CASH / CARD / UPI / CHEQUE / BALANCE go to the bill's **Payment received** (see 2b).
 
 The handwritten bills are a different series from the Excel's (1119… vs A001…), so they are separate sales.
+
+### 2a. The IGST tick (from the client, 22-Dec-2026)
+
+Amrapali mostly charges CGST + SGST, also to customers from other states. So every bill, from the Excel or the
+handwritten pad, comes in as **CGST + SGST**. A bill is IGST only when **IGST (outside state)** is ticked on it
+(Check & Post → the bill, above the tax boxes).
+
+- **Ticking** moves the whole tax to IGST (and unticking back to half CGST, half SGST). The total tax and the bill's
+  total do not change. Save other changes on the bill first.
+- **Place of supply:** not ticked, a buyer with another state's GSTIN gets place of supply Madhya Pradesh; ticked,
+  the buyer's state.
+- **Points to look at:** a bill the summary calls Tax Type **Central**, or a handwritten bill on which IGST was read,
+  says so and asks whether to tick it.
+- **The HSN gate** compares the bills with the GSTR-1 Excel per tax head. If the return has IGST on a bill that is
+  not ticked, the month stops there and the message names the Tax Type Central bills to tick.
+- In code: `setIgst()` in `excel.ts`; `bill.igst_tick` decides `isInterState()` in `voucher.ts`.
+
+### 2b. Payment received, with every bill (from the client, 22-Dec-2026)
+
+Every bill (Excel and handwritten) has a **Payment received** box: type the amount in front of each way it was
+paid. Any mix is fine.
+
+| Way | Ledger debited (change in Tally & Pattern) |
+|---|---|
+| Cash | Cash |
+| UPI | UPI Adjustment |
+| Bank Transfer | Bank Transfer Adjustment |
+| Credit Card | Credit Card Adjustment |
+| Debit Card | Debit Card Adjustment |
+
+- **Something received:** with the sales voucher, one **Receipt** voucher is entered. It debits each way's ledger
+  with its amount and credits the party with the total received, against the bill (bill-wise Agst Ref). Both are
+  shown on the bill before it is entered.
+- **Part received:** the rest stays due from the party (shown on the bill).
+- **Nothing received:** a credit bill. No receipt; the whole bill stays due from the party.
+- **Not allowed:** more than the bill total; a payment ledger that is not in Tally (create the four adjustment
+  ledgers in Tally once, e.g. under Current Assets, then Read everything from Tally); the party ledger being one of
+  the payment ledgers (e.g. Cash).
+- **Handwritten bills:** the pad's payment boxes are read by the prompt. CHEQUE goes to Bank Transfer (a point to
+  look at). A CARD amount where the bill does not say credit or debit must be put under one of them (buttons on
+  the bill) before the bill can be checked. BALANCE is the due part, not a payment.
+- **Setup:** Tally & Pattern → each side → **Payment received: a receipt with each bill** (receipt voucher type,
+  the five ledgers, narration, bill reference). It replaces the old "cash receipt with each memo" for Amrapali.
+- **Edits and Check against Tally:** the receipt is found in Tally by the party and the amount received.
+- In code: `PAY_MODES`, `activePayments()`, `paymentOf()`, `paymentFromMemo()` in `clients.ts`; the receipt in
+  `plan()` and `receiptXml()` in `voucher.ts`.
 
 ### 3. Purchases and GSTR-2B
 
@@ -208,7 +254,9 @@ The 4 sample handwritten bills (Sr. 1119–1122) were used to write the prompt.
 - the stock rule in sales and purchase vouchers (value-only XML);
 - the walk-in ledger and place of supply;
 - a handwritten bill with old gold exchanged;
-- the prompts.
+- the prompts;
+- the IGST tick (import, bill edit, HSN gate message) and the receipt for payments received (each way, part paid,
+  credit bill, wrong amounts, the handwritten pad's boxes).
 
 Fixture: `tests/sg-desk/files/party-summary.xls` (made-up parties and GSTINs).
 

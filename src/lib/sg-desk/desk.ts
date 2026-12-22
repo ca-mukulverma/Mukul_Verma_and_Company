@@ -3,7 +3,7 @@
 // (sg/services.py): match, plan, status, duplicates, HSN checks, months.
 // Pure functions over the loaded data, used in the browser and in tests.
 import { SG_CLIENT } from "./clients";
-import { finalise } from "./excel";
+import { finalise, setIgst } from "./excel";
 import { HsnRules, KINDS, TieOut, billKind, returnHsn, splitByBills } from "./gstr-hsn";
 import * as hsn from "./hsn";
 import { matchItem, matchParty, norm, similarity } from "./matcher";
@@ -182,7 +182,7 @@ export function status(b: Bill, v: View | null): [StatusCode, string] {
   if (b.posted) {
     const miss = missingInTally(b);
     if (miss.includes("sales")) return ["error", "Not found in Tally"];
-    if (miss.length) return ["error", "Cash receipt not found in Tally"];
+    if (miss.length) return ["error", "Receipt not found in Tally"];
     return ["posted", "Entered in Tally" + (b.edits?.length ? " (edited)" : "")];
   }
   const re = b.reentry;
@@ -199,6 +199,7 @@ export function status(b: Bill, v: View | null): [StatusCode, string] {
 export const EDITABLE = new Set([
   "hsn_rows", "transport_hsn", "bill_no", "date", "party", "items", "cgst", "sgst", "igst", "cess", "charges", "total", "transport",
   "transport_rate", "transport_gst", "narration", "narration_override", "godown", "extra", "party_ledger_override",
+  "payment", "igst_tick",
 ]);
 
 // The bill with the changes; transport typed on the screen grows the total
@@ -210,6 +211,8 @@ export function applyChanges(ctx: Ctx, bill: Bill, changes: Record<string, any>)
   // transport only moves value from a goods sales ledger to the transport
   // ledger: the bill's total stays as in the Excel
   for (const [k, v] of Object.entries(changes)) if (EDITABLE.has(k)) (b as any)[k] = v;
+  // Amrapali's GST tick: the tax moves between CGST + SGST and IGST; the party's state may change the place of supply
+  if ("igst_tick" in changes || ("party" in changes && typeof b.igst_tick === "boolean")) setIgst(b, !!b.igst_tick, ctx.seller?.state || "Madhya Pradesh");
   if ("total" in changes) b.round_off = null;
   b.checked = false;
   return refresh(ctx, b, partyChanged && !b.match_manual, true);
@@ -243,6 +246,12 @@ export function creditHsnCheck(batch: Batch) {
   if (problems.length) message = "HSN for transport not chosen on: " + problems.slice(0, 8).join("; ") + (problems.length > 8 ? " ..." : "");
   else if (Object.keys(d).length)
     message = `Credit bills and the Excel's HSN sheet do not match (${hsn.explain(d, "bills", "HSN")}). Correct the bills from the hard copy, or load the corrected Excel ('Load HSN sheet'). Bills are entered in Tally only after the HSN matches.`;
+  // Amrapali: the bills are CGST + SGST unless ticked; the return has IGST on some – tick 'IGST (outside state)' on those
+  const dd = d as Record<string, number>;
+  if (message && dd.igst && Math.abs((dd.igst ?? 0) + (dd.cgst ?? 0) + (dd.sgst ?? 0)) < 0.05 && bills.some((b) => typeof b.igst_tick === "boolean")) {
+    const central = bills.filter((b) => b.extra?.tax_type === "Central" && !b.igst_tick).map((b) => b.bill_no);
+    message += ` The difference is only IGST against CGST + SGST: tick 'IGST (outside state)' on the bills the return shows with IGST${central.length ? ` (Tax Type Central in the summary: ${central.slice(0, 10).join(", ")}${central.length > 10 ? " ..." : ""})` : ""}.`;
+  }
   return { ok: !Object.keys(d).length && !problems.length, missing: false, rows, sales: st, hsn: ht, diff: d, problems, message };
 }
 

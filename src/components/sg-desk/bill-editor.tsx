@@ -11,6 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { PAY_MODES } from "@/lib/sg-desk/clients";
 import { gstinValid, stateFromGstin } from "@/lib/sg-desk/matcher";
 import { billRates, taxableAt, transportRate } from "@/lib/sg-desk/excel";
 import { gstinCheck, nameMatch } from "@/lib/sg-desk/desk";
@@ -88,7 +89,7 @@ export function BillEditor({ bill, batch, onNext }: { bill: Bill; batch: Batch; 
   };
   const post = async () => {
     const ok = await run(() => desk.postBill(bill.id).then(() => true));
-    if (ok) toast.success(p.receipt ? "Entered in Tally (sales + cash receipt)" : "Entered in Tally");
+    if (ok) toast.success(p.receipt ? `Entered in Tally (sales + ${p.receipt.voucher_type.toLowerCase()})` : "Entered in Tally");
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- desk.ctx: new Tally data
@@ -105,6 +106,20 @@ export function BillEditor({ bill, batch, onNext }: { bill: Bill; batch: Batch; 
   const left = bill.kind === "cash" ? H.memoLeft({ ...bill, hsn_rows: hsnRows }) : {};
   // eslint-disable-next-line react-hooks/exhaustive-deps -- desk.ctx: new Tally data
   const hsnCodes = useMemo(() => desk.hsnList(), [desk, desk.ctx]);
+  // Amrapali: how the bill was paid; what is not received stays due (a credit bill)
+  const payOn = !!desk.client.payments;
+  const pay: Record<string, number> = draft.payment ?? {};
+  const received = Math.round(Object.entries(pay).reduce((a, [k, n]) => a + (k === "balance" ? 0 : Number(n) || 0), 0) * 100) / 100;
+  const billTotal = Number(draft.total) || 0;
+  const setPay = (k: string, val: string) => {
+    const n = { ...pay, [k]: num(val) };
+    if (!n[k]) delete n[k];
+    set("payment", n);
+  };
+  const tickIgst = (on: boolean) => {
+    if (dirty) return toast.error("Save the changes first ('Save changes'), then tick.");
+    saveNow({ igst_tick: on });
+  };
 
   return (
     <div className="space-y-3">
@@ -181,6 +196,14 @@ export function BillEditor({ bill, batch, onNext }: { bill: Bill; batch: Batch; 
               </Button>
             )}
           </div>
+
+          {desk.client.gstTick && (
+            <label className={cn("flex w-fit items-center gap-2 rounded border px-2 py-1", bill.igst_tick && "border-amber-500 bg-amber-50 dark:bg-amber-950/30")}>
+              <Checkbox disabled={locked || busy} checked={!!bill.igst_tick} onCheckedChange={(c) => tickIgst(!!c)} />
+              <span className="font-medium">IGST (outside state)</span>
+              <span className="text-xs text-muted-foreground">{bill.igst_tick ? "the tax is IGST" : "not ticked: CGST + SGST (the usual)"}</span>
+            </label>
+          )}
 
           <div className="grid gap-3 md:grid-cols-2">
             <div className="grid grid-cols-2 gap-2">
@@ -337,6 +360,52 @@ export function BillEditor({ bill, batch, onNext }: { bill: Bill; batch: Batch; 
             </div>
           )}
 
+          {payOn && (
+            <div className="space-y-2 rounded border p-2">
+              <div className="flex flex-wrap items-center gap-2 font-medium">
+                Payment received
+                <span className="text-xs font-normal text-muted-foreground">type the amount in front of each way it was paid (more than one is fine); nothing typed = credit bill</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                {PAY_MODES.map((m) => (
+                  <Field key={m.key} label={m.label}>
+                    <Input disabled={locked} className="text-right" inputMode="decimal" value={pay[m.key] ? String(pay[m.key]) : ""} placeholder="0" onChange={(e) => setPay(m.key, e.target.value)} />
+                  </Field>
+                ))}
+              </div>
+              {Object.entries(pay)
+                .filter(([k, n]) => !PAY_MODES.some((m) => m.key === k) && k !== "balance" && n)
+                .map(([k, n]) => (
+                  <div key={k} className="flex flex-wrap items-center gap-2 text-xs text-red-600">
+                    {k === "card" ? "Card" : k} {inr(n)} read from the bill:
+                    {k === "card" &&
+                      !locked &&
+                      (["credit_card", "debit_card"] as const).map((to) => (
+                        <Button key={to} size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={() => {
+                          const nx = { ...pay, [to]: Math.round(((Number(pay[to]) || 0) + Number(n)) * 100) / 100 };
+                          delete nx[k];
+                          set("payment", nx);
+                        }}>
+                          {to === "credit_card" ? "Credit Card" : "Debit Card"}
+                        </Button>
+                      ))}
+                    {!locked && (
+                      <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => {
+                        const nx = { ...pay };
+                        delete nx[k];
+                        set("payment", nx);
+                      }}>
+                        Remove
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              <div className={cn("text-xs", received > billTotal + 0.005 ? "text-red-600" : "text-muted-foreground")}>
+                Received {inr(received)} · {received ? (billTotal - received > 0.005 ? `Due (credit) ${inr(billTotal - received)}` : received > billTotal + 0.005 ? `${inr(received - billTotal)} more than the bill` : "Fully paid") : `Credit bill: ${inr(billTotal)} due`}
+              </div>
+            </div>
+          )}
+
           <Field label="Narration (blank = the standard wording)">
             <Input disabled={locked} value={draft.narration_override ?? ""} placeholder={p.narration} onChange={(e) => set("narration_override", e.target.value)} />
           </Field>
@@ -454,7 +523,7 @@ export function BillEditor({ bill, batch, onNext }: { bill: Bill; batch: Batch; 
           {p.receipt && (
             <>
               <div className="pt-1 font-medium">
-                + {p.receipt.voucher_type} (cash received) of {dmy(p.receipt.date)}
+                + {p.receipt.voucher_type} ({payOn ? "payment" : "cash"} received {inr(p.receipt.amount)}) of {dmy(p.receipt.date)}
               </div>
               <PlanTable lines={p.receipt.lines} />
             </>
@@ -481,7 +550,7 @@ export function BillEditor({ bill, batch, onNext }: { bill: Bill; batch: Batch; 
           {bill.posted && bill.post_result?.sales?.ok && (
             <div className="text-xs text-muted-foreground">
               Entered by {bill.post_result.sales.by} on {new Date(bill.post_result.sales.at).toLocaleString("en-IN")}
-              {bill.post_result.receipt?.ok ? " (with cash receipt)" : ""}
+              {bill.post_result.receipt?.ok ? " (with receipt)" : ""}
             </div>
           )}
 
@@ -546,6 +615,7 @@ function pick(b: Bill) {
     igst: b.igst ?? 0,
     total: b.total,
     narration_override: b.narration_override ?? "",
+    payment: { ...((b.payment ?? {}) as object) },
   }) as any;
 }
 

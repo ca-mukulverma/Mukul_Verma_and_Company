@@ -2,7 +2,7 @@
 // A checked bill becomes Tally XML following the learned pattern
 // (sg/voucher_builder.py): plan() = the exact Dr/Cr lines shown on screen,
 // salesXml / receiptXml = the vouchers, ledgerXml / itemXml = new masters.
-import { activeRule, ruleItem } from "./clients";
+import { PAY_MODES, activePayments, activeRule, paymentOf, ruleItem } from "./clients";
 import { transportRate } from "./excel";
 import { isTransportName } from "./learner";
 import { stateCode, stateFromGstin } from "./matcher";
@@ -28,6 +28,8 @@ export function fill(template: string, bill: any, partyLedger = ""): string {
 }
 
 export function isInterState(bill: any, profile: any): boolean {
+  // Amrapali: the bill's own tick decides (CGST + SGST unless "IGST (outside state)" is ticked)
+  if (typeof bill.igst_tick === "boolean") return bill.igst_tick;
   if ((bill.igst || 0) > 0) return true;
   if ((bill.cgst || 0) > 0 || (bill.sgst || 0) > 0) return false;
   const comp = profile.company ?? {};
@@ -285,6 +287,52 @@ export function plan(bill: any, profile: any, ledgers: Map<string, any>, items: 
     receipt: null,
   };
 
+  // Amrapali's GST tick: say what it means for this bill
+  if (typeof bill.igst_tick === "boolean") {
+    const ps = stateFromGstin(String(bill.party?.gstin ?? ""));
+    if (bill.igst_tick) notes.push("IGST (outside state) is ticked: the tax goes to IGST.");
+    else if (bill.extra?.tax_type === "Central") notes.push("The summary says Tax Type Central, but IGST is not ticked: entered as CGST + SGST. Tick 'IGST (outside state)' if the bill charged IGST.");
+    else if (ps && bill.extra?.pos && ps !== bill.extra.pos) notes.push(`Customer's GSTIN is of ${ps}; CGST + SGST charged, place of supply ${bill.extra.pos}. Tick 'IGST (outside state)' if the bill charged IGST.`);
+  }
+
+  // how the bill was paid (Amrapali): one receipt voucher, each way of payment to its ledger, the party credited
+  const pay = activePayments(side);
+  if (pay) {
+    const { modes, unknown, received } = paymentOf(bill);
+    for (const [k, amt] of unknown)
+      errors.push(k === "card" ? `Card ${f2(amt)}: choose Credit Card or Debit Card (Payment received).` : `Payment '${k}' ${f2(amt)} is not one of Cash / UPI / Bank Transfer / Credit Card / Debit Card.`);
+    if (received > total + 0.005) errors.push(`Payment received ${f2(received)} is more than the bill total ${f2(total)}.`);
+    if (!received) notes.push(`No payment entered: a credit bill, ${f2(total)} stays due from '${party || "?"}'.`);
+    else if (!unknown.length) {
+      const lines: { ledger: string; dr: number; cr: number; mode: string }[] = [];
+      for (const [k, amt] of modes) {
+        const led = String(pay.ledgers[k] ?? "").trim();
+        const label = PAY_MODES.find((m) => m.key === k)!.label;
+        if (!led) errors.push(`No ledger set for ${label} (Tally & Pattern → Payment received).`);
+        else if (!ledgers.has(led)) errors.push(`${label} ledger '${led}' is not in Tally (create it, or change it in Tally & Pattern → Payment received).`);
+        else if (led === party) errors.push(`The party ledger is the ${label} ledger '${led}' itself: choose the customer's or the walk-in customers' ledger.`);
+        const same = lines.find((l) => l.ledger === led);
+        if (same) same.dr = r2(same.dr + amt);
+        else lines.push({ ledger: led, dr: amt, cr: 0, mode: label });
+      }
+      const due = r2(total - received);
+      if (due > 0.005) notes.push(`Received ${f2(received)}; ${f2(due)} stays due from '${party || "?"}' (credit).`);
+      result.receipt = {
+        voucher_type: pay.voucher_type || "Receipt",
+        date: String(bill.date ?? ""),
+        cash_ledger: lines[0]?.ledger ?? "",
+        party_ledger: party,
+        amount: received,
+        ledger_tag: "ALLLEDGERENTRIES.LIST",
+        narration: fill(pay.narration_template || "", bill, party) + ` (${modes.map(([k, a]) => `${PAY_MODES.find((m) => m.key === k)!.label} ${f2(a)}`).join(", ")})`,
+        bill_allocation: useBills ? { name: String(bill.bill_no ?? ""), type: pay.bill_type || "Agst Ref" } : null,
+        lines: [...lines, { ledger: party, dr: 0, cr: received, mode: "" }],
+        modes: Object.fromEntries(modes),
+      };
+    }
+    return result;
+  }
+
   // cash receipt for cash memos
   if (kind === "cash" && side.post_receipt) {
     const rc = side.receipt ?? {};
@@ -425,16 +473,19 @@ export function salesXml(bill: any, p: Plan, ledgers: Map<string, any>, seller: 
   return xml.join("");
 }
 
+// The party credited with what was received; debited: the cash ledger, or (Amrapali) each way of payment's ledger
 export function receiptXml(r: any, alterGuid = ""): string {
   const d = String(r.date).replace(/-/g, "");
   const tag = r.ledger_tag;
+  const debits: { ledger: string; dr: number }[] = (r.lines ?? []).filter((l: any) => l.dr > 0 && l.ledger !== r.party_ledger);
+  if (!debits.length) debits.push({ ledger: r.cash_ledger, dr: r.amount });
   return (
     head(r.voucher_type, "Accounting Voucher View", alterGuid) +
     `<DATE>${d}</DATE><EFFECTIVEDATE>${d}</EFFECTIVEDATE><VOUCHERTYPENAME>${x(r.voucher_type)}</VOUCHERTYPENAME>` +
     `<PARTYLEDGERNAME>${x(r.party_ledger)}</PARTYLEDGERNAME><NARRATION>${x(r.narration)}</NARRATION>` +
     "<PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>" +
     ledgerEntry(tag, r.party_ledger, r.amount, true, r.bill_allocation) +
-    ledgerEntry(tag, r.cash_ledger, -r.amount, false) +
+    debits.map((l) => ledgerEntry(tag, l.ledger, -l.dr, false)).join("") +
     "</VOUCHER>"
   );
 }

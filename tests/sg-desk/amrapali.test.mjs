@@ -21,6 +21,8 @@ const P = await jiti.import(path.join(root, "src/lib/sg-desk/purchase.ts"));
 const M = await jiti.import(path.join(root, "src/lib/sg-desk/cashmemo.ts"));
 const D = await jiti.import(path.join(root, "src/lib/sg-desk/desk.ts"));
 const AX = await jiti.import(path.join(root, "src/lib/audit/xls.ts"));
+const E = await jiti.import(path.join(root, "src/lib/sg-desk/excel.ts"));
+const r2 = (n) => Math.round(n * 100) / 100;
 
 const xlsBytes = fs.readFileSync(path.join(root, "tests/sg-desk/files/party-summary.xls"));
 
@@ -126,10 +128,17 @@ test("the summary alone: bills, one rate where the tax is one rate, else 3% + 5%
   assert.equal(b.T001001.cgst, 150);
   assert.equal(lines(b.T001003), "3:5000 5:19000");
   assert.equal(lines(b.T001006), "0.25:10856.25");
-  // IGST bill (Tax Type Central)
-  assert.equal(b.T001005.igst, 619.05);
-  assert.equal(b.T001005.cgst, 0);
-  assert.ok(b.T001005.warnings.some((w) => /without GSTIN/.test(w)));
+  // Tax Type Central: still CGST + SGST until 'IGST (outside state)' is ticked on the bill
+  assert.equal(b.T001005.igst, 0);
+  assert.equal(b.T001005.igst_tick, false);
+  assert.equal(r2(b.T001005.cgst + b.T001005.sgst), 619.05);
+  assert.ok(b.T001005.warnings.some((w) => /Tax Type Central/.test(w)));
+  // ticked: all IGST, the same total tax
+  const t5 = E.setIgst(structuredClone(b.T001005), true);
+  assert.deepEqual([t5.igst, t5.cgst, t5.sgst, t5.inter_state], [619.05, 0, 0, true]);
+  const u5 = E.setIgst(t5, false);
+  assert.equal(r2(u5.cgst + u5.sgst), 619.05);
+  assert.equal(u5.igst, 0);
   // without the GSTR-1 Excel the B2B mixed bill is worked out too, and said so
   assert.equal(lines(b.T001002), "3:4000 5:6000");
   assert.ok(b.T001002.warnings.some((w) => /split/.test(w)));
@@ -156,7 +165,12 @@ test("with the GSTR-1 Excel: B2B rates from b2b, the nil-rated bill found from t
   for (const row of r.report.check) assert.ok(Math.abs(row.diff) < 0.5, JSON.stringify(row));
   assert.deepEqual(r.report.b2b_check, []);
   assert.equal(r.template.docs.count, 7);
-  // the HSN sheets of the GSTR-1 Excel match the bills, so they may be entered
+  // the GSTR-1 has IGST on T001005: until it is ticked the HSN gate stops the month, and says to tick it
+  const hc0 = D.creditHsnCheck({ id: "x", kind: "credit", bills: r.bills, info: { hsn: r.template.hsn } });
+  assert.ok(!hc0.ok);
+  assert.match(hc0.message, /tick 'IGST \(outside state\)'.*T001005/);
+  // ticked, the HSN sheets of the GSTR-1 Excel match the bills, so they may be entered
+  E.setIgst(b.T001005, true);
   const hc = D.creditHsnCheck({ id: "x", kind: "credit", bills: r.bills, info: { hsn: r.template.hsn } });
   assert.ok(hc.ok, hc.message);
 });
@@ -322,4 +336,85 @@ test("prompts and the client's details", () => {
   assert.equal(C.deskClient("nonsense").code, "sg");
   assert.equal(C.ruleItem(C.AMRAPALI_STOCK_RULE, 0.25), "Gems");
   assert.equal(C.ruleItem(C.AMRAPALI_STOCK_RULE, 18), "Gift 18%");
+});
+
+// ── how the bill was paid: the receipt entered with the sale ────────────────
+
+test("payment received: one receipt, each way to its ledger; nothing received is a credit bill", () => {
+  const r = A.amrapaliSales(X.readXls(new Uint8Array(xlsBytes)), gstr1());
+  const b = byNo(r.bills);
+  const payLedgers = C.PAY_MODES.map((m) => m.ledger);
+  const led = new Map([...ledgers, ...payLedgers.map((n) => [n, { name: n }])]);
+  const prof = structuredClone(profile);
+  prof.credit.payments = structuredClone(C.DEFAULT_PAYMENTS);
+  const two = { ...b.T001002, match: { ledger: "TEST TRADER TWO", status: "gstin", score: 1, candidates: [] } };
+  const total = two.total;
+
+  // credit bill: no receipt
+  const p0 = V.plan(two, prof, led, items);
+  assert.deepEqual(p0.errors, []);
+  assert.equal(p0.receipt, null);
+  assert.ok(p0.notes.some((n) => /credit bill/.test(n)));
+
+  // cash + UPI + debit card, part of the bill: Dr each, Cr the party with what was received, against the bill
+  const paid = { ...two, payment: { cash: 1000, upi: 2500.5, debit_card: 3000 } };
+  const p1 = V.plan(paid, prof, led, items);
+  assert.deepEqual(p1.errors, []);
+  assert.equal(p1.receipt.amount, 6500.5);
+  assert.deepEqual(
+    p1.receipt.lines.map((l) => [l.ledger, l.dr, l.cr]),
+    [
+      ["Cash", 1000, 0],
+      ["UPI Adjustment", 2500.5, 0],
+      ["Debit Card Adjustment", 3000, 0],
+      ["TEST TRADER TWO", 0, 6500.5],
+    ]
+  );
+  assert.ok(p1.notes.some((n) => /stays due/.test(n)));
+  const rx = V.receiptXml(p1.receipt);
+  assert.match(rx, /<LEDGERNAME>TEST TRADER TWO<\/LEDGERNAME><ISDEEMEDPOSITIVE>No<\/ISDEEMEDPOSITIVE><ISPARTYLEDGER>Yes<\/ISPARTYLEDGER><ISLASTDEEMEDPOSITIVE>No<\/ISLASTDEEMEDPOSITIVE><AMOUNT>6500\.50<\/AMOUNT><BILLALLOCATIONS\.LIST><NAME>T001002<\/NAME><BILLTYPE>Agst Ref<\/BILLTYPE>/);
+  assert.match(rx, /<LEDGERNAME>Cash<\/LEDGERNAME><ISDEEMEDPOSITIVE>Yes<\/ISDEEMEDPOSITIVE>.*<AMOUNT>-1000\.00<\/AMOUNT>/);
+  assert.match(rx, /<LEDGERNAME>UPI Adjustment<\/LEDGERNAME>.*<AMOUNT>-2500\.50<\/AMOUNT>/);
+  assert.match(rx, /<LEDGERNAME>Debit Card Adjustment<\/LEDGERNAME>.*<AMOUNT>-3000\.00<\/AMOUNT>/);
+  assert.match(p1.receipt.narration, /T001002.*Cash 1000\.00, UPI 2500\.50, Debit Card 3000\.00/);
+
+  // bank transfer + credit card, the whole bill
+  const p2 = V.plan({ ...two, payment: { bank: total - 100, credit_card: 100 } }, prof, led, items);
+  assert.deepEqual(p2.errors, []);
+  assert.deepEqual(p2.receipt.lines.slice(0, 2).map((l) => l.ledger), ["Bank Transfer Adjustment", "Credit Card Adjustment"]);
+  assert.ok(!p2.notes.some((n) => /due/.test(n)));
+
+  // more than the bill, a card not said which, a ledger not in Tally
+  assert.ok(V.plan({ ...two, payment: { cash: total + 1 } }, prof, led, items).errors.some((e) => /more than the bill total/.test(e)));
+  assert.ok(V.plan({ ...two, payment: { card: 500 } }, prof, led, items).errors.some((e) => /choose Credit Card or Debit Card/.test(e)));
+  assert.ok(V.plan({ ...two, payment: { upi: 500 } }, prof, ledgers, items).errors.some((e) => /'UPI Adjustment' is not in Tally/.test(e)));
+
+  // a handwritten bill's payment boxes in the desk's ways
+  const m = C.paymentFromMemo({ cash: 100, upi: 50, cheque: 20, card: 30, balance: 999 });
+  assert.deepEqual(m.payment, { cash: 100, upi: 50, bank: 20, card: 30 });
+  assert.ok(m.notes.some((n) => /Cheque/.test(n)));
+
+  // SG (no payment setup): nothing changes
+  assert.equal(V.plan(paid, profile, led, items).receipt, null);
+});
+
+test("the IGST tick through a bill edit: tax moves between the heads, the voucher follows it", () => {
+  const r = A.amrapaliSales(X.readXls(new Uint8Array(xlsBytes)), gstr1());
+  const b = byNo(r.bills);
+  const ctx = D.makeCtx({ profile, masters: null, memory: null, index: [], existing: null, seller: C.AMRAPALI_CLIENT.seller, company: "" });
+  const bill = { ...b.T001007, id: "b7", batch_id: "x", match: { ledger: "TEST TRADER TWO" } };
+  assert.equal(V.isInterState(bill, profile), false);
+  const t = D.applyChanges(ctx, bill, { igst_tick: true });
+  assert.equal(t.igst_tick, true);
+  assert.equal(V.isInterState(t, profile), true);
+  assert.equal(r2(t.igst), r2(bill.cgst + bill.sgst));
+  assert.equal(t.extra.pos, undefined);
+  const p = V.plan(t, profile, ledgers, items);
+  assert.deepEqual(p.errors, []);
+  assert.deepEqual(p.lines.filter((l) => l.role === "tax").map((l) => l.ledger), ["IGST"]);
+  assert.match(V.salesXml(t, p, ledgers, C.AMRAPALI_CLIENT.seller), /<PLACEOFSUPPLY>Rajasthan<\/PLACEOFSUPPLY>/);
+  const u = D.applyChanges(ctx, t, { igst_tick: false });
+  assert.equal(u.igst, 0);
+  assert.equal(u.extra.pos, "Madhya Pradesh");
+  assert.deepEqual(V.plan(u, profile, ledgers, items).lines.filter((l) => l.role === "tax").map((l) => l.ledger), ["CGST", "SGST"]);
 });
