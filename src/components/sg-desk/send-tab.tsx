@@ -112,7 +112,7 @@ export function SendTab() {
 
   const downloadAll = async () => {
     const blob = await step("Getting the files", (p) => desk.packZip(month, p));
-    if (blob) download(blob as Blob, `SG_${month}_data.zip`);
+    if (blob) download(blob as Blob, `${desk.client.short}_${month}_data.zip`);
   };
 
   const ready = PACK_SLOTS.filter((s) => pack?.files[s]);
@@ -170,7 +170,7 @@ export function SendTab() {
                   {SLOT_NAMES[slot]}
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  {slot === "hsn" && "From the month's bills. One line per HSN and rate in each of B2B and B2C. Any computer."}
+                  {slot === "hsn" && `From the month's bills${desk.client.hsnByItem ? " and the HSNs saved in Check & Post → HSN by stock item" : ""}. One line per HSN and rate in each of B2B and B2C. Any computer.`}
                   {slot === "register" && "Read from Tally: one row per sales voucher, one column per ledger. On the Tally PC."}
                   {slot === "tally" && (folder ? `Tally folder: ${folder}. On the Tally PC.` : `Choose ${desk.client.short}'s Tally company folder once (e.g. ...\\TallyPrime\\data\\10000). On the Tally PC.`)}
                 </CardDescription>

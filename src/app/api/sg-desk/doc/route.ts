@@ -14,11 +14,17 @@ export async function GET(req: NextRequest) {
   });
 }
 
+const kinds = z.object({ b2b: z.number().optional(), b2c: z.number().optional() });
+const code = { hsn: z.string().max(8), desc: z.string().max(200), uqc: z.string().max(10) };
+const itemHsn = z.object({ ...code, qty: kinds.optional(), software: z.number().optional(), parts: z.array(z.object({ ...code, value: kinds, qty: kinds })).max(30).optional() });
+
 const body = z.discriminatedUnion("op", [
   // Whole document (settings, pattern, what was read from Tally)
   z.object({ op: z.literal("put"), name: z.enum(["settings", "profile", "profile_learned", "sync_info", "existing"]), data: z.any() }),
   // Remembered choices: party -> ledger, item -> stock item, HSN codes
   z.object({ op: z.literal("remember"), kind: z.enum(["party", "item", "hsn"]), entries: z.record(z.any()) }),
+  // Amrapali: a month's HSN per stock item (GST rate -> HSN); null = Clear HSN
+  z.object({ op: z.literal("hsn_month"), month: z.string().regex(/^\d{4}-\d{2}$/), rates: z.record(itemHsn).nullable() }),
   // A ledger or stock item created in Tally from SG Desk
   z.object({ op: z.literal("master"), type: z.enum(["ledger", "item"]), row: z.record(z.any()) }),
 ]);
@@ -41,6 +47,11 @@ export async function POST(req: NextRequest) {
     if (input.op === "remember") {
       await update<any>(key("memory.json"), () => ({ party: {}, item: {}, hsn: {} }), (m) => ({ ...m, [input.kind]: { ...(m[input.kind] ?? {}), ...input.entries } }));
       return NextResponse.json({ ok: true });
+    }
+    if (input.op === "hsn_month") {
+      const saved = { rates: input.rates ?? {}, ...(input.rates ? {} : { cleared: true }), by: user.name, at: Date.now() };
+      await update<any>(key("hsn_items.json"), () => ({}), (m) => ({ ...m, [input.month]: saved }));
+      return NextResponse.json({ ok: true, saved });
     }
     await update<any>(key("masters_added.json"), () => ({ ledgers: [], items: [] }), (m) => {
       const list = input.type === "ledger" ? "ledgers" : "items";

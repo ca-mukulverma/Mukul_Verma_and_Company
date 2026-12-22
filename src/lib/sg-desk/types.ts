@@ -73,6 +73,8 @@ export interface Bill {
   transport_hsn?: string;
   transport_tax?: Record<string, number>;
   hsn_rows?: HsnRow[];
+  // Amrapali: quantity for the HSN working, GST rate -> quantity (item-hsn.ts)
+  hsn_qty?: Record<string, number>;
   party_ledger_override?: string;
   match?: { ledger: string; status: string; score: number; candidates: any[] };
   match_manual?: boolean;

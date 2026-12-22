@@ -127,7 +127,7 @@ function CreditCard({ go }: { go: (tab: string) => void }) {
         </CardTitle>
         <CardDescription>
           {party
-            ? "1. The Party wise GSTR1 Summary (.xls or .xlsx) from the billing software. 2. The month's GSTR-1 Excel of the offline tool (the 'HSN' workbook, optional but better): it gives the GST rates of the B2B bills, the B2C rate totals the other bills are split to, and the HSN summary."
+            ? "1. The Party wise GSTR1 Summary (.xls or .xlsx) from the billing software. 2. The month's GSTR-1 Excel of the offline tool (the 'HSN' workbook, optional but better): it gives the GST rates of the B2B bills, the B2C rate totals the other bills are split to, and the software's total per rate to compare the HSN working with."
             : "The GSTR-1 Excel (.xlsx) from the billing software. Its HSN sheet is read too."}
         </CardDescription>
       </CardHeader>
@@ -149,7 +149,7 @@ function CreditCard({ go }: { go: (tab: string) => void }) {
               <b>{seen.bills.length}</b> bills, {inr(total)} (sheet &apos;{seen.sheet}&apos;)
               {seen.period ? ` – ${seen.period.from.split("-").reverse().join("-")} to ${seen.period.to.split("-").reverse().join("-")}` : ""}
             </div>
-            <div>{seen.hsn ? `HSN sheet found: ${seen.hsn.rows.length} line(s)` : <span className="text-amber-600">No HSN sheet {party ? "(no GSTR-1 Excel chosen)" : "in this Excel"} – it can be loaded later.</span>}</div>
+            <div>{seen.hsn ? `HSN sheet found: ${seen.hsn.rows.length} line(s)` : <span className="text-amber-600">No HSN sheet {party ? "(no GSTR-1 Excel chosen)" : "in this Excel"} – {party ? "the HSN is typed per stock item in Check & Post." : "it can be loaded later."}</span>}</div>
             {seen.docs && seen.docs.count !== seen.bills.length && (
               <div className="text-amber-600">
                 The GSTR-1 Excel lists {seen.docs.count} invoices ({seen.docs.from} to {seen.docs.to}); the summary has {seen.bills.length}.

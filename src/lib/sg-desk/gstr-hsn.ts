@@ -255,7 +255,7 @@ export interface TieOut {
 
 // One file: hsn(b2b), hsn(b2c) in the GST offline tool's layout, and a
 // Check sheet (totals against the bills, points to look at)
-export async function returnXlsx(h: ReturnHsn, meta: { firm: string; gstin?: string; period: string; tie?: TieOut[] }): Promise<ArrayBuffer> {
+export async function returnXlsx(h: ReturnHsn, meta: { firm: string; gstin?: string; period: string; tie?: TieOut[]; sheets?: { name: string; rows: (string | number | null)[][] }[] }): Promise<ArrayBuffer> {
   const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook();
   const money = "#,##0.00";
@@ -302,5 +302,14 @@ export async function returnXlsx(h: ReturnHsn, meta: { firm: string; gstin?: str
   }
   ck.getColumn(1).width = 14;
   for (let i = 3; i <= 11; i++) ck.getColumn(i).numFmt = money;
+  for (const s of meta.sheets ?? []) {
+    const ws = wb.addWorksheet(s.name);
+    s.rows.forEach((r, i) => (ws.addRow(r).font = { bold: i === 0 }));
+    s.rows[0]?.forEach((h, i) => {
+      ws.getColumn(i + 1).width = h === "Party" ? 32 : 16;
+      if (["Taxable value", "IGST", "CGST", "SGST", "Cess", "Tax"].includes(String(h))) ws.getColumn(i + 1).numFmt = money;
+    });
+    ws.views = [{ state: "frozen", ySplit: 1 }];
+  }
   return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
 }
