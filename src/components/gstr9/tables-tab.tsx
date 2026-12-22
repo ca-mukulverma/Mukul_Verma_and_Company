@@ -36,7 +36,10 @@ export function TablesTab({
   onChange,
   checks,
   readOnly,
+  rowNotes = {},
 }: {
+  // What is kept out of a row for earlier years (earlierRowNotes)
+  rowNotes?: Record<string, string>;
   values: Map<string, RowResult>;
   state: WorkingState;
   onChange: (next: WorkingState) => void;
@@ -120,6 +123,7 @@ export function TablesTab({
                       <td className="px-2 py-1 align-top">
                         <div>{r.label}</div>
                         {r.hint && <div className="text-[11px] text-muted-foreground">{r.hint}</div>}
+                        {rowNotes[r.code] && <div className="mt-0.5 rounded bg-sky-50 px-1.5 py-0.5 text-[11px] text-sky-900 dark:bg-sky-950/40 dark:text-sky-200">{rowNotes[r.code]}</div>}
                         <PortalLine ours={result?.value ?? {}} portal={state.portal?.system?.rows[r.code]} cols={r.cols} formula={formula} />
                         {r.kind === "auto" && !!result?.changed.length && !readOnly && (
                           <button className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-sky-700 hover:underline dark:text-sky-400" onClick={() => reset(r.code)}>

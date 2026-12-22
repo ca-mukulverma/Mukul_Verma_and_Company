@@ -1,0 +1,193 @@
+import { addHeads, type Heads, isNil, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
+import type { PeriodResult, RowKey } from "@/lib/gst-read/working";
+import { sumBooks, withBookAdds, type BaseSection, type BaseSource, type BookMonth, type CompareLine, type Comparison, type EarlierGroup, type EarlierItems, type WorkingState } from "@/lib/gstr9-working";
+
+// How a figure on the Differences and Summary tabs comes up, step by step
+// (docs/GSTR9.md): what it starts from, what is taken off or added, and the
+// answer. Every step's figure is one already on the working, so the steps
+// always add up to the figure clicked.
+
+export interface WhyStep {
+  key: string;
+  label: string;
+  // Added or taken off; null: a result (sub-total or the answer)
+  sign: 1 | -1 | null;
+  h: Heads | null;
+  // What the step itself is made of
+  parts?: { label: string; sign: 1 | -1; h: Heads }[];
+  // Earlier years' entries behind the step
+  groups?: EarlierGroup[];
+}
+export interface Why {
+  title: string;
+  // false: tax only
+  taxable: boolean;
+  steps: WhyStep[];
+  // Things worth knowing about the figure
+  notes: string[];
+}
+
+// Taking off a figure that had reduced the returns adds it back: shown so
+const plain = (s: WhyStep): WhyStep => (s.sign === -1 && s.h && !s.parts && (s.h.taxable < 0 || (s.h.taxable === 0 && totalTax(s.h) < 0)) ? { ...s, sign: 1, label: `${s.label} (they had reduced it)`, h: subHeads(ZERO, s.h) } : s);
+
+const some = (h: Heads | null | undefined): h is Heads => !!h && !isNil(h, 0.01);
+
+type Part = [RowKey, string, 1 | -1];
+const G1: Part[] = [
+  ["g1_b2b", "B2B sales", 1],
+  ["g1_b2c", "B2C sales", 1],
+  ["g1_exp", "Exports, SEZ and deemed exports", 1],
+  ["g1_free", "Exempt, nil-rated and non-GST", 1],
+  ["g1_amend", "Amendments (net change)", 1],
+  ["g1_dn", "Debit notes", 1],
+  ["g1_cn", "Credit notes", -1],
+  ["g1_adv", "Advances (net)", 1],
+  ["a_net", "GSTR-1A (net)", 1],
+];
+const ITC3B: Part[] = [
+  ["itc_in", "ITC availed (4A, other than RCM)", 1],
+  ["itc_rev", "ITC reversed (4B)", -1],
+];
+const RETURN_PARTS: Record<string, Part[]> = { g1: G1, itc3b: ITC3B };
+
+// What each comparison's difference is made of: the first line less the
+// second, less earlier years' entries where the books are compared
+const MADE: Record<string, { from: string; less: string; earlier?: boolean; taxOnly?: boolean }> = {
+  g1_g3: { from: "g1", less: "g3" },
+  g1_books: { from: "g1", less: "books", earlier: true },
+  g3_books: { from: "g3", less: "books", earlier: true },
+  itc3b_2b: { from: "itc3b", less: "itc2b" },
+  itc3b_books: { from: "itc3b", less: "itcBooks" },
+  rev_diff: { from: "rev3b", less: "revBooks" },
+  rcm_diff: { from: "rcm3b", less: "rcmBooks" },
+  rcmIn_diff: { from: "rcmIn3b", less: "rcmInBooks" },
+  rcm_gap3b: { from: "rcm3b", less: "rcmIn3b", taxOnly: true },
+  rcm_gapBooks: { from: "rcmBooks", less: "rcmInBooks", taxOnly: true },
+};
+export const canExplain = (key: string) => key in MADE || key === "g1" || key === "books" || key === "itc3b" || key === "g1_prev_late" || key === "g1_prev_amend";
+
+const taxOnly = (h: Heads | null): Heads | null => (h ? { ...h, taxable: 0 } : null);
+
+// index: the period clicked; null: the year
+export function whyCompare(key: string, index: number | null, comparison: Comparison, periods: PeriodResult[], raw: WorkingState, items: EarlierItems | null): Why | null {
+  const lines = new Map(comparison.lines.map((l) => [l.key, l]));
+  const asked = lines.get(key);
+  if (!asked || !canExplain(key)) return null;
+  const answer = index === null ? asked.total : asked.values[index];
+  if (!answer) return null;
+  // The year's difference adds up only the periods where both sides are
+  // known; books typed for the year are compared by the year's totals
+  const byYear = index === null && asked.values.every((x) => x === null);
+  const at = index !== null ? [index] : periods.map((_, i) => i).filter((i) => byYear || asked.values[i] !== null);
+  const state = withBookAdds(raw);
+
+  const of = (l: CompareLine | undefined): Heads | null => {
+    if (!l) return null;
+    if (byYear) return l.total;
+    const known = at.map((i) => l.values[i]).filter((x): x is Heads => !!x);
+    return known.length ? addHeads(...known) : null;
+  };
+  const partsOf = (k: string): WhyStep["parts"] => {
+    const list = RETURN_PARTS[k];
+    if (list) {
+      const parts = list.map(([row, label, sign]) => ({ label, sign, h: addHeads(...at.map((i) => periods[i].rows[row])) })).filter((p) => some(p.h));
+      return parts.length ? parts : undefined;
+    }
+    if (k === "books") {
+      const b: BookMonth | undefined = state.booksMode === "yearly" ? state.booksYear : sumBooks(at.flatMap((i) => periods[i].months.map((m) => state.books[m])));
+      const parts = [
+        { label: "Sales as per the books", sign: 1 as const, h: b?.sales ?? { ...ZERO } },
+        { label: "Credit notes less debit notes", sign: -1 as const, h: b?.notes ?? { ...ZERO } },
+        { label: "Exempt, nil-rated and non-GST", sign: 1 as const, h: { ...ZERO, taxable: b?.exempt ?? 0 } },
+      ].filter((p) => some(p.h));
+      return parts.length ? parts : undefined;
+    }
+    return undefined;
+  };
+  const groups = (kind: EarlierGroup["kind"], kept = false) => (items?.groups ?? []).filter((g) => g.kind === kind && !!g.keep === kept && at.some((i) => periods[i].start === g.start));
+  const noTaxable = comparison.taxable === false || comparison.title.startsWith("ITC");
+  const why: Why = { title: asked.label, taxable: !noTaxable, steps: [], notes: [] };
+  const add = (k: string, sign: 1 | -1) => {
+    const l = lines.get(k);
+    const h = of(l);
+    why.steps.push({ key: k, label: l?.label ?? k, sign, h: MADE[key]?.taxOnly ? taxOnly(h) : h, parts: MADE[key]?.taxOnly ? undefined : partsOf(k) });
+  };
+
+  const made = MADE[key];
+  if (!made) {
+    // A line that is not a difference: what it adds up from
+    if (key === "g1_prev_late" || key === "g1_prev_amend") {
+      why.steps.push({ key, label: asked.label, sign: null, h: answer, groups: groups(key === "g1_prev_late" ? "late" : "amend") });
+      return why;
+    }
+    const parts = partsOf(key);
+    if (!parts) return null;
+    for (const p of parts) why.steps.push({ key: p.label, label: p.label, sign: p.sign, h: p.h });
+    why.steps.push({ key: "answer", label: asked.label, sign: null, h: answer });
+    return why;
+  }
+
+  add(made.from, 1);
+  if (made.earlier) {
+    const late = groups("late");
+    const amend = groups("amend");
+    if (late.length) why.steps.push(plain({ key: "late", label: "Earlier years' invoices declared for the first time in this year's GSTR-1", sign: -1, h: addHeads(...late.map((g) => g.h)), groups: late }));
+    if (amend.length) why.steps.push(plain({ key: "amend", label: "Amendments related to earlier years", sign: -1, h: addHeads(...amend.map((g) => g.h)), groups: amend }));
+    if (late.length || amend.length) {
+      const whole = why.steps[0].h ?? ZERO;
+      why.steps.push({ key: "own", label: `${made.from === "g1" ? "GSTR-1" : "GSTR-3B"} sales of this year only`, sign: null, h: subHeads(whole, addHeads(...[...late, ...amend].map((g) => g.h))) });
+    }
+    for (const g of [...groups("late", true), ...groups("amend", true)]) why.notes.push(`Earlier years' entries of taxable ${inr(g.h.taxable)} (${g.kind === "late" ? "declared late" : "amended"}) are left in GSTR-1${g.keep?.by ? ` by ${g.keep.by}` : ""}: not taken out here.`);
+    // The books may hold the entry already: they agree with it left in
+    if (!byYear) {
+      for (const i of at) {
+        const d = asked.values[i];
+        for (const g of items?.groups ?? []) {
+          if (g.keep || g.start !== periods[i].start || !d || Math.abs(g.h.taxable) < 100) continue;
+          if (Math.abs(d.taxable + g.h.taxable) <= 10)
+            why.notes.push(`This year's books seem to hold the earlier years' entry of taxable ${inr(g.h.taxable)} already (${g.kind === "late" ? "declared late" : "amended"} in that month's GSTR-1): with it left in, the taxable value agrees with the books. If so, untick it so that it is left in GSTR-1, or take it out of the books.`);
+        }
+      }
+    }
+  }
+  add(made.less, -1);
+  why.steps.push({ key: "answer", label: "Difference", sign: null, h: answer });
+  if (index === null && !byYear && at.length < periods.length) why.notes.push("Only the periods where both figures are known are added up.");
+  return why;
+}
+
+// The same for a line of the GSTR 9 summary, from its own terms
+export function whyBase(key: string, section: BaseSection, sources: BaseSource[], items: EarlierItems | null): Why | null {
+  const lines = new Map(section.lines.map((l) => [l.key, l]));
+  const src = new Map(sources.map((s) => [s.id, s]));
+  const asked = lines.get(key);
+  if (!asked?.h) return null;
+  const refOf = (ref: string) => {
+    const l = ref.startsWith("line:") ? lines.get(ref.slice(5)) : undefined;
+    return l ? { label: l.label.replace(/^(Less|Add|Add back|To compare): /, ""), h: l.h, terms: l.terms, key: l.key } : { label: src.get(ref)?.label ?? ref, h: src.get(ref)?.h ?? null, terms: [], key: ref };
+  };
+  const groupsOf = (k: string) => {
+    const kind = k === "oPrevLate" || k === "late:earlier" ? "late" : k === "oPrevAmend" || k === "o1Amend" || k === "amend:earlier" ? "amend" : null;
+    if (k === "oPrevFound") return items?.groups;
+    return kind ? items?.groups.filter((g) => g.kind === kind && !g.keep) : undefined;
+  };
+  const steps: WhyStep[] = asked.terms.map((t) => {
+    const r = refOf(t.ref);
+    const parts = r.terms.length > 1 ? r.terms.map((x) => ({ ...refOf(x.ref), sign: x.sign })).filter((x) => some(x.h)).map((x) => ({ label: x.label, sign: x.sign, h: x.h! })) : undefined;
+    return plain({ key: r.key, label: r.label, sign: t.sign, h: r.h, parts: parts?.length ? parts : undefined, groups: groupsOf(r.key) });
+  });
+  steps.push({ key: "answer", label: asked.difference ? "Difference" : asked.label, sign: null, h: asked.h });
+  return { title: asked.label, taxable: section.taxable, steps, notes: [] };
+}
+
+export const inr = (n: number) => `${n < 0 ? "-" : ""}₹${Math.abs(round2(n)).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+// The figure in one sentence: "₹20,00,000 (GSTR-1) less ₹… = ₹…"
+export function whySentence(why: Why): string {
+  const amt = (h: Heads | null) => inr(h ? (why.taxable ? h.taxable : totalTax(h)) : 0);
+  const signed = why.steps.filter((s) => s.sign !== null);
+  const answer = why.steps[why.steps.length - 1];
+  if (!signed.length) return "";
+  const short = (s: WhyStep) => s.label.replace(/ \((in GSTR-1|3\.1|taxable value).*$/, "");
+  return `${why.taxable ? "Taxable value" : "Tax"}: ${signed.map((s, i) => `${i === 0 ? (s.sign === -1 ? "less " : "") : s.sign === 1 ? "plus " : "less "}${short(s)} ${amt(s.h)}`).join(", ")} = ${amt(answer.h)}`;
+}

@@ -1,20 +1,30 @@
 "use client";
 
+import { useState } from "react";
 import { FileSpreadsheet, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { BaseLine, BaseSection, WorkingState } from "@/lib/gstr9-working";
+import type { BaseLine, BaseSection, BaseSource, EarlierItems, WorkingState } from "@/lib/gstr9-working";
+import { whyBase } from "@/lib/gstr9-why";
 import { cn } from "@/lib/utils";
 import { HeadsTd, HeadsTh } from "./cells";
+import { WhyDialog, type EarlierEdit } from "./why";
 
 // GSTR 9 SUMMARY (docs/GSTR9.md §7.2): the firm's summary for the final
 // check. Worked out from the other tabs; only the comments are typed here
 // (they go in the summary PDF and the Excel too).
+
+// Lines with the invoices behind them
+const EARLIER_LINES = new Set(["o1Amend", "oPrevLate", "oPrevAmend", "oPrevFound"]);
 
 // A difference worth a comment: one rupee or more in any head
 const differs = (l: BaseLine) => !!l.difference && !!l.h && Object.values(l.h).some((n) => Math.abs(n) >= 1);
 
 export function BaseWorkingTab({
   sections,
+  sources,
+  items,
+  edit,
+  periodName,
   state,
   onChange,
   readOnly,
@@ -22,6 +32,11 @@ export function BaseWorkingTab({
   onExcel,
 }: {
   sections: BaseSection[];
+  sources: BaseSource[];
+  // Earlier years' entries in this year's GSTR-1
+  items: EarlierItems | null;
+  edit: EarlierEdit;
+  periodName: (start: string) => string;
   state: WorkingState;
   onChange: (next: WorkingState) => void;
   readOnly: boolean;
@@ -29,6 +44,10 @@ export function BaseWorkingTab({
   onExcel: () => void;
 }) {
   const notes = state.baseNotes ?? {};
+  // The line whose figure is asked about
+  const [asked, setAsked] = useState<{ section: string; key: string } | null>(null);
+  const section = asked ? sections.find((s) => s.title === asked.section) : undefined;
+  const why = asked && section ? whyBase(asked.key, section, sources, items) : null;
   const setNote = (key: string, text: string) => {
     const next = { ...notes };
     if (text.trim()) next[key] = text.slice(0, 2000);
@@ -39,6 +58,7 @@ export function BaseWorkingTab({
 
   return (
     <div className="space-y-4">
+      <WhyDialog why={why} where="The year" onClose={() => setAsked(null)} edit={edit} periodName={periodName} />
       <div className="flex flex-wrap items-start justify-between gap-2">
         <p className="max-w-3xl text-sm text-muted-foreground">
           The GSTR 9 summary for the final check: the returns adjusted for last year&apos;s and next year&apos;s items, against the books. Worked out from the other tabs. Write a comment against each difference (why it is there); the comments go in the summary PDF and the Excel.
@@ -70,7 +90,14 @@ export function BaseWorkingTab({
             <tbody>
               {s.lines.map((l) => (
                 <tr key={l.key} className={cn("border-b", l.strong && "bg-muted/40 font-semibold")}>
-                  <td className="px-2 py-1">{l.label}</td>
+                  <td className="px-2 py-1">
+                    {l.label}
+                    {l.h && (l.difference || l.terms.length > 1 || EARLIER_LINES.has(l.key)) && (
+                      <button type="button" className="ml-1.5 rounded border border-sky-300 bg-sky-50 px-1.5 text-[11px] font-semibold text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-300" onClick={() => setAsked({ section: s.title, key: l.key })}>
+                        Why?
+                      </button>
+                    )}
+                  </td>
                   <HeadsTd h={l.h} taxable={s.taxable} cess diff={l.difference} />
                   <td className="px-1 py-0.5 font-normal">
                     {l.difference || notes[l.key] ? (
