@@ -69,6 +69,9 @@ export interface ChangeLine {
   change: Heads | null;
   // Came in through an amendment (B2BA, CDNRA…)
   amended?: boolean;
+  // Invoice type (R, SEWP, SEWOP, DE…) and note type, for GSTR-9 table 4 / 5
+  type?: string;
+  note?: "C" | "D";
 }
 
 // One amendment (B2BA, B2CLA, EXPA, CDNRA, CDNURA, B2CSA) in a return read.
@@ -86,6 +89,8 @@ export interface AmendLine {
   filed: string;
   // As filed before (null: its return isn't read, as for an earlier year's)
   was: Heads | null;
+  // The return that filed it before
+  wasFiled?: string;
   now: Heads;
   // now – was; null when the original isn't read (the difference is then
   // only in the GSTR-1 PDF's table 9A / 9C / 10)
@@ -266,7 +271,7 @@ function readReturn(f: ReturnFile, docs: Map<string, Doc>, hsnByReturn: Map<stri
     if (amends.has(id)) return;
     const now = signed(d, docTotal(d));
     const was = before ? signed(before, docTotal(before)) : null;
-    amends.set(id, { sec: d.sec, gstin: d.gstin, num: d.num, orig, date: origDate ?? before?.date ?? d.date, filed, was, now, change: was ? subHeads(now, was) : null, ...(isGstr1A(f) && { oneA: true }) });
+    amends.set(id, { sec: d.sec, gstin: d.gstin, num: d.num, orig, date: origDate ?? before?.date ?? d.date, filed, was, now, change: was ? subHeads(now, was) : null, ...(before && { wasFiled: before.filed }), ...(isGstr1A(f) && { oneA: true }) });
   };
 
   for (const amend of [false, true]) {
@@ -468,7 +473,7 @@ export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gst
     if (d.filed > yearEnd || d.filed < `${fy}-04`) continue;
     const h = signed(d, docTotal(d));
     const a = amendOf.get(`${d.filed}|${d.sec}|${d.gstin ?? ""}|${d.num ?? d.date}`);
-    const line: ChangeLine = a ? { sec: d.sec, gstin: d.gstin, num: d.num, date: d.date, filed: d.filed, was: a.was, now: h, change: a.change, amended: true } : { sec: d.sec, gstin: d.gstin, num: d.num, date: d.date, filed: d.filed, was: null, now: h, change: h };
+    const line: ChangeLine = a ? { sec: d.sec, gstin: d.gstin, num: d.num, date: d.date, filed: d.filed, was: a.was, now: h, change: a.change, amended: true } : { sec: d.sec, gstin: d.gstin, num: d.num, date: d.date, filed: d.filed, was: null, now: h, change: h, ...(d.type && d.type !== "R" && { type: d.type }), ...(d.note && { note: d.note }) };
     if (fyOf(d.date) < fy) prevLines.push(line);
     else if (fyOf(d.date) > fy) later.push(line);
   }

@@ -6,11 +6,14 @@ import { ChevronDown, ChevronRight, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { Heads } from "@/lib/gst-read/types";
-import { activeBookAdds, BOOK_ADD_GROUPS, BOOK_ADD_HEADS, BOOK_ADD_LABELS, bookAddsOf, keyLabel, sumBooks, type BookAdd, type BookAddGroup, type BookMonth, type BooksYear, type Comparison, type PeriodRates, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
+import { activeBookAdds, BOOK_ADD_GROUPS, BOOK_ADD_HEADS, BOOK_ADD_LABELS, bookAddsOf, keyLabel, sumBooks, type BookAdd, type BookAddGroup, type BookMonth, type BooksYear, type Comparison, type EarlierItems, type PeriodRates, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import { YEAR_KEY } from "@/lib/gstr9-detail";
+import { canExplain, whyCompare } from "@/lib/gstr9-why";
+import type { PeriodResult } from "@/lib/gst-read/working";
 import { NO_TAX_KEYS, rateKey, rateLabel, ROUND_OFF, sortRateKeys, TAX_RATES, type RateCell, type RateTable } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
 import { AmountInput, money } from "./cells";
+import { EarlierPanel, WhyDialog, type EarlierEdit } from "./why";
 
 // Books typed month by month, or once for the year (docs/GSTR9.md §7.3):
 // the firm's BOOKS sheets. Each group is a set of heads; tax-only groups
@@ -623,9 +626,33 @@ export function RateEditor({ rates, gstr1, onChange, readOnly, refLabel = "GSTR-
 
 const COLS: HeadKey[] = ["taxable", "igst", "cgst", "sgst", "cess"];
 
-export function DifferencesTab({ comparisons, periodNames }: { comparisons: Comparison[]; periodNames: string[] }) {
+export function DifferencesTab({
+  comparisons,
+  periodNames,
+  periods,
+  items,
+  work,
+  edit,
+}: {
+  comparisons: Comparison[];
+  periodNames: string[];
+  periods: PeriodResult[];
+  // Earlier years' entries in this year's GSTR-1
+  items: EarlierItems | null;
+  // The working with the books' adjustments in
+  work: WorkingState;
+  edit: EarlierEdit;
+}) {
+  // The figure clicked: its line and period (null: the year)
+  const [asked, setAsked] = useState<{ title: string; key: string; index: number | null } | null>(null);
+  const comparison = asked ? comparisons.find((c) => c.title === asked.title) : undefined;
+  const why = asked && comparison ? whyCompare(asked.key, asked.index, comparison, periods, work, items) : null;
+  const periodName = (start: string) => periodNames[periods.findIndex((p) => p.start === start)] ?? start;
   return (
     <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">Click any underlined figure to see how it comes up: what it starts from, what is taken off or added, and the invoices behind it.</p>
+      <EarlierPanel items={items} edit={edit} periodName={periodName} />
+      <WhyDialog why={why} where={asked?.index != null ? periodNames[asked.index] : "The year"} onClose={() => setAsked(null)} edit={edit} periodName={periodName} />
       {comparisons.map((c) => (
         <div key={c.title} className="overflow-x-auto rounded-md border">
           <div className="border-b bg-muted/50 px-3 py-2">
@@ -650,15 +677,22 @@ export function DifferencesTab({ comparisons, periodNames }: { comparisons: Comp
                 <Fragment key={l.key}>
                   {COLS.filter((h) => (h === "taxable" ? c.taxable !== false : [l.total, ...l.values].some((v) => v && Math.abs(v[h]) >= 0.01))).map((h, i) => (
                     <tr key={h} className={cn(i === 0 && "border-t", l.difference && "bg-amber-50/60 dark:bg-amber-950/20")}>
-                      <td className="sticky left-0 z-10 bg-inherit px-2 py-0.5 font-medium">{i === 0 ? l.label : ""}</td>
+                      <td className="sticky left-0 z-10 bg-inherit px-2 py-0.5 font-medium">
+                        {i === 0 ? l.label : ""}
+                        {i === 0 && l.difference && l.total && canExplain(l.key) && (
+                          <button type="button" className="ml-1.5 rounded border border-sky-300 bg-sky-50 px-1.5 text-[11px] font-semibold text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-300" onClick={() => setAsked({ title: c.title, key: l.key, index: null })}>
+                            Why?
+                          </button>
+                        )}
+                      </td>
                       <td className="px-2 py-0.5 text-muted-foreground">{HEAD_LABEL[h]}</td>
                       {l.values.map((v, n) => (
                         <td key={n} className={cn("px-2 py-0.5 text-right tabular-nums", l.difference && v && Math.abs(v[h]) >= 1 && "font-semibold text-red-700 dark:text-red-400")}>
-                          {v ? money(v[h]) : ""}
+                          {v ? <Figure n={v[h]} onClick={canExplain(l.key) ? () => setAsked({ title: c.title, key: l.key, index: n }) : undefined} /> : ""}
                         </td>
                       ))}
                       <td className={cn("px-2 py-0.5 text-right font-semibold tabular-nums", l.difference && l.total && Math.abs(l.total[h]) >= 1 && "text-red-700 dark:text-red-400")}>
-                        {l.total ? money(l.total[h]) : ""}
+                        {l.total ? <Figure n={l.total[h]} onClick={canExplain(l.key) ? () => setAsked({ title: c.title, key: l.key, index: null }) : undefined} /> : ""}
                       </td>
                     </tr>
                   ))}
@@ -669,6 +703,16 @@ export function DifferencesTab({ comparisons, periodNames }: { comparisons: Comp
         </div>
       ))}
     </div>
+  );
+}
+
+// A figure that says how it comes up when clicked
+function Figure({ n, onClick }: { n: number; onClick?: () => void }) {
+  if (!onClick) return <>{money(n)}</>;
+  return (
+    <button type="button" title="How does this figure come up?" className="underline decoration-dotted underline-offset-2 hover:decoration-solid" onClick={onClick}>
+      {money(n)}
+    </button>
   );
 }
 

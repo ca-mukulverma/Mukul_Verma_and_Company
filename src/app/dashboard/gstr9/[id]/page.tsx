@@ -22,7 +22,7 @@ import { ChecksList, TablesTab } from "@/components/gstr9/tables-tab";
 import { STAGE_STYLE } from "@/components/gstr9/stage";
 import { monthLabel } from "@/lib/gst-read/working";
 import { R9C_LABELS, STAGE_LABELS, fyLabel, fyText } from "@/lib/gstr9";
-import { ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, amendSplit, baseWorking, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
+import { ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, earlierItems, earlierRowNotes, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
 import type { MatchLine } from "@/lib/gstr9-books";
@@ -279,8 +279,11 @@ function JobPage() {
   const rates = useMemo(() => periodRates(work, periods, detail, job?.year), [work, periods, detail, job]);
   const booksRates = useMemo(() => booksRatesYear(rates), [rates]);
   const checks = useMemo(() => (job && values ? gstr9Checks(values, job.year, books, { detail, rates, periods, state: work }) : []), [job, values, books, detail, rates, periods, work]);
-  const cmp = useMemo(() => (job ? comparisons(job.periods, work, amendSplit(job.year, detail).earlierByPeriod) : []), [job, work, detail]);
-  const base = useMemo(() => (job && values ? baseWorking(values, job.year, books, work, detail) : []), [job, values, books, work, detail]);
+  // Earlier years' invoices and amendments in this year's GSTR-1
+  const items = useMemo(() => (job ? earlierItems(job.year, detail, state) : null), [job, detail, state]);
+  const cmp = useMemo(() => (job ? comparisons(job.periods, work, {}, items) : []), [job, work, items]);
+  const full = useMemo(() => (job && values ? baseWorkingFull(values, job.year, books, work, detail) : { sections: [], sources: [] }), [job, values, books, work, detail]);
+  const base = full.sections;
   // GSTR-1A in rate-wise: the zip's B2B (read), the PDF's remainder at the
   // rate chosen, or 1A typed by rate; and the zip against the PDF
   const oneA = useMemo(() => (job ? oneAWorking(job.year, detail, state) : null), [job, detail, state]);
@@ -309,7 +312,6 @@ function JobPage() {
         import("@/lib/gstr9-linked-excel"),
         import("exceljs").then((m) => m.default),
       ]);
-      const full = baseWorkingFull(values, job.year, books, work, detail);
       // The documents bill by bill, and the books against them (Tally)
       let docs: Awaited<ReturnType<typeof import("@/components/gstr9/tally-pull").loadDetailDocs>> | null = null;
       let match: { sales: MatchLine[]; purchases: MatchLine[] } | null = null;
@@ -427,6 +429,7 @@ function JobPage() {
             gstr1NextYearAdded: detail.gstr1.nextYear.added,
             gstr1NextYearReduced: detail.gstr1.nextYear.reduced,
             lastYearDocsInThisYearGstr1: detail.gstr1.prevYear.total,
+            lastYearEntriesTakenOut: items?.groups.map((g) => ({ kind: g.kind, period: g.start, amounts: g.h, documents: g.lines.length, leftIn: !!g.keep })) ?? [],
             datedAfterTheYear: detail.gstr1.later.length,
             billsInNextYear2b: detail.gstr2b.nextYear.length,
             billsOfLastYearIn2b: detail.gstr2b.prevYear.length,
@@ -450,6 +453,7 @@ function JobPage() {
 
   if (!job || !values) return <Loader2 className="mx-auto mt-10 h-6 w-6 animate-spin" />;
   const readOnly = !!job.bill;
+  const earlierEdit = { state, onChange: change, readOnly, userName: session?.user?.name ?? "" };
   const problems = checks.filter((c) => c.level === "error").length;
   const has = (kind: string) => job.files.some((f) => f.kind === kind);
   const unreadFiles = job.returnFiles.filter((f) => f.needs).length;
@@ -583,7 +587,7 @@ function JobPage() {
             readOnly={readOnly}
             rates={rates}
             hasDetail={!!detail}
-            fromReturns={booksFromReturns(job.periods, amendSplit(job.year, detail).earlierByPeriod)}
+            fromReturns={booksFromReturns(job.periods, items?.outByPeriod, items?.outNotesByPeriod)}
             userName={session?.user?.name ?? ""}
           />
         </TabsContent>
@@ -624,17 +628,17 @@ function JobPage() {
           <NextYearTab job={job} detail={detail} state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} />
         </TabsContent>
         <TabsContent value="differences">
-          <DifferencesTab comparisons={cmp} periodNames={periods.map((p) => p.label)} />
+          <DifferencesTab comparisons={cmp} periodNames={periods.map((p) => p.label)} periods={job.periods} items={items} work={work} edit={earlierEdit} />
         </TabsContent>
         <TabsContent value="gstr9">
           <div className="space-y-4">
             <PortalPdfs files={job.files} state={state} onChange={change} readOnly={readOnly} />
-            <TablesTab values={values} state={state} onChange={change} checks={checks} readOnly={readOnly} />
+            <TablesTab values={values} state={state} onChange={change} checks={checks} readOnly={readOnly} rowNotes={items ? earlierRowNotes(items) : {}} />
           </div>
         </TabsContent>
         <TabsContent value="working">
           <div className="space-y-4">
-            <BaseWorkingTab sections={base} state={state} onChange={change} readOnly={readOnly} onPdf={exportSummaryPdf} onExcel={exportExcel} />
+            <BaseWorkingTab sections={base} sources={full.sources} items={items} edit={earlierEdit} periodName={(start) => periods.find((p) => p.key === start)?.label ?? start} state={state} onChange={change} readOnly={readOnly} onPdf={exportSummaryPdf} onExcel={exportExcel} />
             <FinalToggle state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} problems={problems} />
             <FinalReview
               state={state}

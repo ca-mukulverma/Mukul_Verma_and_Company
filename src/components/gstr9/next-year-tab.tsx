@@ -6,7 +6,7 @@ import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { gstr9PartyTarget, useGstDownloads } from "@/components/compliance/gst-download-queue";
 import { addHeads, Heads } from "@/lib/gst-read/types";
-import { amendSplit, periodLabel } from "@/lib/gstr9-working";
+import { amendSplit, earlierItems, periodLabel } from "@/lib/gstr9-working";
 import { purchaseKey, type ChangeLine, type PurchaseDoc } from "@/lib/gst-read/detail";
 import { monthLabel } from "@/lib/gst-read/working";
 import { claimedTotal, type JobDetail } from "@/lib/gstr9-detail";
@@ -14,6 +14,7 @@ import { nextYearMonths } from "@/lib/gstr9";
 import type { WorkingState } from "@/lib/gstr9-working";
 import type { Gstr9JobDetail } from "@/lib/gstr9-server";
 import { HeadsTd, HeadsTh, money } from "./cells";
+import { EarlierPanel } from "./why";
 
 // The year's items in the next year's returns, and earlier years' items in
 // this year's (docs/GSTR9.md §7.1 "LOB" sheets, tables 6A1, 8C, 10, 11, 13)
@@ -228,22 +229,13 @@ export function NextYearTab({
   const setClaimed = (which: "next" | "prev", keys: string[]) => onChange({ ...state, claimed: { ...state.claimed, [which]: [...new Set(keys)] } });
   const setAdjust = (which: "next" | "prev", on: boolean) => onChange({ ...state, booksAdjust: { ...state.booksAdjust, [which]: on ? { by: userName, at: new Date().toISOString() } : null } });
   const sum = (h: Heads) => `taxable ${money(h.taxable)} · IGST ${money(h.igst)} · CGST ${money(h.cgst)} · SGST ${money(h.sgst)} · cess ${money(h.cess)}`;
-  // Earlier years' documents: filed late ones are in tables 4 / 5 as the
-  // portal fills them; amended ones are kept out of 4K / 4L (amendSplit)
-  const earlierNote = useMemo(() => {
-    if (!detail) return "";
-    const first = detail.gstr1.prevYear.lines.filter((l) => !l.amended);
-    const amended = detail.gstr1.prevYear.lines.filter((l) => l.amended);
-    const split = amendSplit(job.year, detail);
-    const parts = [`Dated before the year but filed in this year's returns${first.length ? ` (${sum(addHeads(...first.map((l) => l.change)))})` : ""}: in tables 4 / 5 as the portal fills them; decide with the previous year's tables 10 / 11.`];
-    if (amended.length)
-      parts.push(
-        `Amended in this year's returns: kept out of 4K / 4L, as the portal does; they go to the previous year's tables 10 / 11. Their net change as per the GSTR-1 PDF: ${
-          split.noPdf.length || split.unsplit.length ? "not known (see the checks on the GSTR-9 tab)" : sum(split.earlier)
-        }. "Was" is blank where the earlier year's return isn't read.`
-      );
-    return parts.join(" ");
-  }, [detail, job.year]);
+  // Earlier years' entries in this year's GSTR-1: out of table 4 / 5 and the
+  // differences unless left in here
+  const items = useMemo(() => earlierItems(job.year, detail, state), [job.year, detail, state]);
+  const split = useMemo(() => amendSplit(job.year, detail), [job.year, detail]);
+  const earlierNote = `Invoices and notes dated before the year in this year's GSTR-1 (declared late, or amended). They belong to the previous year's GSTR-9 tables 10 / 11, so they are taken out of table 4 / 5 and of the differences with the books, unless unticked above.${
+    split.noPdf.length || split.unsplit.length ? " The change of some amendments is not known: see the checks on the GSTR-9 tab." : ""
+  } "Was" is blank where the earlier year's return isn't read.`;
 
   return (
     <div className="space-y-4">
@@ -314,6 +306,7 @@ export function NextYearTab({
               onToggle: (on) => setAdjust("prev", on),
             }}
           />
+          <EarlierPanel items={items} edit={{ state, onChange, readOnly, userName }} periodName={(start) => { const p = job.periods.find((x) => x.start === start); return p ? periodLabel(p) : monthLabel(start); }} />
           <Changes
             title="Earlier years' invoices in this year's GSTR-1"
             note={earlierNote}

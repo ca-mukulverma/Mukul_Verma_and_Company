@@ -230,7 +230,7 @@ the Rate-wise tab.
 **Take the books from the returns** (Books tab): where the books match the
 returns, one click fills them (every period, or the year's total when typed
 for the year): sales, notes and exempt from GSTR-1 + 1A (earlier years'
-amendments left out), ITC other than RCM (4A less 4B), ITC reversed (4B),
+invoices and amendments left out), ITC other than RCM (4A less 4B), ITC reversed (4B),
 RCM output (3.1(d), taxable value and tax) and RCM input (4A(2) + 4A(3))
 from GSTR-3B. The books typed before are replaced (asked first); the books
 are marked as taken from the returns.
@@ -586,10 +586,31 @@ change comes from the JSONs and the earlier years' isn't known (a check asks
 for the PDF); without a JSON the period isn't split (all in 4K / 4L, with a
 check). A detail read before this was kept needs "Read everything again". Against the books
 (Differences tab and the GSTR 9 working) GSTR-1 and GSTR-3B are taken less the
-earlier years' amendments, as those are not in this year's books; GSTR-1 vs
-GSTR-3B stays as filed. The GSTR 9 working takes them out on their own line,
-besides last year's tables 10 – 11 (a check warns if both have figures, as last
-year's 10 / 11 may hold the same invoices).
+earlier years' entries, as those are not in this year's books; GSTR-1 vs
+GSTR-3B stays as filed.
+
+**Earlier years' invoices declared late.** An earlier year's invoice can also be
+declared for the first time in this year's GSTR-1, in the ordinary tables
+(B2B, CDNR…) and not as an amendment. The JSONs show it by the document's date.
+It is treated as the amendments are: out of tables 4 / 5 and of the comparison
+with the books, on its own line (`earlierItems`, `g1_prev_late`,
+`oPrevLate`). It needs the month's GSTR-1 JSON.
+
+**Taking them out, or not.** The Differences and Next year tabs list these
+entries by month and kind with their documents, ticked: taken out. Staff untick
+one only when this year's books hold it; it then stays in GSTR-1 and in table 4,
+with who did it and when (`WorkingState.earlierKeep`).
+
+**Last year's tables 10 – 11 in the GSTR 9 working.** When every GSTR-1 JSON is
+read and earlier years' entries are found, those are taken out and last year's
+10 – 11 as filed is only compared with them, not taken out again. Otherwise
+last year's 10 – 11 is taken out as before.
+
+**How a figure comes up** (`src/lib/gstr9-why.ts`, `src/components/gstr9/why.tsx`):
+on the Differences tab an underlined figure, or "Why?" beside a line (also in the
+GSTR 9 working), shows the figure it starts from, what is taken off or added,
+the result, and the invoices behind it. It says so when the books seem to hold
+an earlier year's entry already.
 
 Checks on screen (the same idea as the tool's *Validate*): 4N and 5N add up;
 6J and 8D explained; table 7 split equals the 3B reversal; CGST = SGST where
