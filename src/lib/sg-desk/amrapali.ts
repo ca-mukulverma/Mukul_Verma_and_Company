@@ -110,7 +110,9 @@ export function partySummaryBills(sheets: Sheets): { sheet: string; header_row: 
       narration: "",
       extra: { tax_type: type.startsWith("c") || type.includes("inter") ? "Central" : "Local", tax: r2(toNum(g(r, "tax"))) },
       godown: "",
-      inter_state: type.startsWith("c") || type.includes("inter"),
+      // CGST + SGST on every bill; IGST only when "IGST (outside state)" is ticked on the bill (docs/AMRAPALI_DESK.md)
+      inter_state: false,
+      igst_tick: false,
       source: { rows: [ri + 1], sheet, format: "Party wise GSTR1 Summary" },
     });
   }
@@ -343,7 +345,7 @@ export function splitBills(bills: any[], template: Gstr1Template | null, sellerS
     if (b.party?.gstin && !gstinValid(b.party.gstin)) {
       // finalise already says so
     }
-    if (b.inter_state && !b.party?.gstin) w.push("Inter-state sale (IGST) to a customer without GSTIN: type the customer's state on the bill (place of supply).");
+    if (b.extra.tax_type === "Central") w.push("The summary says Tax Type Central (IGST); it is entered as CGST + SGST. Tick 'IGST (outside state)' on the bill if the bill charged IGST.");
   }
 
   if (target) {
