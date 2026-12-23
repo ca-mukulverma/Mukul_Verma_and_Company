@@ -2,6 +2,7 @@ import type { GstRead } from "@/lib/gst-read/types";
 import { FORM_LABELS } from "@/lib/gst-read/types";
 import { monthLabel } from "@/lib/gst-read/working";
 import { allMonths, FILE_KIND_LABELS, fyLabel, type Gstr9FileKind } from "@/lib/gstr9";
+import { isImsOutward, readImsOutward, zippedName } from "@/lib/gst-read/ims";
 import type { SheetCells } from "@/lib/gst-read/table8a";
 import { kindOfRead } from "./upload";
 
@@ -55,7 +56,7 @@ async function expand(file: File): Promise<File[]> {
   if (!inner.length) return [file];
   return Promise.all(
     inner.map(async (f) => {
-      const name = f.name.split("/").pop() ?? f.name;
+      const name = zippedName(file.name, f.name);
       const type = /\.json$/i.test(name) ? "application/json" : /\.pdf$/i.test(name) ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
       return new File([await f.async("arraybuffer")], name, { type });
     })
@@ -111,6 +112,12 @@ async function identifyOne(file: File, job: JobRef): Promise<Identified> {
   if (/\.xlsx$/i.test(file.name)) {
     const sheets = await sheetsOf(bytes).catch(() => null);
     if (!sheets) return no("the Excel couldn't be opened");
+    // The IMS outward file, not read as a GSTR-1A above: why
+    if (isImsOutward(sheets)) {
+      const ims = readImsOutward(sheets, file.name);
+      if (!ims.gstin) return no("the portal's IMS outward file, but the GSTIN is not in its name (it is nowhere else in the file): upload it with the name the portal gave it", true);
+      return no("the portal's IMS outward file, but no document in it is reported in GSTR-1A: on the portal choose the return period and GSTR-1A, then download again", true);
+    }
     const { isTable8a, readTable8a } = await import("@/lib/gst-read/table8a");
     if (isTable8a(sheets)) {
       const r = readTable8a(sheets);

@@ -157,3 +157,60 @@ test("GSTR-1A zip against its PDF: flagged where they differ; 1A typed by rate r
   assert.ok(checks.some((c) => /GSTR-1A .*the zip's figures are not the PDF's \(B2B: zip ₹36,477\.42/.test(c.text)), checks.map((c) => c.text).join("\n"));
   assert.ok(W.readState(JSON.parse(JSON.stringify(typed))).oneAByRate[5]);
 });
+
+test("a GSTR-1A that only amends B2B invoices: the change is the zip's B2B, by rate; B2C typed for its month", async () => {
+  const W = await jiti.import(path.join(root, "src/lib/gstr9-working.ts"));
+  const R = await jiti.import(path.join(root, "src/lib/gstr9-detail.ts"));
+  const h = (taxable, igst) => ({ taxable, igst, cgst: 0, sgst: 0, cess: 0 });
+  const none = [SUMMARY, sheet("Table 9A", "9A - Amended B2B Invoices", T9A, [[BUYER, "BUYER ONE", "INV/001", "02-11-2026", "INV/001", "02-11-2026", "Regular", 1416, 1200, 216, 0, 0, 0, "November - 26", "GSTR-1A", "No Action"]])];
+  const data = I.imsAsGstr1Json(I.readImsOutward(none, FILE), "GSTR1A");
+  const r1 = { fileName: "R1.json", createdAt: "2026-12-11T00:00:00Z", data: { gstin: GSTIN, fp: "112026", b2b: [{ ctin: BUYER, inv: [{ inum: "INV/001", idt: "02-11-2026", inv_typ: "R", itms: [{ num: 1, itm_det: { rt: 18, txval: 1000, iamt: 180 } }] }] }] } };
+  const zip = (createdAt) => ({ fileName: `IMS_R1A_${FILE}`, createdAt, data });
+  // The zip saved twice counts once
+  for (const files of [[r1, zip("2026-12-17T00:00:00Z")], [r1, zip("2026-12-17T00:00:00Z"), zip("2026-12-18T00:00:00Z")]]) {
+    const { detail: g1 } = D.buildGstr1Detail(2026, files);
+    const part = g1.oneAImsParts["2026-11"];
+    assert.deepEqual(part.amend, h(200, 36));
+    assert.equal(part.amended, 1);
+    assert.equal(part.amendUnread, 0);
+    assert.deepEqual(part.rates, { 18: { sales: h(200, 36), notes: Z } });
+    const detail = { gstr1: g1, gstr2b: {} };
+
+    // The PDF: the amendment, and B2C of 500 at no rate
+    const y = { oneAPdf: [{ start: "2026-11", months: ["2026-11"], net: h(700, 61), amend: h(200, 36), amendB2c: Z, b2b: Z, notes: Z }] };
+    const a = W.oneAWorking(y, detail, W.emptyState());
+    assert.equal(a.zip[0].differs, false);
+    assert.deepEqual(a.zip[0].zip.amend, h(200, 36));
+    assert.deepEqual(a.periods[0].pdfB2b, h(200, 36));
+    assert.deepEqual(a.rest, h(500, 25));
+    assert.equal(a.extra, null);
+
+    // B2C typed for the month: added to the rate-wise, the zip's B2B left as read
+    const b2c = { ...W.emptyState(), oneAMonths: { "2026-11": { b2c: { 5: { sales: h(500, 25), notes: Z } } } } };
+    const t = W.oneAWorking(y, detail, b2c);
+    assert.equal(t.rest, null);
+    assert.deepEqual(t.periods[0].b2cDiff, Z);
+    const rows = R.rateRows(detail, null, null, t);
+    assert.deepEqual(rows.map((r) => [r.key, r.corrected.taxable, r.asFiled.taxable]), [["5", 500, 500], ["18", 1200, 1200]]);
+    const periods = [{ key: "2026-11", months: ["2026-11"], quarterly: false, label: "Nov 2026" }];
+    const pr = W.periodRates(b2c, periods, detail, y)[0];
+    assert.equal(pr.g1Net, 1700);
+    assert.equal(pr.oneANoRate, false);
+    assert.equal(W.periodRates(W.emptyState(), periods, detail, y)[0].oneANoRate, true);
+
+    // B2B typed: replaces the zip's change, not added to it
+    const both = W.oneAWorking(y, detail, { ...b2c, oneAMonths: { "2026-11": { ...b2c.oneAMonths["2026-11"], b2b: { 18: { sales: h(250, 45), notes: Z } } } } });
+    assert.equal(R.rateRows(detail, null, null, both).find((r) => r.key === "18").corrected.taxable, 1250);
+    assert.deepEqual(both.periods[0].b2bDiff, h(50, 9));
+    assert.ok(W.readState(JSON.parse(JSON.stringify(b2c))).oneAMonths["2026-11"].b2c[5]);
+  }
+  // The original's return not read: said so, not taken as a change
+  const alone = D.buildGstr1Detail(2026, [zip("2026-12-17T00:00:00Z")]).detail.oneAImsParts["2026-11"];
+  assert.equal(alone.amendUnread, 1);
+  assert.deepEqual(alone.amend, Z);
+});
+
+test("the Excel's GSTIN from its ZIP's name when its own name has none", () => {
+  assert.equal(I.readImsOutward(sheets(), I.zippedName(FILE.replace(".xlsx", ".zip"), "report.xlsx")).gstin, GSTIN);
+  assert.equal(I.zippedName("x.zip", `a/${FILE}`), FILE);
+});

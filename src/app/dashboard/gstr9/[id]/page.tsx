@@ -190,14 +190,16 @@ function JobPage() {
         // 2. The JSONs invoice by invoice (rate-wise, HSN, 8A, next year)
         const jsonKey = `json|${fresh.jsons.count}|${fresh.jsons.latestAt}`;
         // A detail read before HSN was kept month by month is read again (the
-        // HSN reader changed with it)
-        const stale = !fresh.detail || !fresh.detail.gstr1.hsnMonths || (!!fresh.jsons.latestAt && fresh.jsons.latestAt > fresh.detail.builtAt);
+        // HSN reader changed with it), and one read before the 1A zip's
+        // amended documents were counted
+        const oldOneA = Object.values(fresh.detail?.gstr1.oneAImsParts ?? {}).some((x) => !x.amend);
+        const stale = !fresh.detail || !fresh.detail.gstr1.hsnMonths || oldOneA || (!!fresh.jsons.latestAt && fresh.jsons.latestAt > fresh.detail.builtAt);
         if (fresh.jsons.count && (all || (stale && !tried.current.has(jsonKey)))) {
           tried.current.add(jsonKey);
           setReadingText("Reading the GSTR-1 / 2B JSONs invoice by invoice…");
           try {
             const { data } = await axios.post(`/api/gstr9/jobs/${id}/detail`);
-            setDetail(readDetail(data.detail));
+            setDetail(readDetail(data));
             done.push("GSTR-1 / 2B JSONs read");
           } catch (e) {
             problems.push(apiError(e, "The JSONs couldn't be read"));
@@ -612,6 +614,7 @@ function JobPage() {
             periods={periods}
             periodRates={rates}
             oneA={oneA}
+            toReturns={() => setTab("returns")}
             userName={session?.user?.name ?? ""}
             client={{ name: job.name, gstin: job.gstin, fy: fyText(job.financialYear) }}
             state={state}

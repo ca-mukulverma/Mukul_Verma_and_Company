@@ -6,6 +6,7 @@ import { utcDate } from "@/lib/compliance-periods";
 import { putObject, readObject, downloadUrl } from "@/lib/r2";
 import type { GstRead } from "@/lib/gst-read/types";
 import { buildGstr1Detail, buildGstr2bDetail, type ReturnFile } from "@/lib/gst-read/detail";
+import { zippedName } from "@/lib/gst-read/ims";
 import type { JobDetail } from "@/lib/gstr9-detail";
 
 // Reads a job's stored GSTR-1 (and 1A) and GSTR-2B JSONs, of the year and
@@ -88,7 +89,7 @@ async function jsonsOf(f: Stored): Promise<ReturnFile[]> {
     const out: ReturnFile[] = [];
     for (const inner of Object.values(zip.files)) {
       if (inner.dir) continue;
-      if (/\.xlsx$/i.test(inner.name)) out.push(...(await imsJson(inner.name, await inner.async("nodebuffer"), createdAt)));
+      if (/\.xlsx$/i.test(inner.name)) out.push(...(await imsJson(zippedName(f.fileName, inner.name), await inner.async("nodebuffer"), createdAt)));
       if (!/\.json$/i.test(inner.name)) continue;
       out.push({ fileName: inner.name, createdAt, data: JSON.parse(await inner.async("string")) });
     }

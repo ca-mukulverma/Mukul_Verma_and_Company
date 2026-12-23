@@ -1,5 +1,6 @@
 import JSZip from "jszip";
 import { GstRead, pageLines, readGstJson, readGstPdf, TextPiece } from "@/lib/gst-read";
+import { zippedName } from "@/lib/gst-read/ims";
 import type { SheetCells } from "@/lib/gst-read/table8a";
 
 // Reads the figures of a GST return file in the browser (see lib/gst-read):
@@ -51,7 +52,7 @@ export async function readGstBytes(name: string, data: ArrayBuffer): Promise<Gst
       const zip = await JSZip.loadAsync(data);
       const inner = Object.values(zip.files).filter((f) => !f.dir && /\.(json|pdf|xlsx)$/i.test(f.name));
       if (inner.length !== 1) return null;
-      return readGstBytes(inner[0].name, await inner[0].async("arraybuffer"));
+      return readGstBytes(zippedName(name, inner[0].name), await inner[0].async("arraybuffer"));
     }
   } catch {
     // Not a return this app reads (damaged, protected or another kind of file)

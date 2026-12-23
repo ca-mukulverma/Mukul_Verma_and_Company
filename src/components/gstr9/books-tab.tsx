@@ -500,7 +500,7 @@ function BooksByRate({
               ? p.sameButDiffers !== null
                 ? { text: `Books differ from GSTR-1${with1A} by ${money(p.sameButDiffers)}: type this period by rate`, bad: true }
                 : p.oneANoRate
-                  ? { text: `Taken from GSTR-1 + 1A; GSTR-1A of ${money(p.oneA!.taxable)} has no rate yet: choose it on the Rate-wise tab`, bad: true, warn: true }
+                  ? { text: `Taken from GSTR-1 + 1A; GSTR-1A of ${money(p.oneA!.taxable)} is not by rate yet: type it on the Rate-wise tab`, bad: true, warn: true }
                   : { text: `Taken from GSTR-1${with1A}`, bad: false }
               : typed
                 ? p.ratesDontAdd !== null
@@ -591,9 +591,11 @@ export function RateEditor({ rates, gstr1, onChange, readOnly, refLabel = "GSTR-
             <th colSpan={5} className="border-l px-2 text-center font-medium">
               Credit notes less debit notes
             </th>
-            <th rowSpan={2} className="border-l px-2 text-right font-medium">
-              {refLabel} net taxable
-            </th>
+            {gstr1 && (
+              <th rowSpan={2} className="border-l px-2 text-right font-medium">
+                {refLabel} net taxable
+              </th>
+            )}
           </tr>
           <tr className="text-muted-foreground">
             {(["sales", "notes"] as const).flatMap((side) =>
@@ -616,7 +618,7 @@ export function RateEditor({ rates, gstr1, onChange, readOnly, refLabel = "GSTR-
                   </td>
                 ))
               )}
-              <td className="border-l px-2 text-right tabular-nums text-muted-foreground">{gstr1?.[k] ? money(gstr1[k].sales.taxable - gstr1[k].notes.taxable) : ""}</td>
+              {gstr1 && <td className="border-l px-2 text-right tabular-nums text-muted-foreground">{gstr1[k] ? money(gstr1[k].sales.taxable - gstr1[k].notes.taxable) : ""}</td>}
             </tr>
           ))}
         </tbody>

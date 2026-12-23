@@ -517,15 +517,23 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
   be typed. **Last year's GSTR-9** PDF gives tables 10, 11, 12, 13 (and 8C):
   last year's table 13 is this year's 6A1 unless ticked from the 2B; tables
   10–11 and 12 go into the GSTR 9 WORKING and are checked.
-- **GSTR-1A** is read from its PDF into tables 4 / 5 (it was already). For
-  rate-wise, where no 1A JSON exists, staff choose the rate at which the
-  PDF's totals go. The portal's 1A zip (IMS outward file) gives only the B2B
-  invoices and notes: they are read by rate, and **compared with the 1A
-  PDF** period by period (B2B and notes, taxable value and tax); a
-  difference is flagged in the checks and on the Rate-wise tab. Staff can
-  instead **type all of GSTR-1A by rate** (`oneAByRate`, starting from the
-  zip + PDF figures): it then replaces the zip's documents and the PDF's
-  remainder in the rate-wise working (tables 4 / 5 still come from the PDF).
+- **GSTR-1A** is read from its PDF into tables 4 / 5. **Rate-wise it is
+  worked month by month**, for each month a 1A was filed, B2B and B2C apart
+  (`oneAPeriods`, `state.oneAMonths`):
+  - **B2B** comes from the portal's 1A zip or its Excel (IMS outward file):
+    new invoices, notes, and **amended invoices and notes** (9A / 9C: the
+    change from what was filed before), by rate, **compared with the 1A PDF**;
+    a difference is flagged in the checks and on the Rate-wise tab. A month's
+    B2B can be typed by rate instead; it then replaces the zip's.
+  - **B2C and the rest** (exempt, exports) are only in the PDF, without rates:
+    typed by rate for the month, or all at one rate, against the PDF's figure.
+  - A full 1A JSON has everything by rate: nothing to type.
+  - Older workings: one rate for all of the 1A (`oneARate`) still applies to
+    what is not typed; 1A typed for the whole year (`oneAByRate`) is used
+    until staff press *Enter it month by month*.
+  - An amended document whose original is in no GSTR-1 read has no known
+    change: it is said so, and only the PDF has it.
+  - The IMS Excel names the supplier only in its file name (or its ZIP's).
 
 ### 7.7 GSTR 9 WORKING, Claude's HSN and final review
 

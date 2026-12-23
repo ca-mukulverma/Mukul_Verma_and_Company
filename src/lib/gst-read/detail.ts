@@ -1,5 +1,5 @@
 import { addHeads, Heads, isNil, round2, subHeads, ZERO } from "./types";
-import { addRateTables, rateKey, RateTable } from "@/lib/gstr9-rates";
+import { addRateTables, rateKey, RateTable, subRateTables } from "@/lib/gstr9-rates";
 
 // The GSTR-1 and GSTR-2B JSONs of a year read document by document, for the
 // GSTR-9 working (docs/GSTR9.md §7): sales by rate and by the month of each
@@ -112,6 +112,24 @@ export interface HsnLine {
   cess: number;
 }
 
+// One month's GSTR-1A as the IMS outward file (zip / Excel) gives it
+export interface OneAImsPart {
+  // New invoices (SEZ and deemed exports too), and notes (credit less debit)
+  b2b: Heads;
+  notes: Heads;
+  // Of b2b: SEZ and deemed exports (in the PDF with the exports)
+  sez?: Heads;
+  // Amended invoices and notes (tables 9A, 9C): the change from what was
+  // filed before. Missing in a detail read before it was kept
+  amend?: Heads;
+  // Amended documents, and those whose original isn't in a return read (an
+  // earlier year's): their change is only in the GSTR-1A PDF
+  amended?: number;
+  amendUnread?: number;
+  // What the file changed in the year's figures by rate, amendments too
+  rates: RateTable;
+}
+
 export interface Gstr1Detail {
   // Months with a GSTR-1 JSON (the year and April – October next year)
   monthsRead: string[];
@@ -126,7 +144,7 @@ export interface Gstr1Detail {
   // The same split: B2B invoices, notes (credit less debit) and by rate, to
   // compare with the GSTR-1A PDF and to take out when 1A is typed by rate.
   // Missing in a detail read before it was kept
-  oneAImsParts?: Record<string, { b2b: Heads; notes: Heads; rates: RateTable }>;
+  oneAImsParts?: Record<string, OneAImsPart>;
   // As corrected (with next year's returns), by the month of the document
   ratesByMonth: Record<string, RateTable>;
   // The same by the type of supply (b2b, b2c, exp, sez, de), for the year
@@ -217,33 +235,45 @@ function isGstr1A(f: ReturnFile) {
 // The IMS outward file's GSTR-1A documents, read as a JSON (gstr9-detail-server)
 const isIms = (f: ReturnFile) => /^IMS_R1A_/i.test(f.fileName);
 
-function imsNet(list: { f: ReturnFile; month: string }[]): Record<string, Heads> {
-  const out: Record<string, Heads> = {};
-  for (const [month, x] of Object.entries(imsParts(list))) out[month] = subHeads(x.b2b, x.notes);
+function imsNet(parts: Record<string, OneAImsPart>): Record<string, Heads> {
+  return Object.fromEntries(Object.entries(parts).map(([month, x]) => [month, subHeads(x.b2b, x.notes)]));
+}
+
+// The IMS file's documents by month (a file saved twice counts once): B2B
+// invoices, notes (credit less debit) and what was amended. rates: what each
+// month's file changed in the register (rateChange)
+function imsParts(list: { f: ReturnFile; month: string }[], amends: AmendLine[], rates: Map<string, RateTable>): Record<string, OneAImsPart> {
+  const docs = new Map<string, Map<string, { note?: "C" | "D"; type?: string; h: Heads }>>();
+  for (const { f, month } of list) {
+    const of = docs.get(month) ?? new Map<string, { note?: "C" | "D"; type?: string; h: Heads }>();
+    docs.set(month, of);
+    const total = (itms: any[]) => addHeads(...itemsOf(itms, "nil").map((i) => i.h));
+    for (const p of f.data.b2b ?? []) for (const inv of p.inv ?? []) of.set(`inv|${p.ctin}|${docNo(inv.inum)}`, { type: inv.inv_typ, h: total(inv.itms) });
+    for (const p of f.data.cdnr ?? []) for (const n of p.nt ?? []) of.set(`note|${p.ctin}|${docNo(n.nt_num)}`, { note: n.ntty === "D" ? "D" : "C", h: total(n.itms) });
+  }
+  const out: Record<string, OneAImsPart> = {};
+  for (const [month, of] of docs) {
+    const x = { b2b: { ...ZERO }, notes: { ...ZERO }, sez: { ...ZERO } };
+    for (const d of of.values()) {
+      if (d.note) x.notes = d.note === "D" ? subHeads(x.notes, d.h) : addHeads(x.notes, d.h);
+      else x.b2b = addHeads(x.b2b, d.h);
+      if (!d.note && /^(SEWP|SEWOP|DE)$/.test(d.type ?? "")) x.sez = addHeads(x.sez, d.h);
+    }
+    const lines = amends.filter((a) => a.oneA && a.filed === month);
+    const known = lines.filter((a) => a.change);
+    out[month] = { ...x, amend: addHeads(...known.map((a) => a.change)), amended: lines.length, amendUnread: lines.length - known.length, rates: rates.get(month) ?? {} };
+  }
   return out;
 }
 
-// The IMS file's documents by month: B2B invoices, notes (credit less
-// debit) and both by rate
-function imsParts(list: { f: ReturnFile; month: string }[]): Record<string, { b2b: Heads; notes: Heads; rates: RateTable }> {
-  const out: Record<string, { b2b: Heads; notes: Heads; rates: RateTable }> = {};
-  for (const { f, month } of list) {
-    const d = f.data;
-    const x = (out[month] ??= { b2b: { ...ZERO }, notes: { ...ZERO }, rates: {} });
-    for (const p of d.b2b ?? [])
-      for (const inv of p.inv ?? []) {
-        const doc: Doc = { key: "", sec: "b2b", date: "", filed: month, items: itemsOf(inv.itms, inv.inv_typ === "SEWOP" ? "zero" : "nil") };
-        x.b2b = addHeads(x.b2b, docTotal(doc));
-        addDoc(x.rates, doc);
-      }
-    for (const p of d.cdnr ?? [])
-      for (const n of p.nt ?? []) {
-        const doc: Doc = { key: "", sec: "cdnr", date: "", filed: month, note: n.ntty === "D" ? "D" : "C", items: itemsOf(n.itms, n.inv_typ === "SEWOP" ? "zero" : "nil") };
-        x.notes = doc.note === "D" ? subHeads(x.notes, docTotal(doc)) : addHeads(x.notes, docTotal(doc));
-        addDoc(x.rates, doc);
-      }
-  }
-  return out;
+// What a file read changed in the year's figures by rate
+function rateChange(was: Map<string, Doc>, now: Map<string, Doc>, fy: number): RateTable {
+  const plus: RateTable = {};
+  const less: RateTable = {};
+  for (const [k, d] of now) if (was.get(k) !== d && fyOf(d.date) === fy) addDoc(plus, d);
+  for (const [k, d] of was) if (now.get(k) !== d && fyOf(d.date) === fy) addDoc(less, d);
+  const out = subRateTables(plus, less);
+  return Object.fromEntries(Object.entries(out).filter(([, c]) => !isNil(c.sales, 0.005) || !isNil(c.notes, 0.005)));
 }
 
 // Reads every invoice and note of one return file into the register.
@@ -416,11 +446,15 @@ export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gst
   const hsnByReturn = new Map<string, HsnLine[]>();
   const amends = new Map<string, AmendLine>();
   const alias = new Map<string, string>();
+  const imsRates = new Map<string, RateTable>();
   let asFiled: Map<string, Doc> | null = null;
   for (const { f, month } of ordered) {
     if (month > yearEnd && !asFiled) asFiled = new Map(docs);
+    const before = isIms(f) ? new Map(docs) : null;
     readReturn(f, docs, hsnByReturn, amends, alias);
+    if (before) imsRates.set(month, addRateTables(imsRates.get(month), rateChange(before, docs, fy)));
   }
+  const oneAParts = imsParts(ordered.filter((o) => isIms(o.f)), [...amends.values()], imsRates);
   // The amendments in the year's own returns
   const amendments = [...amends.values()].filter((a) => a.filed >= `${fy}-04` && a.filed <= yearEnd).sort((a, b) => a.filed.localeCompare(b.filed) || a.date.localeCompare(b.date));
   // An earlier year's document amended in the year's returns: its line on
@@ -498,8 +532,8 @@ export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gst
       monthsRead,
       missing: yearMonthsList.filter((m) => !monthsRead.includes(m)),
       oneAMonths: [...new Set(ordered.filter((o) => isGstr1A(o.f) && !isIms(o.f)).map((o) => o.month))],
-      oneAIms: imsNet(ordered.filter((o) => isIms(o.f))),
-      oneAImsParts: imsParts(ordered.filter((o) => isIms(o.f))),
+      oneAIms: imsNet(oneAParts),
+      oneAImsParts: oneAParts,
       ratesByMonth,
       ratesByType,
       ratesAsFiled,
