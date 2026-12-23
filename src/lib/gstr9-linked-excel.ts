@@ -4,10 +4,11 @@ import type { SalesDoc, PurchaseDoc } from "@/lib/gst-read/detail";
 import type { SheetData } from "@/lib/gst-excel";
 import { fineSide, TONE_NOTE } from "@/lib/gstr9-tone";
 import { fyLabel } from "@/lib/gstr9";
-import { COL_LABELS, GSTR9_TABLES, withBookAdds, type BaseSection, type BaseSource, type BookMonth, type Check, type Col, type IssueNote, type RowResult, type WorkingState } from "@/lib/gstr9-working";
+import { COL_LABELS, activeBookAdds, GSTR9_TABLES, withBookAdds, type BaseSection, type BaseSource, type BookMonth, type Check, type Col, type IssueNote, type RowResult, type WorkingState } from "@/lib/gstr9-working";
 import type { MatchLine } from "@/lib/gstr9-books";
+import { BILL_AMOUNT_FROM, BILL_HEADS, billRow, billSign, bookBills, ENTRY_AMOUNT_FROM, ENTRY_HEADS, entryRows, LINE_NAMES, monthNo, type BookLine, type ExcelBooks } from "@/lib/gstr9-books-excel";
 import { purchaseKey, type ChangeLine } from "@/lib/gst-read/detail";
-import type { JobDetail } from "@/lib/gstr9-detail";
+import { YEAR_KEY, type JobDetail } from "@/lib/gstr9-detail";
 import { netOf, rateLabel, sortRateKeys } from "@/lib/gstr9-rates";
 
 // The GSTR-9 working as an Excel to keep or send to the client
@@ -39,6 +40,8 @@ export interface LinkedExcelInput {
   detail?: JobDetail | null;
   // Books against the returns, bill by bill (when the books are from Tally)
   match?: { sales: MatchLine[]; purchases: MatchLine[] } | null;
+  // The books bill by bill and as entered (when they are from Tally)
+  tally?: ExcelBooks | null;
   // Other sheets of plain rows (rate-wise, HSN, month-wise lines…)
   extra?: SheetData[];
   addPlain?: (book: Book, sheet: SheetData, taken: Set<string>) => void;
@@ -99,6 +102,7 @@ function amountCell(ws: Sheet, row: number, col: number, value: number | { formu
 // the total row of each block
 function blocks(ws: Sheet, start: number, list: { key: string; label: string; rows: { name: string; h: Heads | null; taxableOnly?: boolean }[] }[]) {
   const totals = new Map<string, number>();
+  const firsts = new Map<string, number>();
   let r = start;
   for (const b of list) {
     ws.getCell(r, 1).value = b.label;
@@ -107,6 +111,7 @@ function blocks(ws: Sheet, start: number, list: { key: string; label: string; ro
     headerRow(ws, r, ["Period", ...HEAD_NAMES]);
     r++;
     const first = r;
+    firsts.set(b.key, first);
     for (const row of b.rows) {
       ws.getCell(r, 1).value = row.name;
       HEADS.forEach((k, i) => (!row.taxableOnly || k === "taxable") && amountCell(ws, r, i + 2, row.h ? row.h[k] : 0));
@@ -125,7 +130,7 @@ function blocks(ws: Sheet, start: number, list: { key: string; label: string; ro
   }
   ws.getColumn(1).width = 34;
   for (let i = 2; i <= 6; i++) ws.getColumn(i).width = 16;
-  return totals;
+  return { totals, firsts };
 }
 
 // Differences by the figure as it stands (the cells may be formulas): green
@@ -166,7 +171,7 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
   const returnsWs = add(RETURNS);
   returnsWs.getCell(1, 1).value = "The returns period by period: the GSTR 9 Summary links to the totals";
   returnsWs.getCell(1, 1).font = { bold: true };
-  const returnTotals = blocks(
+  const { totals: returnTotals } = blocks(
     returnsWs,
     3,
     Object.entries(RETURN_KEYS).map(([key, r]) => ({ key, label: r.label, rows: periods.map((p) => ({ name: periodName(p), h: p.rows[r.row] ?? null })) }))
@@ -177,13 +182,13 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
   booksWs.getCell(1, 1).value = "The books period by period (as on the Books tab): the GSTR 9 Summary links to the totals";
   booksWs.getCell(1, 1).font = { bold: true };
   const yearly = state.booksMode === "yearly";
-  const bookRows: { name: string; b: BookMonth }[] = yearly
+  const bookRows: { name: string; key: string; months: string[]; b: BookMonth }[] = yearly
     ? state.booksYear
-      ? [{ name: "Year", b: state.booksYear }]
+      ? [{ name: "Year", key: YEAR_KEY, months: periods.flatMap((p) => p.months), b: state.booksYear }]
       : []
-    : periods.flatMap((p) => p.months.filter((m) => state.books[m]).map((m) => ({ name: monthLabel(m), b: state.books[m] })));
+    : periods.flatMap((p) => p.months.filter((m) => state.books[m]).map((m) => ({ name: monthLabel(m), key: m, months: p.quarterly && m === p.months[0] ? p.months : [m], b: state.books[m] })));
   const ZERO: Heads = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
-  const bookTotals = blocks(
+  const { totals: bookTotals, firsts: bookFirst } = blocks(
     booksWs,
     3,
     Object.entries(BOOK_KEYS).map(([key, label]) => ({
@@ -328,7 +333,7 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
   // ── Bill-wise ──
   // A sheet of documents with a total row (SUBTOTAL: respects filters) and,
   // per amount column, its letter and the rows, for linking
-  const billSheet = (name: string, title: string, heads: string[], amountFrom: number, rows: (string | number | null)[][], tone?: string) => {
+  const billSheet = (name: string, title: string, heads: string[], amountFrom: number, rows: (string | number | null)[][], tone?: string, amounts = 5) => {
     const ws = add(name);
     ws.getCell(1, 1).value = title;
     ws.getCell(1, 1).font = { bold: true };
@@ -345,14 +350,14 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
         if (typeof v === "number" && j + 1 >= amountFrom) c.numFmt = tone ? PLAIN : AMOUNT;
       })
     );
-    for (let j = amountFrom; j < amountFrom + 5 && rows.length; j++) {
+    for (let j = amountFrom; j < amountFrom + amounts && rows.length; j++) {
       const L = colLetter(j);
       const sum = rows.reduce((a, x) => a + (typeof x[j - 1] === "number" ? (x[j - 1] as number) : 0), 0);
       amountCell(ws, 2, j, { formula: `SUBTOTAL(9,${L}${first}:${L}${last})`, result: Math.round(sum * 100) / 100 });
       if (tone) ws.getCell(2, j).numFmt = PLAIN;
     }
     if (tone && rows.length) for (const at of [`2:${colLetter(amountFrom + 4)}2`, `${first}:${colLetter(amountFrom + 4)}${last}`]) colourDifferences(ws, `${colLetter(amountFrom)}${at}`, tone);
-    heads.forEach((h, j) => (ws.getColumn(j + 1).width = j + 1 >= amountFrom && j + 1 < amountFrom + 5 ? 15 : Math.min(40, Math.max(10, h.length + 2))));
+    heads.forEach((h, j) => (ws.getColumn(j + 1).width = j + 1 >= amountFrom && j + 1 < amountFrom + amounts ? 15 : Math.min(40, Math.max(10, h.length + 2))));
     ws.views = [{ state: "frozen", ySplit: 3 }];
     if (rows.length) ws.autoFilter = { from: { row: 3, column: 1 }, to: { row: last, column: heads.length } };
     // A column's range on this sheet, for SUMIF formulas
@@ -516,6 +521,7 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
     link("6B-CG", sh, [{ col: 1, is: "Capital goods" }, { col: 2, is: "6B" }], "capital goods to 6B");
     link("6B-IS", sh, [{ col: 1, is: "Input services" }, { col: 2, is: "6B" }], "input services to 6B");
   }
+  if (input.tally) booksBillWise(input.tally);
   const issues = state.issues ?? {};
   const matchRows = (list: MatchLine[]) =>
     list.map((l) => {
@@ -526,6 +532,87 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
   const MATCH_HEADS = ["Where", "GSTIN", "Party", "Number", "Date", "Difference", "Reason", "Note", "Status", "Taxable (books – return)", "IGST", "CGST", "SGST", "Cess"];
   if (input.match?.sales.length) billSheet("Books vs GSTR-1 bill-wise", "Sales in the books against GSTR-1, bill by bill: the differences, with the reason and note written for each", MATCH_HEADS, 10, matchRows(input.match.sales), "match_sales");
   if (input.match?.purchases.length) billSheet("Books vs GSTR-2B bill-wise", "ITC in the books against GSTR-2B, bill by bill: the differences, with the reason and note written for each", MATCH_HEADS, 10, matchRows(input.match.purchases), "match_purchases");
+
+  // The books bill by bill: "Books by period" is linked to these sheets, and
+  // each bill to its entry
+  function booksBillWise(tally: ExcelBooks) {
+    const ENTRIES = "Books entries (Tally)";
+    const entries = entryRows(tally, 1_000_000);
+    const bills = bookBills(tally.result);
+    const sheets = new Map<BookLine, { ws: Sheet; bills: Bills }>();
+    const sheet = (name: string, title: string, lines: BookLine[]) => {
+      const list = bills.filter((b) => lines.includes(b.line));
+      if (!list.length) return;
+      const made = billSheet(name, title, BILL_HEADS, BILL_AMOUNT_FROM, list.map((b) => billRow(b, tally)));
+      const ws = book.getWorksheet(name);
+      list.forEach((b, i) => {
+        const to = entries.at.get(`${b.v.src}|${b.v.idx}`);
+        if (to === undefined) return;
+        const c = ws.getCell(4 + i, 13);
+        c.value = { formula: `HYPERLINK("#${quote(ENTRIES)}!A${4 + to}","Entry")`, result: "Entry" };
+        c.font = { color: { argb: "FF0563C1" }, underline: true };
+      });
+      for (const l of lines) sheets.set(l, { ws, bills: made });
+    };
+    sheet("Books sales bill-wise", "Sales, credit / debit notes and exempt sales in the books (Tally), bill by bill. Credit notes are negative here, so the total is the net turnover. \"Entry\" opens the voucher", ["sales", "notes", "exempt"]);
+    sheet("Books ITC bill-wise", "ITC other than RCM in the books (Tally), bill by bill, net of reversals (Reversal Y: reversed by journal). \"Entry\" opens the voucher", ["itc"]);
+    sheet("Books RCM bill-wise", "RCM liability and the ITC on it in the books (Tally), bill by bill. \"Entry\" opens the voucher", ["rcmOut", "rcmIn"]);
+    if (entries.rows.length)
+      billSheet(
+        ENTRIES,
+        `Every voucher of the year that touches GST ledgers, as entered in Tally (those left out of the figures too): ${tally.sources.map((s) => `${s.file.company}, read ${day(s.file.readAt)}`).join("; ")}${entries.cut ? `. ${entries.cut} vouchers did not fit in this sheet` : ""}`,
+        ENTRY_HEADS,
+        ENTRY_AMOUNT_FROM,
+        entries.rows,
+        undefined,
+        2
+      );
+
+    // "Books by period": each figure from its bills, where they add up to it
+    // (with what staff added by hand); else the figure stays, and says so
+    const adds = activeBookAdds(state);
+    const kept: string[] = [];
+    const lineOf = (key: string): BookLine => (key === "itcReversed" ? "itc" : (key as BookLine));
+    for (const key of Object.keys(BOOK_KEYS)) {
+      const line = lineOf(key);
+      const from = sheets.get(line)?.bills;
+      const first = bookFirst.get(key);
+      if (first === undefined) continue;
+      const rev = key === "itcReversed";
+      const sign = rev ? -1 : billSign(line);
+      const mine = bills.filter((b) => b.line === line && (!rev || b.reversal));
+      bookRows.forEach((row, i) => {
+        const list = mine.filter((b) => yearly || row.months.includes(b.m));
+        const months = yearly ? [null] : row.months.filter((m) => list.some((b) => b.m === m));
+        const differs: string[] = [];
+        HEADS.forEach((head, j) => {
+          if (key === "exempt" && head !== "taxable") return;
+          const want = key === "exempt" ? (row.b.exempt ?? 0) : ((row.b[key as keyof BookMonth] as Heads | undefined)?.[head] ?? 0);
+          const sum = Math.round(list.reduce((a, b) => a + (rev ? -1 : 1) * b.h[head], 0) * 100) / 100;
+          const extra = Math.round(adds.filter((a) => a.key === row.key && a.group === key).reduce((a, x) => a + x.h[head], 0) * 100) / 100;
+          if (Math.abs(sum + extra - want) >= 0.02) {
+            differs.push(`${HEAD_NAMES[j]} ${sum.toFixed(2)}`);
+            return;
+          }
+          if (!from || !list.length) return;
+          const where: { col: number; is: string | number }[] = [{ col: 1, is: LINE_NAMES[line] }, ...(rev ? [{ col: 12, is: "Y" }] : [])];
+          const one = (m: string | null) =>
+            `${sign === -1 ? "-" : ""}SUMIFS(${from.range(BILL_AMOUNT_FROM + j)},${[...where, ...(m ? [{ col: 2, is: monthNo(m) }] : [])].map((k) => `${from.range(k.col)},${typeof k.is === "number" ? k.is : `"${k.is}"`}`).join(",")})`;
+          const formula = months.map(one).join(sign === -1 ? "" : "+");
+          amountCell(booksWs, first + i, j + 2, { formula: `${formula}${extra ? `${extra > 0 ? "+" : "-"}${Math.abs(extra)}` : ""}`, result: want });
+        });
+        if (differs.length) {
+          booksWs.getCell(first + i, 7).value = `Not linked: the bills add up to ${differs.join(", ")}. The figure on the Books tab is kept`;
+          booksWs.getCell(first + i, 7).font = { color: { argb: RED_TEXT } };
+          kept.push(`${BOOK_KEYS[key]}, ${row.name}`);
+        }
+      });
+    }
+    booksWs.getColumn(7).width = 60;
+    booksWs.getCell(2, 1).value = kept.length
+      ? `Linked to the bill-wise sheets of the books, except ${kept.length} figure(s) marked in column G (typed or changed after they came from Tally)`
+      : "Every figure is linked to the bill-wise sheets of the books";
+  }
 
   // ── The working's other sheets ──
   for (const sheet of input.extra ?? []) input.addPlain?.(book, sheet, taken);
