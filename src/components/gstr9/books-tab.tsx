@@ -655,7 +655,7 @@ export function DifferencesTab({
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">Click any underlined figure to see how it comes up: what it starts from, what is taken off or added, and the invoices behind it. {TONE_NOTE}</p>
       <EarlierPanel items={items} edit={edit} periodName={periodName} />
-      <WhyDialog why={why} where={asked?.index != null ? periodNames[asked.index] : "The year"} onClose={() => setAsked(null)} edit={edit} periodName={periodName} />
+      <WhyDialog why={why} rest={items?.rest} where={asked?.index != null ? periodNames[asked.index] : "The year"} onClose={() => setAsked(null)} edit={edit} periodName={periodName} />
       {comparisons.map((c) => (
         <div key={c.title} className="overflow-x-auto rounded-md border">
           <div className="border-b bg-muted/50 px-3 py-2">

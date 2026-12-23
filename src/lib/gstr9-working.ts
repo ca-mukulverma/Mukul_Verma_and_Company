@@ -271,6 +271,9 @@ export interface WorkingState {
   // Earlier years' entries in this year's GSTR-1 that staff chose to leave
   // in it (EarlierGroup.id): every other one is taken out (earlierItems)
   earlierKeep?: Record<string, { by: string; at: string }>;
+  // Last year's GSTR-9 tables 10 / 11 not found in this year's GSTR-1
+  // (EarlierItems.rest): left in by staff. Not set: reduced (the usual)
+  prevKeep?: { by: string; at: string } | null;
   // autoBookAdds, worked out by the page (never saved)
   autoBookAdds?: BookAdd[];
   // Set on the copy withBookAdds makes (never saved): the additions are in
@@ -427,6 +430,7 @@ export function readState(raw: unknown): WorkingState {
     bookAdds: Array.isArray(s.bookAdds) ? s.bookAdds : [],
     booksAdjust: s.booksAdjust ?? null,
     earlierKeep: s.earlierKeep ?? {},
+    prevKeep: s.prevKeep ?? null,
   };
 }
 
@@ -865,8 +869,25 @@ export interface EarlierGroup {
   // Left in GSTR-1 by staff
   keep: { by: string; at: string } | null;
 }
+// Last year's GSTR-9 tables 10 less 11 that no document or amendment of this
+// year's GSTR-1 shows (put in B2C sales, or in a bill with this year's date):
+// only last year's GSTR-9 tells of it, so its month isn't known
+export interface EarlierRest {
+  // Table 10 less 11 as filed last year
+  said: Heads;
+  // Found in this year's GSTR-1 (the groups, taken out or left in)
+  found: Heads;
+  // The rest: negative where last year's supplies were reduced this year
+  h: Heads;
+  // The GSTR-9 row it is taken out of; null: no row can hold it
+  row: "4A" | "4B" | "5D" | null;
+  // Left in by staff
+  keep: { by: string; at: string } | null;
+}
 export interface EarlierItems {
   groups: EarlierGroup[];
+  // null: last year's 10 / 11 nil or not known, or all of it found
+  rest: EarlierRest | null;
   // The groups taken out: total, by period, and of it credit less debit
   // notes (negative: they reduce the sales)
   out: Heads;
@@ -886,9 +907,45 @@ export interface EarlierItems {
 const noParts = (): EarlierGroup["parts"] => ({ b2b: { ...ZERO }, b2c: { ...ZERO }, exp: { ...ZERO }, cn: { ...ZERO }, dn: { ...ZERO } });
 const B2C_SECS = new Set(["b2cs", "b2cl"]);
 
-export function earlierItems(y: YearReturns, detail: JobDetail | null, state?: Pick<WorkingState, "earlierKeep"> | null): EarlierItems {
+type EarlierState = Pick<WorkingState, "earlierKeep"> & Partial<Pick<WorkingState, "prevKeep" | "portal">>;
+
+export function earlierItems(y: YearReturns, detail: JobDetail | null, state?: EarlierState | null): EarlierItems {
+  const out = earlierFound(y, detail, state);
+  out.rest = earlierRest(y, out.groups, state);
+  return out;
+}
+
+function earlierRest(y: YearReturns, groups: EarlierGroup[], state?: EarlierState | null): EarlierRest | null {
+  const rows = state?.portal?.prev?.rows;
+  if (!rows?.["10"] && !rows?.["11"]) return null;
+  const said = subHeads(headsOf(rows["10"]), headsOf(rows["11"]));
+  const found = addHeads(...groups.map((g) => g.h));
+  // Never more than last year's GSTR-9 says, nor the other way round: more
+  // found than it says is only shown as a difference
+  const h = { ...ZERO };
+  for (const k of Object.keys(h) as (keyof Heads)[]) {
+    const left = round2(said[k] - found[k]);
+    h[k] = said[k] >= 0 ? Math.min(Math.max(left, 0), said[k]) : Math.max(Math.min(left, 0), said[k]);
+  }
+  // Round-off, where some of it is found
+  if (isNil(h, groups.length ? 1 : 0.01)) return null;
+  // Every dated document of the return is this year's, so it is in the B2C
+  // sales, which have no date; in B2B where there are not that many
+  const holds = (x: Heads) => x.taxable > 0 && x.taxable >= h.taxable;
+  const b2c = addHeads(y.rows.g1_b2c, y.rows.a_b2c);
+  const b2b = addHeads(y.rows.g1_b2b, y.rows.a_b2b);
+  const free = addHeads(y.rows.g1_free, y.rows.a_free);
+  const row = totalTax(h) === 0 && h.taxable ? (holds(free) ? "5D" : null) : holds(b2c) ? "4A" : holds(b2b) ? "4B" : null;
+  return { said, found, h, row, keep: state?.prevKeep ?? null };
+}
+
+// The rest where it is taken out (nil: left in, or none)
+export const restOut = (e: EarlierItems | null | undefined): Heads => (e?.rest && !e.rest.keep ? e.rest.h : { ...ZERO });
+
+function earlierFound(y: YearReturns, detail: JobDetail | null, state?: EarlierState | null): EarlierItems {
   const out: EarlierItems = {
     groups: [],
+    rest: null,
     out: { ...ZERO },
     outByPeriod: {},
     outNotesByPeriod: {},
@@ -1001,6 +1058,7 @@ export function earlierRowNotes(e: EarlierItems): Record<string, string> {
     if (!isNil(h, 0.01)) out[code] = `${out[code] ? `${out[code]}. ` : ""}${what} (${text(h)}) kept out: last year's GSTR-9 tables 10 / 11`;
   };
   const p = e.outParts;
+  if (e.rest?.row) put(e.rest.row, restOut(e), "Last year's supplies as per last year's GSTR-9 tables 10 less 11, not found in this year's GSTR-1");
   put("4A", p.b2c, "Earlier years' B2C invoices declared this year");
   put("4B", p.b2b, "Earlier years' B2B invoices declared this year");
   put(totalTax(p.exp) > 0 ? "4C" : "5A", p.exp, "Earlier years' exports / SEZ supplies declared this year");
@@ -1076,6 +1134,10 @@ const pick = (x: Values, cols: Col[]): Values => Object.fromEntries(cols.map((k)
 const sumOf = (c: Ctx, cols: Col[], codes: string[]) => plus(cols, ...codes.map((x) => c.get(x)));
 // Tables 4 / 5 without the earlier years' entries in this year's GSTR-1
 const earlierOf = (c: Ctx) => earlierItems(c.y, c.detail, c.state);
+const restIn = (c: Ctx, row: EarlierRest["row"]) => {
+  const e = earlierOf(c);
+  return e.rest?.row === row ? restOut(e) : { ...ZERO };
+};
 const exportsOf = (c: Ctx) => subHeads(addHeads(c.y.rows.g1_exp, c.y.rows.a_exp), earlierOf(c).outParts.exp);
 const exportsTaxed = (c: Ctx) => {
   const e = exportsOf(c);
@@ -1096,8 +1158,8 @@ export const GSTR9_TABLES: Table9[] = [
     no: "4",
     title: "Details of advances, inward and outward supplies on which tax is payable",
     rows: [
-      { code: "4A", label: "Supplies made to un-registered persons (B2C)", cols: TV, kind: "auto", calc: (c) => toValues(subHeads(addHeads(c.y.rows.g1_b2c, c.y.rows.a_b2c, oneAAmend(c.y).b2c, earlierOf(c).keptAmendB2c), earlierOf(c).outParts.b2c)), hint: "GSTR-1 and 1A B2C (tables 5, 7), with GSTR-1A's B2C amendments net (tables 9A to unregistered persons, 10), as the portal does" },
-      { code: "4B", label: "Supplies made to registered persons (B2B)", cols: TV, kind: "auto", calc: (c) => toValues(subHeads(addHeads(c.y.rows.g1_b2b, c.y.rows.a_b2b, oneAAmend(c.y).b2b), earlierOf(c).outParts.b2b)), hint: "GSTR-1 and 1A B2B (tables 4A, 4C) dated in the year, with GSTR-1A's other amendments net (tables 9A, 9C), as the portal does" },
+      { code: "4A", label: "Supplies made to un-registered persons (B2C)", cols: TV, kind: "auto", calc: (c) => toValues(subHeads(addHeads(c.y.rows.g1_b2c, c.y.rows.a_b2c, oneAAmend(c.y).b2c, earlierOf(c).keptAmendB2c), addHeads(earlierOf(c).outParts.b2c, restIn(c, "4A")))), hint: "GSTR-1 and 1A B2C (tables 5, 7), with GSTR-1A's B2C amendments net (tables 9A to unregistered persons, 10), as the portal does" },
+      { code: "4B", label: "Supplies made to registered persons (B2B)", cols: TV, kind: "auto", calc: (c) => toValues(subHeads(addHeads(c.y.rows.g1_b2b, c.y.rows.a_b2b, oneAAmend(c.y).b2b), addHeads(earlierOf(c).outParts.b2b, restIn(c, "4B")))), hint: "GSTR-1 and 1A B2B (tables 4A, 4C) dated in the year, with GSTR-1A's other amendments net (tables 9A, 9C), as the portal does" },
       { code: "4C", label: "Zero rated supply (Export) on payment of tax (except supplies to SEZs)", cols: TV, kind: "auto", calc: (c) => toValues(exportsTaxed(c)), hint: "GSTR-1 exports, SEZ and deemed exports with tax are shown here together: move SEZ and deemed exports to 4D / 4E" },
       { code: "4D", label: "Supply to SEZs on payment of tax", cols: TV, kind: "typed" },
       { code: "4E", label: "Deemed Exports", cols: TV, kind: "typed" },
@@ -1128,7 +1190,7 @@ export const GSTR9_TABLES: Table9[] = [
       { code: "5B", label: "Supply to SEZs without payment of tax", cols: TV, kind: "typed" },
       { code: "5C", label: "Supplies on which tax is to be paid by the recipient on reverse charge basis", cols: TV, kind: "typed" },
       { code: "5C1", label: "Supplies on which tax is to be paid by e-commerce operators as per section 9(5)", cols: TV, kind: "typed" },
-      { code: "5D", label: "Exempted", cols: TV, kind: "auto", calc: (c) => ({ taxable: addHeads(c.y.rows.g1_free, c.y.rows.a_free).taxable }), hint: "GSTR-1 table 8 (nil, exempt and non-GST together): move nil-rated to 5E and non-GST to 5F" },
+      { code: "5D", label: "Exempted", cols: TV, kind: "auto", calc: (c) => ({ taxable: subHeads(addHeads(c.y.rows.g1_free, c.y.rows.a_free), restIn(c, "5D")).taxable }), hint: "GSTR-1 table 8 (nil, exempt and non-GST together): move nil-rated to 5E and non-GST to 5F" },
       { code: "5E", label: "Nil Rated", cols: TV, kind: "typed" },
       { code: "5F", label: "Non-GST supply (includes 'no supply')", cols: TV, kind: "typed" },
       { code: "5G", label: "Sub-total (A to F above)", cols: TV, kind: "formula", calc: (c) => sumOf(c, TV, ["5A", "5B", "5C", "5C1", "5D", "5E", "5F"]) },
@@ -1495,11 +1557,16 @@ export function gstr9Checks(
       const p10 = prev.rows["10"];
       const p11 = prev.rows["11"];
       if (p10 || p11) {
-        const net = v(p10 ?? {}, "taxable") - v(p11 ?? {}, "taxable");
-        if (Math.abs(net) >= 1) checks.push({ level: "warn", text: `Last year's GSTR-9 tables 10 – 11: ${rupees(net)} of last year's supplies are in this year's returns: take them out when matching with the books (GSTR 9 working)` });
-        const found = more?.detail ? earlierItems(y, more.detail, more.state) : null;
-        if (Math.abs(net) >= 1 && found && !found.complete && !isNil(found.outAmend, 0.5))
-          checks.push({ level: "warn", text: `The GSTR 9 working takes out both last year's tables 10 – 11 and the earlier years' invoices amended in this year's GSTR-1: if last year's 10 / 11 already has those invoices, they are taken out twice; put a comment on the line` });
+        const rest = earlierItems(y, more?.detail ?? null, st).rest;
+        if (rest) {
+          const what = `Last year's GSTR-9 tables 10 less 11: taxable ${rupees(rest.h.taxable)}, tax ${rupees(totalTax(rest.h))} not found in this year's GSTR-1 by date or as an amendment`;
+          checks.push({
+            level: "warn",
+            text: rest.keep
+              ? `${what}. Left in GSTR-1, GSTR-3B and the tables by ${rest.keep.by || "staff"}`
+              : `${what}. Reduced from GSTR-1 and GSTR-3B against the books, and ${rest.row ? `from table ${rest.row}` : "not from table 4 / 5, as no row is sure to hold it: change the row yourself"}. If this year's books have it too, untick it on the Differences tab`,
+          });
+        }
       }
       const p12 = prev.rows["12"];
       if (p12 && Math.abs(taxOf(p12)) >= 1) checks.push({ level: "ok", text: `Last year's GSTR-9 table 12: ITC of ${rupees(taxOf(p12))} of last year reversed in this year's GSTR-3B is kept out of 7H1` });
@@ -1591,7 +1658,7 @@ function earlierChecks(e: EarlierItems, ours4a: Values, portal4a: Values | undef
   for (const g of e.groups.filter((x) => x.keep))
     out.push({ level: "warn", text: `${earlierGroupLabel(g, label)}: ${amt(g.h)}. Left in GSTR-1 and in table 4 / 5 by ${g.keep!.by || "staff"}` });
   const b2c = addHeads(...e.groups.filter((g) => g.kind === "amend" && !g.keep && g.lines.every((l) => B2C_SECS.has(l.sec))).map((g) => g.h));
-  if (portal4a && !isNil(b2c, 1) && Math.abs(v(portal4a, "taxable") - v(ours4a, "taxable") - b2c.taxable) < 1)
+  if (portal4a && !isNil(b2c, 1) && Math.abs(v(portal4a, "taxable") - v(ours4a, "taxable") - b2c.taxable - (e.rest?.row === "4A" ? restOut(e).taxable : 0)) < 1)
     out.push({ level: "warn", text: `4A on the portal is ${rupees(v(portal4a, "taxable"))}: it has netted the earlier years' B2C amendment (${amt(b2c)}). 4A here ${rupees(v(ours4a, "taxable"))} leaves it out, as it is not this year's supply. To follow the portal, untick it on the Differences tab` });
   return out;
 }
@@ -1742,14 +1809,21 @@ export function comparisons(periods: PeriodResult[], raw: WorkingState, earlierB
   const outOf = (kind: EarlierGroup["kind"]) => periods.map((p) => items?.groups.find((g) => g.kind === kind && g.start === p.start && !g.keep)?.h ?? null);
   const lateBy = outOf("late");
   const amendBy = items ? outOf("amend") : prevAmend;
+  // Last year's 10 / 11 not found in the returns: no month, so off the year's
+  // total only
+  const rest = restOut(items);
+  const hasRest = !isNil(rest, 0.01);
+  const lessRest = (l: CompareLine): CompareLine => (hasRest && l.total ? { ...l, total: subHeads(l.total, rest) } : l);
+  const lessPrev = hasPrev || hasRest;
   const prevLines = [
     ...(lateBy.some(Boolean) ? [line("g1_prev_late", "Earlier years' invoices declared for the first time in this year's GSTR-1 (in GSTR-1 and 3B, not this year's sales: taken out below)", lateBy)] : []),
     ...(amendBy.some(Boolean) ? [line("g1_prev_amend", "Earlier years' invoices amended in this year's GSTR-1 (in GSTR-1 and 3B, not in this year's books: taken out below)", amendBy)] : []),
+    ...(hasRest ? [line("g1_prev_rest", "Last year's supplies as per last year's GSTR-9 tables 10 less 11, not found in this year's GSTR-1 (month not known: taken out of the year's total below)", periods.map(() => null), false, rest)] : []),
   ];
   return [
     {
       title: "Sales: GSTR-1 (with 1A), GSTR-3B and books",
-      note: hasPrev
+      note: lessPrev
         ? "Positive difference: more in the first one named. Against the books, GSTR-1 and GSTR-3B are taken less earlier years' invoices and amendments (last year's GSTR-9 tables 10 / 11)"
         : "Positive difference: more in the first one named",
       lines: [
@@ -1758,8 +1832,8 @@ export function comparisons(periods: PeriodResult[], raw: WorkingState, earlierB
         books,
         ...prevLines,
         diffLine("g1_g3", "GSTR-1 – GSTR-3B", g1, g3),
-        diffLine("g1_books", hasPrev ? "GSTR-1 (less earlier years' entries) – books" : "GSTR-1 – books", hasPrev ? less(g1) : g1, books),
-        diffLine("g3_books", hasPrev ? "GSTR-3B (less earlier years' entries) – books" : "GSTR-3B – books", hasPrev ? less(g3) : g3, books),
+        lessRest(diffLine("g1_books", lessPrev ? "GSTR-1 (less earlier years' entries) – books" : "GSTR-1 – books", hasPrev ? less(g1) : g1, books)),
+        lessRest(diffLine("g3_books", lessPrev ? "GSTR-3B (less earlier years' entries) – books" : "GSTR-3B – books", hasPrev ? less(g3) : g3, books)),
       ],
     },
     {
@@ -1974,13 +2048,13 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
   const found = earlierItems(y, detail, state);
   const earlierAmend = isNil(found.outAmend, 0.01) ? null : found.outAmend;
   const earlierLate = isNil(found.outLate, 0.01) ? null : found.outLate;
-  // Last year's GSTR-9 10 – 11 says the same as the entries found in this
-  // year's GSTR-1: once every return is read and some are found, those are
-  // taken out and 10 – 11 is only compared with them
+  // Last year's GSTR-9 10 – 11 has the entries found in this year's GSTR-1
+  // too: those are taken out by document, and only the rest of 10 – 11 with
+  // them, so nothing is taken out twice
   const prevSaid = !!state.portal?.prev?.rows?.["10"] || !!state.portal?.prev?.rows?.["11"];
-  const byDocs = found.complete && found.groups.length > 0;
-  const useLate = !!earlierLate && (byDocs || !prevSaid);
-  const usePrev = !byDocs;
+  const anyFound = found.groups.length > 0;
+  const rest = found.rest;
+  const useRest = !!rest && !rest.keep;
   const bSales = src("books:sales", "Sales as per the books", hasBooks ? books.total.sales : null, { kind: "books", key: "sales" });
   const bNotes = src("books:notes", "Credit notes less debit notes (books)", hasBooks ? books.total.notes : null, { kind: "books", key: "notes" });
   const bExempt = src("books:exempt", "Exempt, nil-rated and non-GST (books)", hasBooks ? { ...ZERO, taxable: books.total.exempt } : null, { kind: "books", key: "exempt" });
@@ -2020,21 +2094,24 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
       : []),
     // Known from this year's returns, so always taken out (not in this
     // year's books)
-    ...(useLate ? [line("oPrevLate", "Less: earlier years' invoices declared for the first time in this year's GSTR-1 (last year's GSTR-9 10 / 11)", [[src("late:earlier", "Earlier years' invoices declared late (GSTR-1 JSONs)", earlierLate, { kind: "value" }), 1]], { sign: -1 })] : []),
+    ...(earlierLate ? [line("oPrevLate", "Less: earlier years' invoices declared for the first time in this year's GSTR-1 (last year's GSTR-9 10 / 11)", [[src("late:earlier", "Earlier years' invoices declared late (GSTR-1 JSONs)", earlierLate, { kind: "value" }), 1]], { sign: -1 })] : []),
     ...(earlierAmend ? [line("oPrevAmend", "Less: earlier years' invoices amended in this year's GSTR-1 (as above)", [[L("o1Amend"), 1]], { sign: -1 })] : []),
-    ...(usePrev
-      ? [line("oPrev", earlierAmend ? "Less: last year's other supplies declared in this year's returns (last year's GSTR-9 10 – 11)" : "Less: last year's supplies declared in this year's returns (last year's GSTR-9 10 – 11)", [[prev("10", "Last year's GSTR-9 table 10"), 1], [prev("11", "Last year's GSTR-9 table 11"), -1]], { sign: -1 })]
-      : []),
+    // Nothing found: last year's 10 – 11 as they are (linked to them)
+    ...(anyFound || rest?.keep
+      ? []
+      : [line("oPrev", "Less: last year's supplies declared in this year's returns (last year's GSTR-9 10 – 11)", [[prev("10", "Last year's GSTR-9 table 10"), 1], [prev("11", "Last year's GSTR-9 table 11"), -1]], { sign: -1 })]),
+    ...(anyFound && useRest ? [line("oPrevRest", "Less: the rest of last year's GSTR-9 10 – 11, not found in this year's GSTR-1", [[src("rest:earlier", "Last year's GSTR-9 10 – 11 less the entries found in this year's GSTR-1", rest!.h, { kind: "value" }), 1]], { sign: -1 })] : []),
+    ...(rest?.keep ? [line("oPrevKept", `Not reduced (unticked${rest.keep.by ? ` by ${rest.keep.by}` : ""}): last year's GSTR-9 10 – 11 not found in this year's GSTR-1`, [[src("rest:kept", "Last year's GSTR-9 10 – 11 left in", rest.h, { kind: "value" }), 1]])] : []),
     line("oNext", "Add: this year's supplies declared in next year's returns (tables 10 – 11)", [[r9("10", "GSTR-9 table 10"), 1], [r9("11", "GSTR-9 table 11"), -1]]),
-    line("oAdj", "Turnover of the year as per the returns", [[L("o1"), 1], ...(useLate ? ([[L("oPrevLate"), -1]] as [string, 1 | -1][]) : []), ...(earlierAmend ? ([[L("oPrevAmend"), -1]] as [string, 1 | -1][]) : []), ...(usePrev ? ([[L("oPrev"), -1]] as [string, 1 | -1][]) : []), [L("oNext"), 1]], { strong: true }),
+    line("oAdj", "Turnover of the year as per the returns", [[L("o1"), 1], ...(earlierLate ? ([[L("oPrevLate"), -1]] as [string, 1 | -1][]) : []), ...(earlierAmend ? ([[L("oPrevAmend"), -1]] as [string, 1 | -1][]) : []), ...(anyFound ? (useRest ? ([[L("oPrevRest"), -1]] as [string, 1 | -1][]) : []) : rest?.keep ? [] : ([[L("oPrev"), -1]] as [string, 1 | -1][])), [L("oNext"), 1]], { strong: true }),
     line("oBooks", "Turnover as per the books (sales – notes + exempt)", [[bSales, 1], [bNotes, -1], [bExempt, 1]], { strong: true, books: true }),
     ...addLine("oBooksAdd", ["sales", "notes", "exempt"], { notes: -1 }),
     line("oDiff", "Difference returns – books", [[L("oAdj"), 1], [L("oBooks"), -1]], { difference: true, books: true }),
     line("o9", "Total turnover as per GSTR-9 (5N + 10 – 11)", [[r9("4N", "GSTR-9 4N"), 1], [r9("5M", "GSTR-9 5M"), 1], [r9("4G", "GSTR-9 4G"), -1], [r9("4G1", "GSTR-9 4G1"), -1], [L("oNext"), 1]]),
     line("o9Diff", "Difference GSTR-9 – books", [[L("o9"), 1], [L("oBooks"), -1]], { difference: true, books: true }),
-    ...(byDocs && prevSaid
+    ...(anyFound && prevSaid
       ? [
-          line("oPrev", "To compare: last year's GSTR-9 tables 10 – 11 as filed (not taken out again above)", [[prev("10", "Last year's GSTR-9 table 10"), 1], [prev("11", "Last year's GSTR-9 table 11"), -1]]),
+          line("oPrev", "To compare: last year's GSTR-9 tables 10 – 11 as filed", [[prev("10", "Last year's GSTR-9 table 10"), 1], [prev("11", "Last year's GSTR-9 table 11"), -1]]),
           line("oPrevFound", "Earlier years' invoices and amendments found in this year's GSTR-1", [[src("found:earlier", "Earlier years' entries found in this year's GSTR-1", addHeads(...found.groups.map((x) => x.h)), { kind: "value" }), 1]]),
           line("oPrevGap", "Difference last year's GSTR-9 10 – 11 – this year's GSTR-1", [[L("oPrev"), 1], [L("oPrevFound"), -1]], { difference: true }),
         ]

@@ -1,6 +1,6 @@
 import { addHeads, type Heads, isNil, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
 import type { PeriodResult, RowKey } from "@/lib/gst-read/working";
-import { sumBooks, withBookAdds, type BaseSection, type BaseSource, type BookMonth, type CompareLine, type Comparison, type EarlierGroup, type EarlierItems, type WorkingState } from "@/lib/gstr9-working";
+import { restOut, sumBooks, withBookAdds, type BaseSection, type BaseSource, type BookMonth, type CompareLine, type Comparison, type EarlierGroup, type EarlierItems, type WorkingState } from "@/lib/gstr9-working";
 
 // How a figure on the Differences and Summary tabs comes up, step by step
 // (docs/GSTR9.md): what it starts from, what is taken off or added, and the
@@ -17,6 +17,8 @@ export interface WhyStep {
   parts?: { label: string; sign: 1 | -1; h: Heads }[];
   // Earlier years' entries behind the step
   groups?: EarlierGroup[];
+  // Last year's GSTR-9 10 / 11 not found in the returns: with its tick
+  rest?: boolean;
 }
 export interface Why {
   // The difference explained (its colour); null: not a difference
@@ -135,9 +137,17 @@ export function whyCompare(key: string, index: number | null, comparison: Compar
     const amend = groups("amend");
     if (late.length) why.steps.push(plain({ key: "late", label: "Earlier years' invoices declared for the first time in this year's GSTR-1", sign: -1, h: addHeads(...late.map((g) => g.h)), groups: late }));
     if (amend.length) why.steps.push(plain({ key: "amend", label: "Amendments related to earlier years", sign: -1, h: addHeads(...amend.map((g) => g.h)), groups: amend }));
-    if (late.length || amend.length) {
+    // Last year's 10 / 11 not found has no month: in the year's figure only
+    const rest = restOut(items);
+    const useRest = index === null && some(rest);
+    if (useRest) why.steps.push(plain({ key: "rest", label: "Last year's supplies as per last year's GSTR-9 tables 10 less 11, not found in this year's GSTR-1", sign: -1, h: rest, rest: true }));
+    else if (index !== null && some(rest)) why.notes.push(`Last year's GSTR-9 tables 10 / 11 also have taxable ${inr(rest.taxable)}, tax ${inr(totalTax(rest))}, not found in this year's GSTR-1: its month is not known, so it is taken out of the year's total and not of a month.`);
+    if (useRest && Math.abs(rest.taxable) >= 100 && Math.abs(answer.taxable + rest.taxable) <= Math.min(10, Math.abs(rest.taxable) / 10))
+      why.notes.push(`This year's books seem to have these supplies of last year (taxable ${inr(rest.taxable)}) already: without reducing them the taxable value agrees with the books. If so, untick them, or take them out of the books.`);
+    if (index === null && items?.rest?.keep) why.notes.push(`Last year's GSTR-9 tables 10 / 11 of taxable ${inr(items.rest.h.taxable)} are not reduced here: unticked${items.rest.keep.by ? ` by ${items.rest.keep.by}` : ""}.`);
+    if (late.length || amend.length || useRest) {
       const whole = why.steps[0].h ?? ZERO;
-      why.steps.push({ key: "own", label: `${made.from === "g1" ? "GSTR-1" : "GSTR-3B"} sales of this year only`, sign: null, h: subHeads(whole, addHeads(...[...late, ...amend].map((g) => g.h))) });
+      why.steps.push({ key: "own", label: `${made.from === "g1" ? "GSTR-1" : "GSTR-3B"} sales of this year only`, sign: null, h: subHeads(whole, addHeads(useRest ? rest : ZERO, ...[...late, ...amend].map((g) => g.h))) });
     }
     for (const g of [...groups("late", true), ...groups("amend", true)]) why.notes.push(`Earlier years' entries of taxable ${inr(g.h.taxable)} (${g.kind === "late" ? "declared late" : "amended"}) are left in GSTR-1${g.keep?.by ? ` by ${g.keep.by}` : ""}: not taken out here.`);
     // The books may hold the entry already: they agree with it left in
@@ -176,7 +186,7 @@ export function whyBase(key: string, section: BaseSection, sources: BaseSource[]
   const steps: WhyStep[] = asked.terms.map((t) => {
     const r = refOf(t.ref);
     const parts = r.terms.length > 1 ? r.terms.map((x) => ({ ...refOf(x.ref), sign: x.sign })).filter((x) => some(x.h)).map((x) => ({ label: x.label, sign: x.sign, h: x.h! })) : undefined;
-    return plain({ key: r.key, label: r.label, sign: t.sign, h: r.h, parts: parts?.length ? parts : undefined, groups: groupsOf(r.key) });
+    return plain({ key: r.key, label: r.label, sign: t.sign, h: r.h, parts: parts?.length ? parts : undefined, groups: groupsOf(r.key), rest: r.key === "oPrev" || r.key === "oPrevRest" || r.key === "rest:earlier" || r.key === "rest:kept" });
   });
   steps.push({ key: "answer", label: asked.difference ? "Difference" : asked.label, sign: null, h: asked.h });
   return { diff: asked.difference ? key : null, title: asked.label, taxable: section.taxable, steps, notes: [] };

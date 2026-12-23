@@ -633,10 +633,18 @@ entries by month and kind with their documents, ticked: taken out. Staff untick
 one only when this year's books hold it; it then stays in GSTR-1 and in table 4,
 with who did it and when (`WorkingState.earlierKeep`).
 
-**Last year's tables 10 – 11 in the GSTR 9 working.** When every GSTR-1 JSON is
-read and earlier years' entries are found, those are taken out and last year's
-10 – 11 as filed is only compared with them, not taken out again. Otherwise
-last year's 10 – 11 is taken out as before.
+**Last year's tables 10 / 11 with no trace in the returns.** Last year's sales
+can be in this year's GSTR-1 with nothing to show it: in B2C small, or in a bill
+with this year's date. Only last year's GSTR-9 tells of them. Table 10 less 11
+as filed, less the entries found above (`EarlierItems.rest`), is **reduced by
+default** from GSTR-1 and GSTR-3B in the year's differences with the books, from
+the GSTR 9 working and from table 4A (4B where B2C is smaller; 5D if it has no
+tax; no row if none can hold it, with a check). Table 11 more than 10 adds back.
+Its month is not known, so monthly differences are not changed. Staff untick it
+on the Differences or Next year tab (or under "Why?") when this year's books
+have those sales; who and when is kept (`WorkingState.prevKeep`). Only the rest
+is reduced, so nothing is taken out twice; where some entries are found, last
+year's 10 – 11 as filed is also compared with them.
 
 **How a figure comes up** (`src/lib/gstr9-why.ts`, `src/components/gstr9/why.tsx`):
 on the Differences tab an underlined figure, or "Why?" beside a line (also in the

@@ -15,7 +15,7 @@ import { WhyDialog, type EarlierEdit } from "./why";
 // (they go in the summary PDF and the Excel too).
 
 // Lines with the invoices behind them
-const EARLIER_LINES = new Set(["o1Amend", "oPrevLate", "oPrevAmend", "oPrevFound"]);
+const EARLIER_LINES = new Set(["o1Amend", "oPrevLate", "oPrevAmend", "oPrevFound", "oPrev", "oPrevRest", "oPrevKept"]);
 
 // A difference worth a comment: one rupee or more in any head
 const differs = (l: BaseLine) => !!l.difference && !!l.h && Object.values(l.h).some((n) => Math.abs(n) >= 1);
@@ -59,7 +59,7 @@ export function BaseWorkingTab({
 
   return (
     <div className="space-y-4">
-      <WhyDialog why={why} where="The year" onClose={() => setAsked(null)} edit={edit} periodName={periodName} />
+      <WhyDialog why={why} rest={items?.rest} where="The year" onClose={() => setAsked(null)} edit={edit} periodName={periodName} />
       <div className="flex flex-wrap items-start justify-between gap-2">
         <p className="max-w-3xl text-sm text-muted-foreground">
           The GSTR 9 summary for the final check: the returns adjusted for last year&apos;s and next year&apos;s items, against the books. Worked out from the other tabs. Write a comment against each difference (why it is there); the comments go in the summary PDF and the Excel. {TONE_NOTE}

@@ -127,6 +127,7 @@ const schema = z.object({
       claudeReview: z.object({ at, by, summary: z.string().max(5000).optional(), points: z.array(reviewPoint).max(500) }).nullable().optional(),
       booksAdjust: z.object({ prev: z.object({ by, at }).nullable().optional(), next: z.object({ by, at }).nullable().optional() }).nullable().optional(),
       earlierKeep: z.record(z.string().regex(/^(late|amend)\|\d{4}-\d{2}$/), z.object({ by, at })).optional(),
+      prevKeep: z.object({ by, at }).nullable().optional(),
       bookAdds: z
         .array(
           z.object({

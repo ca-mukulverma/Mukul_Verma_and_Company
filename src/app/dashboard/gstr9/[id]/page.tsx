@@ -436,6 +436,7 @@ function JobPage() {
             gstr1NextYearReduced: detail.gstr1.nextYear.reduced,
             lastYearDocsInThisYearGstr1: detail.gstr1.prevYear.total,
             lastYearEntriesTakenOut: items?.groups.map((g) => ({ kind: g.kind, period: g.start, amounts: g.h, documents: g.lines.length, leftIn: !!g.keep })) ?? [],
+            lastYearTables10And11NotFound: items?.rest ? { amounts: items.rest.h, table: items.rest.row, leftIn: !!items.rest.keep } : null,
             datedAfterTheYear: detail.gstr1.later.length,
             billsInNextYear2b: detail.gstr2b.nextYear.length,
             billsOfLastYearIn2b: detail.gstr2b.prevYear.length,
