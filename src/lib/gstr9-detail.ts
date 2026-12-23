@@ -234,23 +234,4 @@ export const claimedTotal = (list: PurchaseDoc[], ticked: string[] | undefined):
   return addHeads(...list.filter((p) => set.has(purchaseKey(p))).map((p) => p.h));
 };
 
-// ── GSTR-9C table 9: tax payable rate-wise per books ──
-
-export interface R9cRow {
-  label: string;
-  key: string;
-  books: Heads;
-}
-
-// rcm: the books' RCM output (liability), with its taxable value
-export function r9cTable9(books: RateTable | null, rcm: Heads): R9cRow[] {
-  const rows: R9cRow[] = [];
-  for (const key of sortRateKeys(Object.keys(books ?? {}))) {
-    if (!isTaxedKey(key)) continue;
-    rows.push({ key, label: `${key}%`, books: netOf(books![key]) });
-  }
-  rows.push({ key: "rcm", label: "Reverse charge: RCM output (tax payable by the firm as recipient)", books: { ...rcm } });
-  return rows;
-}
-
 export { rateTableTotal, ROUND_OFF };

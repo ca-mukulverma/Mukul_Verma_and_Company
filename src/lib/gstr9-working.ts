@@ -3,6 +3,7 @@ import { buildPeriod, DocRead, monthLabel, PeriodResult, RowKey, sumRows } from 
 import { bookRatesOf, claimedTotal, gstr1Rates, YEAR_KEY, type BookRates, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
 import { docNo, purchaseKey, type AmendLine, type OneAImsPart, type PurchaseDoc } from "@/lib/gst-read/detail";
 import { addRateTables, RateTable, rateTableTotal, ROUND_OFF, subRateTables } from "@/lib/gstr9-rates";
+import type { R9cState } from "@/lib/gstr9c";
 
 // The GSTR-9 working (docs/GSTR9.md §7–§8): month-wise returns vs books, and
 // GSTR-9 tables 4–16 in the portal's layout. Everything that can come from
@@ -274,6 +275,8 @@ export interface WorkingState {
   // Last year's GSTR-9 tables 10 / 11 not found in this year's GSTR-1
   // (EarlierItems.rest): left in by staff. Not set: reduced (the usual)
   prevKeep?: { by: string; at: string } | null;
+  // GSTR-9C: figures typed, reasons and its own final mark (lib/gstr9c.ts)
+  r9c?: R9cState | null;
   // autoBookAdds, worked out by the page (never saved)
   autoBookAdds?: BookAdd[];
   // Set on the copy withBookAdds makes (never saved): the additions are in
@@ -431,6 +434,7 @@ export function readState(raw: unknown): WorkingState {
     booksAdjust: s.booksAdjust ?? null,
     earlierKeep: s.earlierKeep ?? {},
     prevKeep: s.prevKeep ?? null,
+    r9c: s.r9c ?? null,
   };
 }
 

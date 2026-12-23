@@ -1,3 +1,4 @@
+import { COL9C_LABELS, COLS9C, reasonsOf, tables9c, type R9cState, type Result9c } from "@/lib/gstr9c";
 import type { Heads } from "@/lib/gst-read/types";
 import { monthLabel, type PeriodResult, type RowKey } from "@/lib/gst-read/working";
 import type { Column, SheetData } from "@/lib/gst-excel";
@@ -61,6 +62,8 @@ export interface Gstr9ExcelInput {
   base?: BaseSection[];
   rates?: RateRow[];
   hsn?: Hsn17Line[];
+  // GSTR-9C, when it is filed
+  r9c?: { values: Map<string, Result9c>; state: R9cState } | null;
 }
 
 export function gstr9Sheets(input: Gstr9ExcelInput): SheetData[] {
@@ -207,7 +210,38 @@ export function gstr9Sheets(input: Gstr9ExcelInput): SheetData[] {
       }
     : null;
 
-  return [summary, ...(base ? [base] : []), gstr9, returns, books, ...(added ? [added] : []), differences, ...(rateSheet ? [rateSheet] : []), ...(hsnSheet ? [hsnSheet] : [])];
+  // GSTR-9C as on the portal, each difference followed by its reasons
+  const r9c = input.r9c;
+  const gstr9c: SheetData | null = r9c
+    ? {
+        name: "GSTR-9C",
+        columns: [
+          { header: "Table", key: "table" },
+          { header: "Row", key: "code" },
+          { header: "Details", key: "label" },
+          ...COLS9C.map((c) => ({ header: COL9C_LABELS[c], key: c, type: "amount" as const })),
+          { header: "Source", key: "source" },
+        ],
+        rows: tables9c(r9c.state).flatMap((t) => [
+          { table: t.no, label: t.title },
+          ...t.rows.map((r) => {
+            const result = r9c.values.get(r.code);
+            const what = r.specify && r9c.state.labels?.[r.code];
+            const row: Record<string, Cell> = {
+              table: t.no,
+              code: r.mark,
+              label: what ? `${r.label}: ${what}` : r.label,
+              source: r.kind === "formula" ? "Worked out" : r.kind === "linked" ? "From GSTR-9" : r.kind === "typed" ? "Typed" : result?.changed.length ? "Filled, changed" : "Filled",
+            };
+            for (const c of r.cols) row[c] = result?.value[c] ?? 0;
+            return row;
+          }),
+          ...(t.reasons ? [{ table: t.reasons.no, label: t.reasons.title }, ...reasonsOf(r9c.state, t.reasons.no).map((x, i) => ({ table: t.reasons!.no, code: String(i + 1), label: x }))] : []),
+        ]),
+      }
+    : null;
+
+  return [summary, ...(base ? [base] : []), gstr9, ...(gstr9c ? [gstr9c] : []), returns, books, ...(added ? [added] : []), differences, ...(rateSheet ? [rateSheet] : []), ...(hsnSheet ? [hsnSheet] : [])];
 }
 
 export const gstr9ExcelName = (name: string, gstin: string, fy: number) => `GSTR-9 ${fyLabel(fy)} ${name} ${gstin}.xlsx`;

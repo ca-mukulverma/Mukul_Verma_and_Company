@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { notFound, parseBody, requireComplianceAccess } from "@/lib/compliance-api";
 import { BOOK_ADD_GROUPS, COLS } from "@/lib/gstr9-working";
 import { HSN_DESC_MAX } from "@/lib/gstr9-detail";
+import { cleanReason, COLS9C, EXTRA14_MAX, REASON_TABLES, REASONS_MAX } from "@/lib/gstr9c";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -40,6 +41,17 @@ const reviewPoint = z.object({
   text: z.string().max(3000),
   action: z.string().max(3000).optional(),
   amount: cell.optional(),
+});
+// GSTR-9C as typed; reasons are kept as the portal accepts them
+const r9cReason = z.string().max(5000).transform(cleanReason);
+const r9c = z.object({
+  rows: z.record(z.string().max(10), z.record(z.enum(COLS9C), cell.nullable()).transform((v) => Object.fromEntries(Object.entries(v).filter(([, x]) => x != null)))).optional(),
+  reasons: z.record(z.enum(REASON_TABLES), z.array(r9cReason).max(REASONS_MAX)).optional(),
+  labels: z.record(z.string().max(10), z.string().max(100).transform(cleanReason)).optional(),
+  act: z.string().max(100).transform(cleanReason).optional(),
+  use14: z.boolean().optional(),
+  extra14: z.number().int().min(0).max(EXTRA14_MAX).optional(),
+  final: z.object({ at, by, print: z.string().max(40) }).nullable().optional(),
 });
 const docKeys = z.array(z.string().max(200)).max(20_000);
 
@@ -129,6 +141,7 @@ const schema = z.object({
       booksAdjust: z.object({ prev: z.object({ by, at }).nullable().optional(), next: z.object({ by, at }).nullable().optional() }).nullable().optional(),
       earlierKeep: z.record(z.string().regex(/^(late|amend)\|\d{4}-\d{2}$/), z.object({ by, at })).optional(),
       prevKeep: z.object({ by, at }).nullable().optional(),
+      r9c: r9c.nullable().optional(),
       bookAdds: z
         .array(
           z.object({

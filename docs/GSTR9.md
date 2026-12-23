@@ -62,7 +62,7 @@ First year: **FY 2025-26** (GSTR-9 / 9C due 31 Dec 2026).
 | Access | Everyone (all staff) |
 | Downloads | GSTR-1, 1A, 2B and 3B (JSON and PDF) through the **existing** extension set-up; anything else uploaded by hand for now, automated later |
 | Books figures | **Typed** on screen |
-| GSTR-9C figures | **Typed** (books side); GSTR-9 side filled from the working |
+| GSTR-9C figures | **Filled** from the books and the GSTR-9 of the working; adjustments and reasons typed (§9) |
 | HSN (table 17) | Starts from the GSTR-1 HSN summary, corrected on screen |
 | Output | On-screen **portal layout** + **Excel** in the firm's working format, with portal-layout sheets added |
 | Portal auto-filled column | **Later**, from the portal's GSTR-9 JSON (§13) |
@@ -76,7 +76,7 @@ First year: **FY 2025-26** (GSTR-9 / 9C due 31 Dec 2026).
    status, assigned to, and what is missing.
 2. **New job** → *Regular client* (search the client list) or *Outside party*
    (short form, §4). One job per GSTIN.
-3. The job page shows **eight steps** in order across the top, each a tab (or
+3. The job page shows **nine steps** in order across the top, each a tab (or
    tabs), ticked by itself from the working; the first step not done is
    marked amber:
    1. **Returns & files**: the month grid (April 2025 to October 2026) of
@@ -91,14 +91,17 @@ First year: **FY 2025-26** (GSTR-9 / 9C due 31 Dec 2026).
    6. **GSTR-9**: tables 4 to 18 in the portal's layout; the checks.
    7. **Summary & final**: the GSTR 9 summary with a comment against each
       difference, *Mark final*, HSN by Claude and Claude's final review.
-   8. **Filing**: ARN, dates, bill.
+   8. **GSTR-9C** (§9): is it needed (the firm's turnover), its tables, the
+      reasons, *Mark GSTR-9C final*, its PDF.
+   9. **Filing**: ARN, dates, bill.
 4. **Everything is read by itself** (§6.7): staff never press a read button
    for a single return. **Read everything again** at the top reads all of
    it once more, in one go.
 5. Downloads at any time: **Excel** (the summary linked by formulas, with
-   bill-wise sheets, §10), **Summary PDF** (with the comments) and
-   **GSTR-9 PDF** (the form).
-6. Mark **GSTR-9 filed** (ARN, date) and **GSTR-9C filed** (ARN, date). When
+   bill-wise sheets, §10), **Summary PDF** (with the comments),
+   **GSTR-9 PDF** and **GSTR-9C PDF** (the forms, to type on the portal from).
+6. Order: **GSTR-9 final → GSTR-9C final → file both on the portal**, GSTR-9
+   first. Then mark **GSTR-9 filed** (ARN, date) and **GSTR-9C filed** (ARN, date). When
    everything due is filed, the draft bill is raised automatically.
 
 ## 4. Parties and jobs
@@ -131,9 +134,15 @@ registrations (`Client.parentClientId`) are separate GSTINs, so separate jobs.
 ### 4.3 Turnover and 9C
 
 - **Aggregate turnover** for the 9C limit is PAN-wide: all GSTINs of the PAN.
-  The job shows the turnover of this GSTIN (from the GSTR-1 / 3B data) and, for
-  regular clients, the total of the client and its linked registrations. Staff
-  confirm the PAN-wide figure; it is the one used.
+  The GSTR-9C tab lists every GSTIN of the PAN found here (jobs, clients,
+  outside parties; `src/lib/gstr9-pan.ts`) with its turnover: 5N + 10 - 11 of
+  its GSTR-9, or worked out from its saved returns when no GSTR-9 is started.
+  GSTINs with returns missing are said to be short. *Use this total* confirms
+  it; nothing confirmed yet and the total above ₹5 crore, it is kept by
+  itself. A GSTIN not with us is not in the list: then the full figure is
+  typed on the Filing tab.
+- The confirmed figure is kept on the firm's other GSTINs of the year too
+  (not those billed), with their 9C setting; each job's history says so.
 - **9C setting** on the job:
   - above ₹5 crore: **Compulsory** (set automatically, cannot be switched off);
   - otherwise **Optional: filing** or **Optional: not filing** (staff choose;
@@ -378,7 +387,9 @@ Excel):
 | ITC reversed | More reversed | Less reversed |
 | RCM liability; RCM tax paid against its ITC | More paid | Less paid |
 | 8D | Positive (2B ITC not taken) | Negative |
-| Tax at rate – charged; 9C table 9 R | More charged / paid | Short |
+| Tax at rate – charged | More charged | Short |
+| GSTR-9C 5R, 7G, 9R (GSTR-9 – books) | More declared / paid | Less |
+| GSTR-9C 12F, 14T (GSTR-9 – books) | Less ITC | More ITC |
 | Our GSTR-9 row against the portal's (tables 4, 6, 7) | More tax, less ITC | Otherwise |
 
 Head by head, so one line can have both. Red either way, as the two should
@@ -430,7 +441,7 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
 - **Table 17 (HSN)** from GSTR-1's table 12, corrected by staff (adjust to
   the books' rate figures, add a line, reset); checks: 6 digits above ₹5 crore
   AATO else 4, UQC, tax at rate, CGST = SGST. Copy as TSV for the offline tool.
-- **9C table 9** by rate from the books (P, Q, R).
+- **9C table 9** by rate from the books is on the GSTR-9C tab (§9).
 - **Next year** tab: tables 10 / 11 from the changes in Apr–Oct GSTR-1;
   2B documents of the year in next year's 2B, ticked when claimed (8C / 13);
   earlier years' documents in this year's 2B, ticked (6A1); later-dated
@@ -666,26 +677,41 @@ build (the tool is in §18), not from memory.
 
 ## 9. GSTR-9C screen
 
-Shown when the job's 9C setting is *Compulsory* or *Optional: filing*. Layout
-and rows of the 9C offline tool **v2.9** (FY 2025-26).
+Step 8, `src/lib/gstr9c.ts` (rows, figures, checks) and
+`src/components/gstr9/r9c-tab.tsx`. Layout, rows and signs of the 9C offline
+tool **v2.9** (FY 2025-26). It reconciles the **books** of the working with
+the **GSTR-9** of the working. When 9C is not being filed the tab shows the
+firm's turnover and a button to prepare it optionally.
 
-| Part / table | Rows | Source |
+| Part / table | Filled from | Typed |
 |---|---|---|
-| II (5) Gross turnover | A turnover as per audited statements; B–O adjustments (unbilled revenue, advances, deemed supply, credit notes after year end, trade discounts, SEZ, section 15, forex, others); P; **Q from GSTR-9**; R unreconciled | A–O **typed**; Q filled |
-| II (6) | Reasons for 5R | Typed |
-| II (7) Taxable turnover | A (= 5P); B exempt / nil / non-GST; C zero-rated; D RCM; D1 e-commerce; E; **F from GSTR-9**; G | B–D1 typed (pre-filled from the working, editable) |
-| II (8) | Reasons for 7G | Typed |
-| III (9) Tax paid, rate-wise | each rate and RCM line, interest, late fee, penalty, others; P; **Q from GSTR-9**; R | Typed, pre-filled from the rate-wise working |
-| III (10), (11) | Reasons; additional amount payable but not paid, rate-wise | Typed |
-| IV (12) Net ITC | A as per audited statements; B earlier years' ITC claimed this year; C this year's ITC to claim later; D; **E from GSTR-9**; F | Typed; B / C pre-filled from the LOB sheets |
-| IV (13) | Reasons for 12F | Typed |
-| IV (14) ITC by expense head | purchases, freight, power, imports, rent, … capital goods, others; R; **S from GSTR-9**; T | Typed |
-| IV (15), (16) | Reasons; tax payable on unreconciled ITC | Typed |
-| V | Additional liability due to non-reconciliation, rate-wise, ITC, interest, late fee, penalty, refund, demands, others; place, signatory | Calculated from the unreconciled amounts, editable |
+| II (5) Gross turnover | A: books' sales – notes + exempt; C: GSTR-9 4F; Q: GSTR-9 5N + 10 – 11; **R = Q – P** | B, D–O (optional for FY 2025-26: may be put together in O) |
+| II (7) Taxable turnover | B: books' exempt; C: exports without tax in the books by rate, else GSTR-9 5A + 5B; D, D1: 5C, 5C1; F: 4N – 4G – 4G1 + 10 – 11; G = F – E | |
+| III (9) Tax by rate | A–K1: books by rate (other rates in Others%); RC rows: books' RCM output, each period at the rate its tax gives; K-2: 4G1; L, M: GSTR-3B 6.1; Q: GSTR-9 table 9 payable + table 14 + interest and late fee; **R = Q – P** | N, O |
+| III (11) Payable, not paid | | All (a decision) |
+| IV (12) Net ITC | A: books' ITC net of reversals + RCM input; C: GSTR-9 table 13 (not when the books are taken from the returns, unless next year's ITC was added); E: 7J; F = E – D | B |
+| IV (14) ITC by expense | S: 7J; T = S – R. **Optional** for FY 2025-26: shown only when ticked | A–Q, up to 8 more rows |
+| IV (16) ITC to give back | | All (a decision) |
+| V | Tables 11 and 16 | L–N; interest / penalty of 16 by head |
 
-The firm's own *GSTR 9C SUMMARY* lines (e.g. *ITC extra taken in GSTR-3B: DRC
-or challan to be made*, *ITC lapsed as not taken in GSTR-3B*) are kept as a
-help panel next to tables 12 and 14.
+- A filled figure can be changed (amber; clear it to go back). Figures from
+  GSTR-9 and totals can't be: they are changed in GSTR-9.
+- **RCM of more than one rate** in a period is split between 5% and 18% so
+  that the tax agrees; the checks ask staff to verify it.
+- **12B**: 7J leaves out earlier years' ITC (6A1), so a figure in 12B comes
+  back in 12F: it is explained in table 13.
+- **Reasons** (6, 8, 10, 13, 15): up to 10 each, 1000 characters, only the
+  letters the portal accepts (₹, %, quotes… are changed to words). *Suggest*
+  brings next year's items and the comments of the GSTR 9 summary; staff read
+  and keep them. A difference of ₹1 or more without a reason is an error.
+- **Final**: only after GSTR-9 is final. Its figures and reasons are locked;
+  any change after it (in GSTR-9, the books or here) shows "mark it final
+  again" and the PDF goes back to DRAFT. Opening GSTR-9 again opens 9C too.
+- **GSTR-9C PDF** (`src/lib/gstr9c-pdf.ts`): every table in the portal's
+  order with the reasons as they are to be typed. Tax columns are in the
+  firm's order (IGST, CGST, SGST, cess); the portal's own order is Central,
+  State, Integrated, Cess: the PDF says so.
+- Also in the Excel (sheet *GSTR-9C*) and in Claude's review file.
 
 ## 10. Excel output
 
@@ -721,7 +747,8 @@ the browser (`src/lib/gstr9-linked-excel.ts`), to keep or send to the client:
      these sheets (e.g. the rows with "Claimed" Y), so the summary links
      through to the bills. A figure is linked only where it is what the sheet
      adds up to; otherwise it stays as a figure and its Source says it differs.
-5. The working's other sheets: returns month-wise line by line, books,
+5. **GSTR-9C**, when it is filed: its tables and reasons (§9).
+6. The working's other sheets: returns month-wise line by line, books,
    differences, rate-wise, HSN.
 
 File name: `GSTR-9 2025-26 <party> <GSTIN>.xlsx`.
@@ -740,7 +767,8 @@ GSTR-9 filed → GSTR-9C filed** (or *Done* when 9C is not being filed).
 - **Locking**: as the GSTR-1 workbench and GST tools: the first person to open
   the working edits, others view; the lock belongs to the browser tab and
   frees itself about 2 minutes after the tab stops.
-- **Filed**: ARN and date for GSTR-9 and for GSTR-9C. The filed GSTR-9 / 9C PDF
+- **Filed**: ARN and date for GSTR-9 and for GSTR-9C (GSTR-9's first, as on
+  the portal; the page says when one is not marked final yet). The filed GSTR-9 / 9C PDF
   can be uploaded to the job (and, for regular clients, to the client's
   Documents).
 - **Due date** 31 Dec 2026 on the list; overdue jobs in red. No reminders to
@@ -939,6 +967,14 @@ Built: stages 1, 2, 5 and 6, and most of 3 and 4.
   and Claude's final review (§7.5–7.7). No migration (kept in the working).
 - *To check*: the PDF reader on real portal PDFs; the GSTR 9 WORKING layout
   against the office's Excel.
+
+### Progress (GSTR-9C)
+
+- Stage 7: the GSTR-9C tab, reasons, own final mark, PDF, Excel sheet, the
+  firm's turnover over all GSTINs, 9C in Claude's review. No migration (kept
+  in the working as `r9c`). Tests: `tests/gstr9/r9c.test.mjs`.
+- *Later*: the 9C upload JSON (§13.2); table 14 filled from Tally's expense
+  ledgers.
 
 ## 17. Risks and open questions
 

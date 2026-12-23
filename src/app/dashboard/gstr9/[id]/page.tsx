@@ -17,11 +17,14 @@ import { NextYearTab } from "@/components/gstr9/next-year-tab";
 import { RatesTab } from "@/components/gstr9/rates-tab";
 import { TallyTab } from "@/components/gstr9/tally-tab";
 import { DetailsTab } from "@/components/gstr9/details-tab";
+import { R9cTab } from "@/components/gstr9/r9c-tab";
 import { ReturnsTab } from "@/components/gstr9/returns-tab";
 import { ChecksList, TablesTab } from "@/components/gstr9/tables-tab";
 import { STAGE_STYLE } from "@/components/gstr9/stage";
 import { monthLabel } from "@/lib/gst-read/working";
-import { R9C_LABELS, STAGE_LABELS, fyLabel, fyText } from "@/lib/gstr9";
+import { R9C_LABELS, STAGE_LABELS, files9c, fyLabel, fyText, needs9cByLaw } from "@/lib/gstr9";
+import { REASON_TABLES, r9cChecks, r9cFinal, r9cWorking, reasonsOf, tables9c, type R9cInput } from "@/lib/gstr9c";
+import type { PanTurnover } from "@/lib/gstr9-pan";
 import type { ExcelBooks } from "@/lib/gstr9-books-excel";
 import { ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, earlierItems, earlierRowNotes, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { rateRows } from "@/lib/gstr9-detail";
@@ -38,7 +41,7 @@ import { FlowBar, type FlowStep } from "@/components/gstr9/flow";
 // One GSTR-9 (docs/GSTR9.md): the year's returns, the books typed, the
 // differences, GSTR-9 in the portal's layout, filing and the Excel.
 
-type Tab = "returns" | "books" | "tally" | "rates" | "next" | "differences" | "gstr9" | "working" | "details";
+type Tab = "returns" | "books" | "tally" | "rates" | "next" | "differences" | "gstr9" | "working" | "r9c" | "details";
 
 export default function Gstr9JobPage() {
   const [workTypes, setWorkTypes] = useState<WorkType[] | null>(null);
@@ -111,6 +114,43 @@ function JobPage() {
     window.addEventListener("beforeunload", ask);
     return () => window.removeEventListener("beforeunload", ask);
   }, [dirty]);
+
+  // The firm's turnover, all GSTINs of the PAN (decides GSTR-9C). Above the
+  // limit with nothing confirmed yet: kept by itself, which makes 9C
+  // compulsory (returns still missing could only add to it)
+  const [pan, setPan] = useState<PanTurnover | null | "failed">(null);
+  const loadPan = useCallback(async () => {
+    setPan(null);
+    try {
+      const { data } = await axios.get<PanTurnover>(`/api/gstr9/jobs/${id}/pan`);
+      setPan(data);
+      return data;
+    } catch {
+      setPan("failed");
+      return null;
+    }
+  }, [id]);
+  const jobId = job?.id;
+  const panOpen = !!job && job.panTurnover == null && !job.bill;
+  const savedAt = job?.savedAt;
+  useEffect(() => {
+    if (!jobId) return;
+    let gone = false;
+    loadPan().then(async (p) => {
+      if (gone || !p || !panOpen || !needs9cByLaw(p.total)) return;
+      try {
+        const { data } = await axios.patch(`/api/gstr9/jobs/${jobId}`, { panTurnover: p.total });
+        if (gone) return;
+        setJob(data.job);
+        toast.info("The firm's turnover, all GSTINs together, is above ₹5 crore: GSTR-9C is compulsory (step 8)", { duration: 8000 });
+      } catch {
+        // Shown on the GSTR-9C tab: it can be confirmed there
+      }
+    });
+    return () => {
+      gone = true;
+    };
+  }, [jobId, savedAt, panOpen, loadPan]);
 
   const change = (next: WorkingState) => {
     setState(next);
@@ -296,6 +336,11 @@ function JobPage() {
   const oneA = useMemo(() => (job ? oneAWorking(job.year, detail, state) : null), [job, detail, state]);
   const rateRowsNow = useMemo(() => rateRows(detail, booksRates, state.hsn ?? detail?.gstr1.hsn ?? null, oneA), [detail, booksRates, state.hsn, oneA]);
 
+  // GSTR-9C: the books reconciled with these GSTR-9 figures
+  const input9c = useMemo<R9cInput | null>(() => (job && values ? { fy: job.financialYear, values, year: job.year, books, booksRates, state: work, periods } : null), [job, values, books, booksRates, work, periods]);
+  const working9c = useMemo(() => (input9c ? r9cWorking(input9c) : null), [input9c]);
+  const checks9c = useMemo(() => (input9c && working9c ? r9cChecks(input9c, working9c) : []), [input9c, working9c]);
+
   const download = (data: ArrayBuffer | Blob, name: string, type: string) => {
     const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type }));
     const a = document.createElement("a");
@@ -339,7 +384,7 @@ function JobPage() {
           }
         }
       }
-      const extra = gstr9Sheets({ name: job.name, gstin: job.gstin, fy: job.financialYear, periods: job.periods, state: work, values, comparisons: cmp, checks, base, rates: rateRowsNow, hsn: state.hsn ?? detail?.gstr1.hsn ?? [] }).filter(
+      const extra = gstr9Sheets({ name: job.name, gstin: job.gstin, fy: job.financialYear, periods: job.periods, state: work, values, comparisons: cmp, checks, base, rates: rateRowsNow, hsn: state.hsn ?? detail?.gstr1.hsn ?? [], r9c: working9c && files9c(job.gstr9cMode) ? { values: working9c.values, state: state.r9c ?? {} } : null }).filter(
         (x) => !["Summary", "GSTR 9 WORKING", "GSTR-9"].includes(x.name)
       );
       const book = new ExcelJS.Workbook();
@@ -412,6 +457,30 @@ function JobPage() {
     }
   };
 
+  // GSTR-9C in the portal's order with the reasons: staff type it from this
+  const export9cPdf = async () => {
+    if (!job || !working9c) return;
+    try {
+      const { gstr9cPdf, gstr9cPdfName } = await import("@/lib/gstr9c-pdf");
+      const final = r9cFinal(state, working9c) === "final";
+      const data = gstr9cPdf({
+        gstin: job.gstin,
+        fy: job.financialYear,
+        legalName: job.party?.legalName ?? job.client?.name ?? job.name,
+        tradeName: job.party?.tradeName ?? null,
+        values: working9c.values,
+        r9c: state.r9c ?? {},
+        final,
+        finalBy: state.r9c?.final ? `${state.r9c.final.by}, ${new Date(state.r9c.final.at).toLocaleDateString("en-IN", { dateStyle: "medium" })}` : undefined,
+      });
+      download(data, gstr9cPdfName(job.name, job.gstin, job.financialYear, final), "application/pdf");
+      if (!final) toast.info("Stamped DRAFT: mark GSTR-9C final before it is typed on the portal");
+      else if (dirty) toast.info("The PDF has the figures on screen: save the working too");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not make the PDF");
+    }
+  };
+
   // Everything for Claude's final review
   const reviewFile = () => {
     if (!job || !values) return {};
@@ -450,6 +519,14 @@ function JobPage() {
       openDifferences: open.length ? { sales: open.filter(([k]) => k.startsWith("s|")).length, purchases: open.filter(([k]) => k.startsWith("p|")).length, byReason } : null,
       tallyDecisions: Object.keys(state.review ?? {}).length,
       hsnByClaude: state.hsnClaude ?? null,
+      gstr9c:
+        working9c && files9c(job.gstr9cMode)
+          ? {
+              rows: tables9c(state.r9c ?? {}).flatMap((t) => t.rows.map((r) => ({ code: r.code, label: r.label, value: working9c.values.get(r.code)?.value ?? {}, changedByStaff: working9c.values.get(r.code)?.changed ?? [] }))),
+              reasons: Object.fromEntries(REASON_TABLES.map((no) => [no, reasonsOf(state.r9c, no)])),
+              checks: checks9c,
+            }
+          : null,
     });
   };
 
@@ -476,6 +553,11 @@ function JobPage() {
   ].filter(Boolean);
   const openIssues = Object.entries(state.issues ?? {}).filter(([k, n]) => !k.startsWith("claude|") && !n.done).length;
   const uncommented = base.flatMap((x) => x.lines).filter((l) => l.difference && l.h && Object.values(l.h).some((n) => Math.abs(n) >= 1) && !state.baseNotes?.[l.key]?.trim()).length;
+  const with9c = files9c(job.gstr9cMode);
+  const final9c = working9c ? r9cFinal(state, working9c) : "open";
+  const open9c = checks9c.filter((c) => c.level === "error").length;
+  // Confirmed as below the limit, but the GSTINs together are above it
+  const pan9c = !with9c && !!pan && pan !== "failed" && needs9cByLaw(pan.total);
   const steps: FlowStep[] = [
     {
       tab: "returns",
@@ -508,7 +590,26 @@ function JobPage() {
       done: !!state.final && uncommented === 0,
       hint: uncommented ? `${uncommented} difference(s) without a comment` : state.final ? "Final; PDF and Excel ready" : "Comment the differences, then mark final",
     },
-    { tab: "details", no: 8, title: "File & bill", done: !!job.bill, hint: job.bill ? "Filed and billed" : "File on the portal, put the ARN, then bill" },
+    {
+      tab: "r9c",
+      no: 8,
+      title: "GSTR-9C",
+      done: with9c ? final9c === "final" : !pan9c,
+      hint: pan9c
+        ? "The firm's turnover is above ₹5 crore: GSTR-9C is needed"
+        : !with9c
+          ? "Not being filed; open it to prepare it optionally"
+          : final9c === "final"
+            ? "Final; PDF ready to type on the portal"
+            : final9c === "changed"
+              ? "Changed after it was final: mark it again"
+              : open9c
+                ? `${open9c} point(s) to set right or explain`
+                : state.final
+                  ? "Reasons given: mark it final"
+                  : "Mark GSTR-9 final first, then this",
+    },
+    { tab: "details", no: 9, title: "File & bill", done: !!job.bill, hint: job.bill ? "Filed and billed" : "File on the portal, put the ARN, then bill" },
   ];
 
   return (
@@ -548,6 +649,11 @@ function JobPage() {
           <Button variant="outline" onClick={exportPdf} title={state.final ? "GSTR-9 in the form's layout" : "Stamped DRAFT until the working is marked final"}>
             <FileText className="mr-1 h-4 w-4" /> GSTR-9 PDF
           </Button>
+          {with9c && (
+            <Button variant="outline" onClick={export9cPdf} title={final9c === "final" ? "GSTR-9C with its reasons, to type on the portal" : "Stamped DRAFT until GSTR-9C is marked final (step 8)"}>
+              <FileText className="mr-1 h-4 w-4" /> GSTR-9C PDF
+            </Button>
+          )}
           {!readOnly && (
             <Button onClick={save} disabled={!dirty || saving}>
               {saving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Save className="mr-1 h-4 w-4" />}
@@ -582,7 +688,11 @@ function JobPage() {
             {problems > 0 && <span className="ml-1.5 rounded-full bg-destructive px-1.5 text-[10px] font-semibold leading-4 text-white">{problems}</span>}
           </TabsTrigger>
           <TabsTrigger value="working">7. Summary &amp; final</TabsTrigger>
-          <TabsTrigger value="details">8. Filing</TabsTrigger>
+          <TabsTrigger value="r9c">
+            8. GSTR-9C
+            {with9c && open9c > 0 && <span className="ml-1.5 rounded-full bg-destructive px-1.5 text-[10px] font-semibold leading-4 text-white">{open9c}</span>}
+          </TabsTrigger>
+          <TabsTrigger value="details">9. Filing</TabsTrigger>
         </TabsList>
         <TabsContent value="returns" className="space-y-3">
           <div className="rounded-md border p-3">
@@ -630,7 +740,6 @@ function JobPage() {
             state={state}
             onChange={change}
             booksRates={booksRates}
-            books={books}
             values={values}
             aato={job.prevYearAato ?? job.panTurnover ?? null}
             readOnly={readOnly}
@@ -664,8 +773,27 @@ function JobPage() {
             />
           </div>
         </TabsContent>
+        <TabsContent value="r9c">
+          {input9c && working9c && (
+            <R9cTab
+              job={job}
+              pan={pan}
+              onPan={loadPan}
+              input={input9c}
+              working={working9c}
+              checks={checks9c}
+              state={state}
+              onChange={change}
+              readOnly={readOnly}
+              userName={session?.user?.name ?? ""}
+              onPdf={export9cPdf}
+              onJob={(j) => setJob({ ...j })}
+              toSummary={() => setTab("working")}
+            />
+          )}
+        </TabsContent>
         <TabsContent value="details">
-          <DetailsTab key={`${job.id}-${job.bill?.id ?? ""}-${job.party?.hasPassword}`} job={job} users={lists.users} connectors={lists.connectors} onSaved={(j) => setJob({ ...j })} />
+          <DetailsTab key={`${job.id}-${job.bill?.id ?? ""}-${job.party?.hasPassword}`} job={job} users={lists.users} connectors={lists.connectors} notFinal={[...(state.final ? [] : ["GSTR-9"]), ...(with9c && final9c !== "final" ? ["GSTR-9C"] : [])]} onSaved={(j) => setJob({ ...j })} />
         </TabsContent>
       </Tabs>
     </div>
