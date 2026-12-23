@@ -114,3 +114,23 @@ test("the prompt asks for nil, cess and lines to be entered by staff", () => {
   assert.match(C.HSN_PROMPT, /Nil-rated, exempt and non-GST supplies are part of table 17/);
   assert.match(C.HSN_PROMPT, /Cess is part of table 17/);
 });
+
+// Urban Dental, FY 2025-26: GSTR-1's own description of 9022 is over 300
+// letters, and Claude's whole file was refused for it
+const DESC_9022 =
+  "APPARATUS BASED ON THE USE OF X-RAYS OR OF ALPHA, BETA GAMMA OR OTHER IONISING RADIATIONS, WHETHER OR NOT FOR MEDICAL, SURGICAL, DENTAL OR VETERINARY USES, INCLUDING RADIOGRAPHY OR RADIOTHERAPY APPARATUS, X-RAY TUBES AND OTHER X-RAY GENERATORS, HIGH TENSION GENERATORS, CONTROL PANELS AND DESKS, SCREENS, EXAMINATION OR TREATMENT TABLES, CHAIRS AND THE LIKE";
+
+test("Claude's file with long descriptions, long notes and blank text is read, not refused", () => {
+  assert.ok(DESC_9022.length > 300);
+  const l = { ...line("9022", "12", 1395679.42, 84112.29), desc: DESC_9022 };
+  const a = C.readHsnAnswer(
+    JSON.stringify({ format: "mvc-gstr9-hsn", lines: [l, { ...l, desc: "x".repeat(3000), uqc: "nos-NUMBERS" }, { ...l, hsn: null, desc: null, uqc: null }], notes: "n".repeat(9000) })
+  );
+  assert.equal(a.lines[0].desc, DESC_9022, "the official description is kept whole");
+  assert.deepEqual([a.lines[0].taxable, a.lines[0].cgst], [1395679.42, 84112.29]);
+  assert.equal(a.lines[1].desc.length, G.HSN_DESC_MAX);
+  assert.equal(a.lines[1].uqc, "NOS");
+  assert.deepEqual([a.lines[2].hsn, a.lines[2].desc, a.lines[2].uqc], ["", "", "NA"], "left for staff to enter");
+  assert.equal(a.notes.length, 5000);
+  assert.throws(() => C.readHsnAnswer(JSON.stringify({ format: "mvc-gstr9-hsn", lines: [{ ...l, taxable: "abc" }] })), /lines\.0\.taxable/, "a wrong amount is still refused");
+});

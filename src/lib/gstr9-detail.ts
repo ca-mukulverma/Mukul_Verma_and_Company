@@ -67,6 +67,10 @@ export interface RateRow {
   taxCheck: number | null;
 }
 
+// The longest HSN description kept in the working (the official one of 9022
+// is 357 letters); longer ones are cut, not refused
+export const HSN_DESC_MAX = 1000;
+
 // A table 17 line's rate as the working's key: "18%" → "18"; "0" (as the
 // offline tool and Claude write nil / exempt) → "nil"
 export function hsnRateKey(rate: string): string {

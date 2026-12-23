@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Heads } from "@/lib/gst-read/types";
-import { hsnRateKey, type Hsn17Line, type HsnMonth, type RateRow } from "@/lib/gstr9-detail";
+import { HSN_DESC_MAX, hsnRateKey, type Hsn17Line, type HsnMonth, type RateRow } from "@/lib/gstr9-detail";
 import type { ReviewPoint, Values } from "@/lib/gstr9-working";
 
 // Claude's two jobs at the end of a GSTR-9 (docs/GSTR9.md §7.6), without an
@@ -94,14 +94,19 @@ export function hsnRequest(i: HsnRequestInput) {
 }
 
 const num = z.coerce.number().finite();
+// Text is cut to the length kept, never a reason to refuse the whole file:
+// the official descriptions of some HSN codes (9022, 3407) pass 300 letters
+const textUpTo = (max: number) => z.preprocess((v) => v ?? "", z.coerce.string().transform((s) => s.trim().slice(0, max)));
+// "NOS-NUMBERS" (as the portal lists it) → "NOS"
+const uqcCode = z.preprocess((v) => v ?? "", z.coerce.string().transform((s) => s.split("-")[0].trim().toUpperCase() || "NA").pipe(z.string().max(10)));
 const hsnAnswer = z.object({
   format: z.literal("mvc-gstr9-hsn"),
   lines: z
     .array(
       z.object({
-        hsn: z.coerce.string().max(20),
-        desc: z.coerce.string().max(300).default(""),
-        uqc: z.coerce.string().max(10).default("NA"),
+        hsn: z.preprocess((v) => v ?? "", z.coerce.string().max(20)),
+        desc: textUpTo(HSN_DESC_MAX),
+        uqc: uqcCode,
         qty: num.default(0),
         rate: z.coerce.string().max(10),
         taxable: num,
@@ -114,7 +119,7 @@ const hsnAnswer = z.object({
     )
     .max(5000),
   changes: z.array(z.object({ hsn: z.coerce.string(), rate: z.coerce.string().optional(), what: z.coerce.string(), why: z.coerce.string().optional() })).max(2000).optional(),
-  notes: z.string().max(5000).optional().nullable(),
+  notes: z.preprocess((v) => (Array.isArray(v) ? v.join("\n") : v), textUpTo(5000)),
 });
 
 export function readHsnAnswer(text: string): { lines: Hsn17Line[]; notes: string; changes: { hsn: string; rate?: string; what: string; why?: string }[] } {
