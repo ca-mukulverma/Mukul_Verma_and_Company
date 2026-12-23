@@ -153,6 +153,7 @@ Check everything needed for a correct GSTR-9, for example:
 - Table 9: tax payable and paid against GSTR-3B; interest and late fee.
 - Tables 10 to 14: next year's amendments, credit notes, ITC reversed or taken next year, and differential tax.
 - Table 17: HSN totals by rate against tables 4 / 5, digits for the turnover, UQC.
+- GSTR-9C (gstr9c, when filed): books against GSTR-9 in tables 5, 7, 9 and 12, each difference (5R, 7G, 9R, 12F) explained by its reasons in 6, 8, 10 and 13 with amounts that add up to it, and what is still payable in 11, 16 and Part V.
 - CGST equal to SGST; IGST only on inter-state supplies; rates that look wrong; anything that would draw a notice (ITC more than 2B, turnover gaps, blocked credits, RCM).
 Use the figures in the file only; say what to check when the file can't tell.
 
@@ -222,6 +223,7 @@ export interface ReviewRequestInput {
   openDifferences: { sales: number; purchases: number; byReason: Record<string, number> } | null;
   tallyDecisions: number;
   hsnByClaude: unknown;
+  gstr9c?: unknown;
 }
 
 export function reviewRequest(i: ReviewRequestInput) {

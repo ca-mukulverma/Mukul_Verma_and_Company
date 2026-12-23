@@ -37,11 +37,14 @@ export function DetailsTab({
   job,
   users,
   connectors,
+  notFinal,
   onSaved,
 }: {
   job: Gstr9JobDetail;
   users: { id: string; name: string }[];
   connectors: { id: string; name: string }[];
+  // "GSTR-9", "GSTR-9C": those not marked final yet
+  notFinal: string[];
   onSaved: (job: Gstr9JobDetail) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -148,7 +151,7 @@ export function DetailsTab({
             <Label>Aggregate turnover of the PAN (all GSTINs)</Label>
             <AmountInput value={job.panTurnover} onCommit={(n) => patch({ panTurnover: n }, "turnover")} className="h-9 text-sm" />
             <p className="text-[11px] text-muted-foreground">
-              {job.panTurnover == null ? `Above ${croreText(R9C_LIMIT)}, GSTR-9C must be filed.` : law ? "Above ₹5 crore: GSTR-9C is compulsory." : "Up to ₹5 crore: GSTR-9C is optional."}
+              {job.panTurnover == null ? `Above ${croreText(R9C_LIMIT)}, GSTR-9C must be filed.` : law ? "Above ₹5 crore: GSTR-9C is compulsory." : "Up to ₹5 crore: GSTR-9C is optional."} Worked out GSTIN by GSTIN on the GSTR-9C tab; a change here is kept on the firm&apos;s other GSTINs too.
             </p>
           </div>
           <div className="space-y-1">
@@ -187,9 +190,10 @@ export function DetailsTab({
       <section className="space-y-3 rounded-md border p-3">
         <h3 className="text-sm font-semibold">Filing</h3>
         <p className="text-xs text-muted-foreground">
-          The app never files: file on the portal, then enter the ARN and date. Once {files9c(job.gstr9cMode) ? "GSTR-9 and GSTR-9C are" : "GSTR-9 is"} filed, one draft bill (MVC) goes to
+          The app never files: mark GSTR-9 final{files9c(job.gstr9cMode) ? ", then GSTR-9C, and file both on the portal from their PDFs, GSTR-9 first" : " and file it on the portal from its PDF"}; then enter the ARN and date. Once {files9c(job.gstr9cMode) ? "GSTR-9 and GSTR-9C are" : "GSTR-9 is"} filed, one draft bill (MVC) goes to
           billing for this GSTIN.
         </p>
+        {!billed && notFinal.length > 0 && <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">{notFinal.join(" and ")} not marked final yet: do that before filing.</p>}
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <Label>GSTR-9 ARN</Label>

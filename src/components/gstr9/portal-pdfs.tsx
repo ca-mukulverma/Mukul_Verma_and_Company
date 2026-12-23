@@ -196,12 +196,12 @@ export function FinalToggle({ state, onChange, readOnly, userName, problems }: {
       <div>
         <div className="font-semibold">{final ? `Final except HSN (${final.by}, ${new Date(final.at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })})` : "Working not final yet"}</div>
         <div className="text-xs text-muted-foreground">
-          Order of work: returns, books and differences → GSTR-9 tables → mark final → HSN by Claude (Rate-wise &amp; HSN tab; only table 17 changes then) → Claude&apos;s review of everything (below) → file.
+          Order of work: returns, books and differences → GSTR-9 tables → mark final → HSN by Claude (Rate-wise &amp; HSN tab; only table 17 changes then) → Claude&apos;s review of everything (below) → GSTR-9C final (step 8, where it is filed) → file both.
         </div>
       </div>
       {!readOnly &&
         (final ? (
-          <Button size="sm" variant="outline" onClick={() => confirm("Open the working again? HSN should be checked again afterwards.") && onChange({ ...state, final: null })}>
+          <Button size="sm" variant="outline" onClick={() => confirm(`Open the working again? HSN should be checked again afterwards${state.r9c?.final ? ", and GSTR-9C marked final again" : ""}.`) && onChange({ ...state, final: null, ...(state.r9c?.final && { r9c: { ...state.r9c, final: null } }) })}>
             <Unlock className="mr-1 h-3.5 w-3.5" /> Not final
           </Button>
         ) : (

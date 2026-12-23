@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { badRequest, dateString, forbidden, notFound, parseBody, requireComplianceAccess } from "@/lib/compliance-api";
 import { Prisma } from "@prisma/client";
-import { GSTR9_STATUSES, R9C_MODES, R9C_LABELS, STATUS_LABELS, quarterLabel, settle9cMode, rupeeText, yearQuarters } from "@/lib/gstr9";
+import { GSTR9_STATUSES, R9C_MODES, R9C_LABELS, STATUS_LABELS, quarterLabel, panOf, settle9cMode, rupeeText, yearQuarters } from "@/lib/gstr9";
 import { billIfFiled, loadJob, logGstr9 } from "@/lib/gstr9-server";
 import { r2Configured, deleteObject } from "@/lib/r2";
 
@@ -55,7 +55,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   const d = body.data;
   const job = await prisma.gstr9Job.findUnique({
     where: { id },
-    select: { id: true, financialYear: true, status: true, panTurnover: true, gstr9cMode: true, gstr9Arn: true, gstr9cArn: true, billId: true },
+    select: { id: true, gstin: true, financialYear: true, status: true, panTurnover: true, gstr9cMode: true, gstr9Arn: true, gstr9cArn: true, billId: true },
   });
   if (!job) return notFound("GSTR-9 not found");
   if (job.billId && (d.gstr9Arn !== undefined || d.gstr9cArn !== undefined || d.gstr9cMode !== undefined)) {
@@ -65,6 +65,9 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   if ((d.gstr9Arn && !d.gstr9FiledOn) || (d.gstr9cArn && !d.gstr9cFiledOn)) {
     return badRequest("Enter the date of filing with the ARN");
   }
+
+  // The portal takes GSTR-9C only after GSTR-9 is filed
+  if (d.gstr9cArn && !(d.gstr9Arn !== undefined ? d.gstr9Arn : job.gstr9Arn)) return badRequest("GSTR-9 is filed first: enter its ARN too");
 
   const quarters = d.filingQuarters ? yearQuarters(job.financialYear).filter((q) => d.filingQuarters!.includes(q)) : d.filingQuarters;
   if (d.filingQuarters && quarters!.length !== new Set(d.filingQuarters).size) return badRequest("Choose quarters of this GSTR-9's year");
@@ -103,6 +106,23 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     },
   });
   if (notes.length) await logGstr9(prisma, { jobId: id, action: "updated", note: notes.join(" · "), userId: access.userId });
+
+  // The turnover is the whole firm's: kept the same on its other GSTINs of
+  // the year (not those already billed)
+  const pan = panOf(job.gstin);
+  if (d.panTurnover != null && pan) {
+    const others = await prisma.gstr9Job.findMany({
+      where: { id: { not: id }, financialYear: job.financialYear, gstin: { contains: pan }, billId: null },
+      select: { id: true, gstin: true, gstr9cMode: true, panTurnover: true },
+    });
+    for (const o of others) {
+      if (panOf(o.gstin) !== pan || (o.panTurnover != null && Number(o.panTurnover) === d.panTurnover)) continue;
+      const otherMode = settle9cMode(o.gstr9cMode, d.panTurnover);
+      await prisma.gstr9Job.update({ where: { id: o.id }, data: { panTurnover: d.panTurnover, gstr9cMode: otherMode } });
+      const note = `Aggregate turnover ${rupeeText(d.panTurnover)} (from ${job.gstin}, same PAN)${otherMode !== o.gstr9cMode ? ` · ${R9C_LABELS[otherMode]}` : ""}`;
+      await logGstr9(prisma, { jobId: o.id, action: "updated", note, userId: access.userId });
+    }
+  }
   const billed = await billIfFiled(id, access.userId);
   return NextResponse.json({ job: await loadJob(id), billed: !!billed });
 }

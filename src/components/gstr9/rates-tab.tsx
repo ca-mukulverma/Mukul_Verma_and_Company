@@ -6,9 +6,9 @@ import { ClipboardCopy, Loader2, Plus, RotateCcw, Trash2, Wand2 } from "lucide-r
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { addHeads, Heads, subHeads, totalTax } from "@/lib/gst-read/types";
-import { adjustHsn, hsnChecks, hsnCoverage, hsnNeeded, hsnRateKey, hsnShortMonths, hsnToTsv, r9cTable9, rateRows, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
+import { adjustHsn, hsnChecks, hsnCoverage, hsnNeeded, hsnRateKey, hsnShortMonths, hsnToTsv, rateRows, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
 import { netOf, rateLabel, rateTableTotal, ROUND_OFF, sortRateKeys } from "@/lib/gstr9-rates";
-import { itcUsed, keyLabel, monthLabel, type OneAEntry, type OneAPeriod, type OneAWorking, type BooksYear, type PeriodRates, type RowResult, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
+import { keyLabel, monthLabel, type OneAEntry, type OneAPeriod, type OneAWorking, type PeriodRates, type RowResult, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import type { RateTable } from "@/lib/gstr9-rates";
 import { diffTone } from "@/lib/gstr9-tone";
 import { cn } from "@/lib/utils";
@@ -65,7 +65,6 @@ export function RatesTab({
   state,
   onChange,
   booksRates,
-  books,
   values,
   aato,
   readOnly,
@@ -89,7 +88,6 @@ export function RatesTab({
   state: WorkingState;
   onChange: (next: WorkingState) => void;
   booksRates: RateTable | null;
-  books: BooksYear;
   values: Map<string, RowResult>;
   aato: number | null;
   readOnly: boolean;
@@ -120,15 +118,6 @@ export function RatesTab({
     const list = rows.map(pick);
     return list.every((x) => x === null) ? null : addHeads(...list);
   };
-
-  const t9 = r9cTable9(booksRates, books.total.rcmOut);
-  const p = addHeads(...t9.map((r) => r.books));
-  const paid = (code: string) => {
-    const v = values.get(code)?.value ?? {};
-    const sum = (v.cash ?? 0) + itcUsed(v);
-    return sum || v.payable || 0;
-  };
-  const q: Heads = { taxable: 0, igst: paid("9-IGST"), cgst: paid("9-CGST"), sgst: paid("9-SGST"), cess: paid("9-CESS") };
 
   return (
     <div className="space-y-5">
@@ -518,59 +507,6 @@ export function RatesTab({
           </table>
           {!hsnLines.length && <p className="px-3 py-3 text-xs text-muted-foreground">No HSN yet: read the JSONs, or add the lines.</p>}
         </div>
-      </div>
-
-      {/* 9C table 9 */}
-      <div className="overflow-x-auto rounded-md border">
-        <div className="border-b bg-muted/50 px-3 py-2">
-          <div className="text-sm font-semibold">GSTR-9C table 9: tax payable rate-wise as per the books</div>
-          <div className="text-xs text-muted-foreground">From the books by rate (net of notes). Q is the tax paid as declared in GSTR-9 table 9 (cash + ITC, or payable where not typed). R = P – Q goes to table 10 / 11 with its reasons: green where more is paid than payable, red where short.</div>
-        </div>
-        <table className="text-xs">
-          <thead>
-            <tr className="border-b text-muted-foreground">
-              {["", "Rate", "Taxable value", "Integrated tax", "Central tax", "State / UT tax", "Cess"].map((h) => (
-                <th key={h} className="px-2 py-1 text-right font-medium first:text-left">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {t9.map((r, i) => (
-              <tr key={r.key} className="border-b">
-                <td className="px-2 py-0.5 text-muted-foreground">{String.fromCharCode(65 + i)}</td>
-                <td className="px-2 py-0.5 text-right font-medium">{r.label}</td>
-                <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.taxable)}</td>
-                <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.igst)}</td>
-                <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.cgst)}</td>
-                <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.sgst)}</td>
-                <td className="px-2 py-0.5 text-right tabular-nums">{money(r.books.cess)}</td>
-              </tr>
-            ))}
-            {[
-              ["P", "Total tax payable as per books", p],
-              ["Q", "Tax paid as declared in GSTR-9", q],
-              ["R", "Unreconciled payment of tax (P – Q)", { taxable: 0, igst: p.igst - q.igst, cgst: p.cgst - q.cgst, sgst: p.sgst - q.sgst, cess: p.cess - q.cess }],
-            ].map(([code, label, h]) => {
-              const x = h as Heads;
-              const diff = code === "R";
-              return (
-                <tr key={code as string} className={cn("border-b font-semibold", diff && "bg-muted/40")}>
-                  <td className="px-2 py-0.5">{code as string}</td>
-                  <td className="px-2 py-0.5 text-right">{label as string}</td>
-                  <td />
-                  {(["igst", "cgst", "sgst", "cess"] as const).map((k) => (
-                    <td key={k} className={cn("px-2 py-0.5 text-right tabular-nums", diff && toneClass(diffTone("r9c_R", x[k])))}>
-                      {money(x[k])}
-                    </td>
-                  ))}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {!booksRates && <p className="px-3 py-2 text-xs text-muted-foreground">Give the books by rate to fill this table.</p>}
       </div>
     </div>
   );
