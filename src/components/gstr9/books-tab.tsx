@@ -11,8 +11,9 @@ import { YEAR_KEY } from "@/lib/gstr9-detail";
 import { canExplain, whyCompare } from "@/lib/gstr9-why";
 import type { PeriodResult } from "@/lib/gst-read/working";
 import { NO_TAX_KEYS, rateKey, rateLabel, ROUND_OFF, sortRateKeys, TAX_RATES, type RateCell, type RateTable } from "@/lib/gstr9-rates";
+import { diffTone, TONE_NOTE } from "@/lib/gstr9-tone";
 import { cn } from "@/lib/utils";
-import { AmountInput, money } from "./cells";
+import { AmountInput, money, toneClass, toneTitle } from "./cells";
 import { EarlierPanel, WhyDialog, type EarlierEdit } from "./why";
 
 // Books typed month by month, or once for the year (docs/GSTR9.md §7.3):
@@ -650,7 +651,7 @@ export function DifferencesTab({
   const periodName = (start: string) => periodNames[periods.findIndex((p) => p.start === start)] ?? start;
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">Click any underlined figure to see how it comes up: what it starts from, what is taken off or added, and the invoices behind it.</p>
+      <p className="text-sm text-muted-foreground">Click any underlined figure to see how it comes up: what it starts from, what is taken off or added, and the invoices behind it. {TONE_NOTE}</p>
       <EarlierPanel items={items} edit={edit} periodName={periodName} />
       <WhyDialog why={why} where={asked?.index != null ? periodNames[asked.index] : "The year"} onClose={() => setAsked(null)} edit={edit} periodName={periodName} />
       {comparisons.map((c) => (
@@ -676,7 +677,7 @@ export function DifferencesTab({
               {c.lines.map((l) => (
                 <Fragment key={l.key}>
                   {COLS.filter((h) => (h === "taxable" ? c.taxable !== false : [l.total, ...l.values].some((v) => v && Math.abs(v[h]) >= 0.01))).map((h, i) => (
-                    <tr key={h} className={cn(i === 0 && "border-t", l.difference && "bg-amber-50/60 dark:bg-amber-950/20")}>
+                    <tr key={h} className={cn(i === 0 && "border-t", l.difference && "bg-muted/40")}>
                       <td className="sticky left-0 z-10 bg-inherit px-2 py-0.5 font-medium">
                         {i === 0 ? l.label : ""}
                         {i === 0 && l.difference && l.total && canExplain(l.key) && (
@@ -686,12 +687,15 @@ export function DifferencesTab({
                         )}
                       </td>
                       <td className="px-2 py-0.5 text-muted-foreground">{HEAD_LABEL[h]}</td>
-                      {l.values.map((v, n) => (
-                        <td key={n} className={cn("px-2 py-0.5 text-right tabular-nums", l.difference && v && Math.abs(v[h]) >= 1 && "font-semibold text-red-700 dark:text-red-400")}>
-                          {v ? <Figure n={v[h]} onClick={canExplain(l.key) ? () => setAsked({ title: c.title, key: l.key, index: n }) : undefined} /> : ""}
-                        </td>
-                      ))}
-                      <td className={cn("px-2 py-0.5 text-right font-semibold tabular-nums", l.difference && l.total && Math.abs(l.total[h]) >= 1 && "text-red-700 dark:text-red-400")}>
+                      {l.values.map((v, n) => {
+                        const tone = l.difference ? diffTone(l.key, v?.[h]) : null;
+                        return (
+                          <td key={n} title={toneTitle(tone)} className={cn("px-2 py-0.5 text-right tabular-nums", tone && "font-semibold", toneClass(tone))}>
+                            {v ? <Figure n={v[h]} onClick={canExplain(l.key) ? () => setAsked({ title: c.title, key: l.key, index: n }) : undefined} /> : ""}
+                          </td>
+                        );
+                      })}
+                      <td title={l.difference ? toneTitle(diffTone(l.key, l.total?.[h])) : undefined} className={cn("px-2 py-0.5 text-right font-semibold tabular-nums", l.difference && toneClass(diffTone(l.key, l.total?.[h])))}>
                         {l.total ? <Figure n={l.total[h]} onClick={canExplain(l.key) ? () => setAsked({ title: c.title, key: l.key, index: null }) : undefined} /> : ""}
                       </td>
                     </tr>

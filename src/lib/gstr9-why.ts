@@ -19,6 +19,8 @@ export interface WhyStep {
   groups?: EarlierGroup[];
 }
 export interface Why {
+  // The difference explained (its colour); null: not a difference
+  diff: string | null;
   title: string;
   // false: tax only
   taxable: boolean;
@@ -106,7 +108,7 @@ export function whyCompare(key: string, index: number | null, comparison: Compar
   };
   const groups = (kind: EarlierGroup["kind"], kept = false) => (items?.groups ?? []).filter((g) => g.kind === kind && !!g.keep === kept && at.some((i) => periods[i].start === g.start));
   const noTaxable = comparison.taxable === false || comparison.title.startsWith("ITC");
-  const why: Why = { title: asked.label, taxable: !noTaxable, steps: [], notes: [] };
+  const why: Why = { diff: asked.difference ? key : null, title: asked.label, taxable: !noTaxable, steps: [], notes: [] };
   const add = (k: string, sign: 1 | -1) => {
     const l = lines.get(k);
     const h = of(l);
@@ -177,7 +179,7 @@ export function whyBase(key: string, section: BaseSection, sources: BaseSource[]
     return plain({ key: r.key, label: r.label, sign: t.sign, h: r.h, parts: parts?.length ? parts : undefined, groups: groupsOf(r.key) });
   });
   steps.push({ key: "answer", label: asked.difference ? "Difference" : asked.label, sign: null, h: asked.h });
-  return { title: asked.label, taxable: section.taxable, steps, notes: [] };
+  return { diff: asked.difference ? key : null, title: asked.label, taxable: section.taxable, steps, notes: [] };
 }
 
 export const inr = (n: number) => `${n < 0 ? "-" : ""}₹${Math.abs(round2(n)).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

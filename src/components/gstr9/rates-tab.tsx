@@ -10,8 +10,9 @@ import { adjustHsn, hsnChecks, hsnCoverage, hsnNeeded, hsnRateKey, hsnShortMonth
 import { addRateTables, netOf, rateLabel, ROUND_OFF, sortRateKeys } from "@/lib/gstr9-rates";
 import { itcUsed, keyLabel, monthLabel, type OneAWorking, type BooksYear, type PeriodRates, type RowResult, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import type { RateTable } from "@/lib/gstr9-rates";
+import { diffTone } from "@/lib/gstr9-tone";
 import { cn } from "@/lib/utils";
-import { AmountInput, money } from "./cells";
+import { AmountInput, money, toneClass, toneTitle } from "./cells";
 import { RateEditor } from "./books-tab";
 import { ClaudeExchange } from "./claude-exchange";
 import { HSN_PROMPT, hsnRequest, readHsnAnswer } from "@/lib/gstr9-claude";
@@ -23,15 +24,19 @@ const big = (n: number | null | undefined) => n != null && Math.abs(n) > ROUND_O
 const HEADS5 = ["taxable", "igst", "cgst", "sgst", "cess"] as const;
 
 // Taxable, IGST, CGST, SGST of one figure (tax never as one total)
-function Pair({ h, diff }: { h: Heads | null | undefined; diff?: boolean }) {
+// diff: the difference's key, coloured red or green by it (gstr9-tone.ts)
+function Pair({ h, diff }: { h: Heads | null | undefined; diff?: string }) {
   if (!h) return <td colSpan={5} className="border-l px-2 py-0.5 text-center text-muted-foreground">—</td>;
   return (
     <>
-      {HEADS5.map((k, i) => (
-        <td key={k} className={cn("px-2 py-0.5 text-right tabular-nums", i === 0 && "border-l", diff && big(h[k]) && "font-semibold text-red-700 dark:text-red-400")}>
-          {money(h[k])}
-        </td>
-      ))}
+      {HEADS5.map((k, i) => {
+        const tone = diff && big(h[k]) ? diffTone(diff, h[k]) : null;
+        return (
+          <td key={k} title={toneTitle(tone)} className={cn("px-2 py-0.5 text-right tabular-nums", i === 0 && "border-l", tone && "font-semibold", toneClass(tone))}>
+            {money(h[k])}
+          </td>
+        );
+      })}
     </>
   );
 }
@@ -168,7 +173,7 @@ export function RatesTab({
         <div className="border-b bg-muted/50 px-3 py-2">
           <div className="text-sm font-semibold">Sales by rate: GSTR-1, books and HSN</div>
           <div className="text-xs text-muted-foreground">
-            Net of credit and debit notes. GSTR-1 with next year: invoices of the year as corrected in April – October next year (compare with the books). HSN is compared with GSTR-1 as filed in the year. Red: more than ₹{ROUND_OFF} apart.
+            Net of credit and debit notes. GSTR-1 with next year: invoices of the year as corrected in April – October next year (compare with the books). HSN is compared with GSTR-1 as filed in the year. Coloured: more than ₹{ROUND_OFF} apart. Green where GSTR-1 has more than the books, or more tax is charged than the rate gives; red otherwise. HSN must agree with GSTR-1, so it is red either way.
           </div>
         </div>
         <table className="text-xs">
@@ -196,10 +201,10 @@ export function RatesTab({
                 <Pair h={r.asFiled} />
                 <Pair h={r.corrected} />
                 <Pair h={r.books} />
-                <Pair h={r.booksDiff} diff />
+                <Pair h={r.booksDiff} diff="rate_books" />
                 <Pair h={r.hsn} />
-                <Pair h={r.hsnDiff} diff />
-                <td className={cn("border-l px-2 py-0.5 text-right tabular-nums", big(r.taxCheck) && "font-semibold text-red-700 dark:text-red-400")}>{r.taxCheck == null ? "" : money(r.taxCheck)}</td>
+                <Pair h={r.hsnDiff} diff="rate_hsn" />
+                <td className={cn("border-l px-2 py-0.5 text-right tabular-nums", big(r.taxCheck) && cn("font-semibold", toneClass(diffTone("rate_tax", r.taxCheck))))}>{r.taxCheck == null ? "" : money(r.taxCheck)}</td>
                 {!readOnly && (
                   <td className="px-1">
                     {r.hsnDiff && (Math.abs(r.hsnDiff.taxable) >= 1 || Math.abs(totalTax(r.hsnDiff)) >= 1) && (
@@ -216,9 +221,9 @@ export function RatesTab({
               <Pair h={totalRow((r) => r.asFiled)} />
               <Pair h={totalRow((r) => r.corrected)} />
               <Pair h={totalRow((r) => r.books)} />
-              <Pair h={totalRow((r) => r.booksDiff)} diff />
+              <Pair h={totalRow((r) => r.booksDiff)} diff="rate_books" />
               <Pair h={totalRow((r) => r.hsn)} />
-              <Pair h={totalRow((r) => r.hsnDiff)} diff />
+              <Pair h={totalRow((r) => r.hsnDiff)} diff="rate_hsn" />
               <td className="border-l" />
               {!readOnly && <td />}
             </tr>
@@ -273,7 +278,7 @@ export function RatesTab({
                     <td className="whitespace-nowrap px-2 py-0.5 font-medium">{keyLabel(m, periods)}</td>
                     <Pair h={g} />
                     <Pair h={b} />
-                    <Pair h={b ? { taxable: b.taxable - g.taxable, igst: b.igst - g.igst, cgst: b.cgst - g.cgst, sgst: b.sgst - g.sgst, cess: b.cess - g.cess } : null} diff />
+                    <Pair h={b ? { taxable: b.taxable - g.taxable, igst: b.igst - g.igst, cgst: b.cgst - g.cgst, sgst: b.sgst - g.sgst, cess: b.cess - g.cess } : null} diff="rate_books" />
                   </tr>
                 );
               })}
@@ -516,7 +521,7 @@ export function RatesTab({
       <div className="overflow-x-auto rounded-md border">
         <div className="border-b bg-muted/50 px-3 py-2">
           <div className="text-sm font-semibold">GSTR-9C table 9: tax payable rate-wise as per the books</div>
-          <div className="text-xs text-muted-foreground">From the books by rate (net of notes). Q is the tax paid as declared in GSTR-9 table 9 (cash + ITC, or payable where not typed). R = P – Q goes to table 10 / 11 with its reasons.</div>
+          <div className="text-xs text-muted-foreground">From the books by rate (net of notes). Q is the tax paid as declared in GSTR-9 table 9 (cash + ITC, or payable where not typed). R = P – Q goes to table 10 / 11 with its reasons: green where more is paid than payable, red where short.</div>
         </div>
         <table className="text-xs">
           <thead>
@@ -553,7 +558,7 @@ export function RatesTab({
                   <td className="px-2 py-0.5 text-right">{label as string}</td>
                   <td />
                   {(["igst", "cgst", "sgst", "cess"] as const).map((k) => (
-                    <td key={k} className={cn("px-2 py-0.5 text-right tabular-nums", diff && Math.abs(x[k]) >= 1 && "text-red-700 dark:text-red-400")}>
+                    <td key={k} className={cn("px-2 py-0.5 text-right tabular-nums", diff && toneClass(diffTone("r9c_R", x[k])))}>
                       {money(x[k])}
                     </td>
                   ))}

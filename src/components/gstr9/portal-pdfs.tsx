@@ -6,8 +6,9 @@ import { readGstr9Pdf } from "@/lib/gst-read/gstr9";
 import { COL_LABELS, toValues, type Col, type PortalRead, type Table8aSaved, type Values, type WorkingState } from "@/lib/gstr9-working";
 import { TABLE8A_PART_LABELS, TABLE8A_PARTS, type SheetCells } from "@/lib/gst-read/table8a";
 import type { Gstr9FileKind } from "@/lib/gstr9";
+import { portalTone, worst } from "@/lib/gstr9-tone";
 import { cn } from "@/lib/utils";
-import { AmountInput, money } from "./cells";
+import { AmountInput, money, toneClass, toneTitle } from "./cells";
 
 // The portal's GSTR-9 PDFs (docs/GSTR9.md §8, §13.1): this year's
 // system-computed summary (6A, 8A, 9 and the rest as the portal fills them)
@@ -134,7 +135,7 @@ export function PortalPdfs({ files, state, onChange, readOnly }: { files: FileRo
   return (
     <div className="space-y-3">
       <div className="grid gap-3 md:grid-cols-2">
-        <Box which="system" title="This year's system-computed GSTR-9 (portal)" list={system} note="6A and 8A are taken from it as the portal fills them (they can't be changed there); every other row shows the portal's figure under ours, red where they differ." />
+        <Box which="system" title="This year's system-computed GSTR-9 (portal)" list={system} note="6A and 8A are taken from it as the portal fills them (they can't be changed there); every other row shows the portal's figure under ours, coloured where they differ: green where ours is fine for the department (more tax, less ITC), red otherwise." />
         <Box which="prev" title="Last year's filed GSTR-9" list={prev} note="Only if last year's GSTR-9 was actually filed. Its tables 10–13 are last year's items that sit in this year's returns: 13 goes to 6A1 here (unless bills are ticked on the Next year tab), and 10 / 11 / 12 are taken out when matching this year's returns with the books." />
       </div>
       <Table8aBox list={t8a} saved={state.table8a ?? null} />
@@ -171,17 +172,18 @@ export function PortalPdfs({ files, state, onChange, readOnly }: { files: FileRo
   );
 }
 
-// The portal's figure of a row, under ours (red where different)
+// The portal's figure of a row, under ours (where different: green if ours is fine for the
+// department, else red)
 // formula: a sub-total. The system-computed PDF leaves those blank (read as
 // nil): not shown then, as they aren't the portal's figure
-export function PortalLine({ ours, portal, cols, formula = false }: { ours: Values; portal: Values | null | undefined; cols: Col[]; formula?: boolean }) {
+export function PortalLine({ code, ours, portal, cols, formula = false }: { code: string; ours: Values; portal: Values | null | undefined; cols: Col[]; formula?: boolean }) {
   if (!portal) return null;
   if (formula && cols.every((c) => Math.abs(portal[c] ?? 0) < 0.01)) return null;
-  const differs = cols.some((c) => Math.abs((portal[c] ?? 0) - (ours[c] ?? 0)) >= 1);
+  const tone = worst(cols.map((c) => portalTone(code, ours[c] ?? 0, portal[c] ?? 0)));
   return (
-    <div className={cn("text-[11px]", differs ? "font-medium text-red-700 dark:text-red-400" : "text-muted-foreground")}>
+    <div className={cn("text-[11px]", tone ? cn("font-medium", toneClass(tone)) : "text-muted-foreground")} title={toneTitle(tone)}>
       Portal: {cols.map((c) => `${COL_LABELS[c]} ${money(portal[c] ?? 0)}`).join(" · ")}
-      {differs ? " (differs)" : ""}
+      {tone ? " (differs)" : ""}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { diffTone, type Tone } from "@/lib/gstr9-tone";
 import { cn } from "@/lib/utils";
 
 // Amounts on the GSTR-9 screens: two decimals, Indian grouping
@@ -66,6 +67,12 @@ export function AmountInput({
   );
 }
 
+// A difference's colour (lib/gstr9-tone.ts), with what it means in the tip
+const TONE_CLASS: Record<Tone, string> = { good: "text-emerald-700 dark:text-emerald-400", bad: "text-red-700 dark:text-red-400" };
+const TONE_TITLE: Record<Tone, string> = { good: "Fine for the department", bad: "To look at: the department can question it" };
+export const toneClass = (t: Tone | null) => (t ? TONE_CLASS[t] : "");
+export const toneTitle = (t: Tone | null) => (t ? TONE_TITLE[t] : undefined);
+
 // Tax by head, never one total (docs/GSTR9.md §7): the header cells and the
 // value cells of Taxable / IGST / CGST / SGST (and Cess when asked for)
 type HeadsLike = { taxable: number; igst: number; cgst: number; sgst: number; cess: number };
@@ -86,13 +93,15 @@ export function HeadsTh({ taxable = true, cess = false, prefix = "", className }
   );
 }
 
-export function HeadsTd({ h, taxable = true, cess = false, diff, className }: { h: HeadsLike | null | undefined; taxable?: boolean; cess?: boolean; diff?: boolean; className?: string }) {
+// diff: the difference's key (gstr9-tone.ts), coloured red or green by it
+export function HeadsTd({ h, taxable = true, cess = false, diff, className }: { h: HeadsLike | null | undefined; taxable?: boolean; cess?: boolean; diff?: string; className?: string }) {
   return (
     <>
       {headKeys(taxable, cess).map((k) => {
         const n = h ? h[k] : null;
+        const tone = diff ? diffTone(diff, n) : null;
         return (
-          <td key={k} className={cn("whitespace-nowrap px-2 py-0.5 text-right tabular-nums", diff && n != null && Math.abs(n) >= 1 && "font-semibold text-red-700 dark:text-red-400", className)}>
+          <td key={k} title={toneTitle(tone)} className={cn("whitespace-nowrap px-2 py-0.5 text-right tabular-nums", tone && "font-semibold", toneClass(tone), className)}>
             {n == null ? "—" : money(n)}
           </td>
         );

@@ -6,8 +6,9 @@ import { Loader2, Scale } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ISSUE_REASONS, matchPurchases, matchSales, type BooksResult, type MatchLine } from "@/lib/gstr9-books";
 import type { IssueNote, WorkingState } from "@/lib/gstr9-working";
+import { billTone, TONE_NOTE } from "@/lib/gstr9-tone";
 import { cn } from "@/lib/utils";
-import { HeadsTd, HeadsTh } from "./cells";
+import { HeadsTd, HeadsTh, toneClass } from "./cells";
 import { loadDetailDocs } from "./tally-pull";
 
 // Books against GSTR-1 and GSTR-2B invoice by invoice (docs/GSTR9.md §7.5):
@@ -149,10 +150,10 @@ export function MatchPanel({
                       <td className="max-w-[12rem] truncate px-2 py-0.5">{l.name}</td>
                       <td className="px-2 py-0.5 font-mono">{l.gstin}</td>
                       <td className="px-2 py-0.5">{l.no}</td>
-                      <td className={cn("px-2 py-0.5", l.side !== "both" && "font-medium text-red-700 dark:text-red-400")}>{l.why}</td>
+                      <td className={cn("px-2 py-0.5", l.side !== "both" && cn("font-medium", toneClass(billTone(`match_${which}`, l.diff))))}>{l.why}</td>
                       <HeadsTd h={l.books} />
                       <HeadsTd h={l.returns} />
-                      <HeadsTd h={l.diff} diff />
+                      <HeadsTd h={l.diff} diff={`match_${which}`} />
                       <td className="px-2 py-0.5">
                         <select disabled={readOnly} value={note.reason ?? ""} onChange={(e) => setIssue(l.key, { reason: e.target.value || undefined })} className="h-7 w-40 rounded border border-input bg-background px-1">
                           <option value="">—</option>
@@ -193,7 +194,7 @@ export function MatchPanel({
             {list.length > 1000 && <p className="px-3 py-2 text-xs text-muted-foreground">The first 1,000 of {list.length} are shown: work through these first.</p>}
             {!list.length && <p className="px-3 py-3 text-xs text-muted-foreground">Nothing to show.</p>}
           </div>
-          <p className="text-xs text-muted-foreground">Reasons, notes and who has each are saved with the working (Save working).</p>
+          <p className="text-xs text-muted-foreground">Reasons, notes and who has each are saved with the working (Save working). {TONE_NOTE}</p>
         </div>
       )}
     </div>

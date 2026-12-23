@@ -5,6 +5,7 @@ import { FileSpreadsheet, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { BaseLine, BaseSection, BaseSource, EarlierItems, WorkingState } from "@/lib/gstr9-working";
 import { whyBase } from "@/lib/gstr9-why";
+import { TONE_NOTE } from "@/lib/gstr9-tone";
 import { cn } from "@/lib/utils";
 import { HeadsTd, HeadsTh } from "./cells";
 import { WhyDialog, type EarlierEdit } from "./why";
@@ -61,7 +62,7 @@ export function BaseWorkingTab({
       <WhyDialog why={why} where="The year" onClose={() => setAsked(null)} edit={edit} periodName={periodName} />
       <div className="flex flex-wrap items-start justify-between gap-2">
         <p className="max-w-3xl text-sm text-muted-foreground">
-          The GSTR 9 summary for the final check: the returns adjusted for last year&apos;s and next year&apos;s items, against the books. Worked out from the other tabs. Write a comment against each difference (why it is there); the comments go in the summary PDF and the Excel.
+          The GSTR 9 summary for the final check: the returns adjusted for last year&apos;s and next year&apos;s items, against the books. Worked out from the other tabs. Write a comment against each difference (why it is there); the comments go in the summary PDF and the Excel. {TONE_NOTE}
           {open > 0 && <span className="text-amber-700 dark:text-amber-400"> {open} difference(s) without a comment.</span>}
         </p>
         <div className="flex gap-2">
@@ -98,7 +99,7 @@ export function BaseWorkingTab({
                       </button>
                     )}
                   </td>
-                  <HeadsTd h={l.h} taxable={s.taxable} cess diff={l.difference} />
+                  <HeadsTd h={l.h} taxable={s.taxable} cess diff={l.difference ? l.key : undefined} />
                   <td className="px-1 py-0.5 font-normal">
                     {l.difference || notes[l.key] ? (
                       <textarea
