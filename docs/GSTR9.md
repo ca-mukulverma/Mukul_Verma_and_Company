@@ -709,6 +709,13 @@ the browser (`src/lib/gstr9-linked-excel.ts`), to keep or send to the client:
      bills of this year's 2B claimed next year), and *6B CG & IS (books)*.
    - When the books are from Tally, *Books vs GSTR-1 / GSTR-2B bill-wise* with
      the reason, note and status of each difference.
+   - The books themselves, when from Tally (`src/lib/gstr9-books-excel.ts`):
+     *Books sales*, *Books ITC* and *Books RCM bill-wise*, and *Books entries
+     (Tally)*: every voucher of the year that touches GST ledgers, ledger by
+     ledger with stock items and narration, those left out of the figures too.
+     Each bill's *Entry* opens its voucher there. *Books by period* is SUMIFS
+     on these sheets (plus what staff added by hand); a figure the bills do not
+     add up to (typed or changed later) is kept and marked in column G.
    - **Linked**: the GSTR-9 sheet's 6A1, 6B capital goods / input services,
      8A (when from the 2Bs), 8C, 10, 11 and 13 are SUMIF / SUMIFS formulas on
      these sheets (e.g. the rows with "Claimed" Y), so the summary links

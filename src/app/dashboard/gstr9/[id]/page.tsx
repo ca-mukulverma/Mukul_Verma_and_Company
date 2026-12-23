@@ -22,6 +22,7 @@ import { ChecksList, TablesTab } from "@/components/gstr9/tables-tab";
 import { STAGE_STYLE } from "@/components/gstr9/stage";
 import { monthLabel } from "@/lib/gst-read/working";
 import { R9C_LABELS, STAGE_LABELS, fyLabel, fyText } from "@/lib/gstr9";
+import type { ExcelBooks } from "@/lib/gstr9-books-excel";
 import { ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, earlierItems, earlierRowNotes, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
@@ -321,18 +322,20 @@ function JobPage() {
       // The documents bill by bill, and the books against them (Tally)
       let docs: Awaited<ReturnType<typeof import("@/components/gstr9/tally-pull").loadDetailDocs>> | null = null;
       let match: { sales: MatchLine[]; purchases: MatchLine[] } | null = null;
-      if (detail) {
+      let tally: ExcelBooks | null = null;
+      {
         const pull = await import("@/components/gstr9/tally-pull");
-        docs = await pull.loadDetailDocs(job.id).catch(() => null);
+        if (detail) docs = await pull.loadDetailDocs(job.id).catch(() => null);
         const sources = job.books.sources.filter((x) => x.mapping);
-        if (docs && sources.length) {
+        if (sources.length) {
           try {
             const { workOutBooks, matchSales, matchPurchases } = await import("@/lib/gstr9-books");
             const loaded = await Promise.all(sources.map(async (x) => ({ id: x.id, file: await pull.loadBooksFile(x.fileId), mapping: x.mapping, filter: x.filter })));
             const result = workOutBooks(loaded, { gstin: job.gstin, fy: job.financialYear }, state.review ?? {});
-            match = { sales: matchSales(result, docs.sales), purchases: matchPurchases(result, docs.purchases) };
+            tally = { sources: loaded, result };
+            if (docs) match = { sales: matchSales(result, docs.sales), purchases: matchPurchases(result, docs.purchases) };
           } catch {
-            toast.warning("The books from Tally couldn't be matched bill by bill: the Excel is made without it");
+            toast.warning("The books from Tally couldn't be read: the Excel is made without their bills");
           }
         }
       }
@@ -356,11 +359,13 @@ function JobPage() {
         docs,
         detail,
         match,
+        tally,
         extra,
         addPlain: (b, sheet, taken) => addSheet(b, sheet, taken),
       });
       download(await book.xlsx.writeBuffer(), linkedExcelName(job.name, job.gstin, job.financialYear), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-      if (!detail) toast.info("The JSONs are not read yet: the Excel has no bill-wise sheets");
+      if (!detail) toast.info("The JSONs are not read yet: the Excel has no bill-wise sheets of the returns");
+      if (!job.books.sources.some((x) => x.mapping)) toast.info("The books are not from Tally: the Excel has no bill-wise sheets of the books");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not make the Excel");
     } finally {
