@@ -146,3 +146,68 @@ test("every difference is explained: the steps add up, with the invoices behind 
   const c = W.comparisons(periods, yearly, {}, e);
   adds(Y.whyCompare("g1_books", null, c[0], periods, yearly, e), c[0].lines.find((l) => l.key === "g1_books").total);
 });
+
+// ── Last year's GSTR-9 10 / 11 with nothing in this year's returns to show it ──
+
+const prevR9 = (t10, x10, t11 = 0, x11 = 0) => ({ prev: { rows: { 10: { taxable: t10, central: x10, state: x10 }, 11: { taxable: t11, central: x11, state: x11 } }, fileName: "p", at: "", by: "", unread: [] } });
+// One month: B2C 50,000 and B2B 1,000, no amendment, nothing dated earlier
+function plain() {
+  const m = "2025-04";
+  const j = S.readGstr1Json({ gstin: GSTIN, fp: "042025", b2b: [{ ctin: BUYER, inv: [inv("P1", "05-04-2025", 1000, 60)] }], b2cs: [{ sply_ty: "INTRA", pos: "23", typ: "OE", rt: 12, txval: 50000, camt: 3000, samt: 3000 }] }, "GSTR1.json");
+  const itc = { importGoods: Z, importServices: Z, rcm: Z, isd: Z, other: Z, reversedRules: Z, reversedOthers: Z, net: Z, ineligible: Z };
+  const docs = [doc(j), doc({ form: "GSTR3B", source: "PDF", gstin: GSTIN, month: m, quarterly: false, arn: null, filedAt: null, outward: h(51000, 3060), zeroRated: Z, nilExempt: Z, rcmInward: Z, nonGst: Z, itc, unread: [] })];
+  const periods = W.buildPartyPeriods(docs, m, m);
+  return { periods, y: W.yearReturns(periods, docs) };
+}
+function run({ periods, y, detail = null }, state) {
+  const items = W.earlierItems(y, detail, state);
+  const values = W.gstr9Values(y, Z, state, detail);
+  const [sales] = W.comparisons(periods, state, {}, items);
+  const full = W.baseWorkingFull(values, y, W.booksYear(state, periods.map((p) => p.start)), state, detail);
+  for (const l of sales.lines.filter((x) => x.difference)) adds(Y.whyCompare(l.key, null, { ...sales }, periods, state, items), l.total);
+  for (const l of full.sections[0].lines.filter((x) => x.h)) adds(Y.whyBase(l.key, full.sections[0], full.sources, items), l.h);
+  return { items, values, cmp: Object.fromEntries(sales.lines.map((l) => [l.key, l])), out: Object.fromEntries(full.sections[0].lines.map((l) => [l.key, l])), sales };
+}
+
+test("last year's 10 less 11 with no trace in the returns: reduced from GSTR-1, 3B, table 4A and the summary by default", () => {
+  const r = run(plain(), W.readState({ books: { "2025-04": { sales: h(47000, 2820) } }, portal: prevR9(5000, 300, 1000, 60) }));
+  assert.equal(r.items.rest.row, "4A");
+  for (const k of ["g1_g3", "g1_books", "g3_books"]) assert.deepEqual(round(r.cmp[k].total), Z, k);
+  // Its month isn't known
+  assert.equal(r.cmp.g1_books.values[0].taxable, 4000);
+  assert.equal(r.values.get("4A").value.taxable, 46000);
+  for (const k of ["oDiff", "o9Diff"]) assert.deepEqual(round(r.out[k].h), Z, k);
+});
+
+test("unticked: not reduced anywhere; ticked with books that have it, it says so", () => {
+  const books = { "2025-04": { sales: h(51000, 3060) } };
+  const portal = prevR9(4000, 240);
+  const ticked = run(plain(), W.readState({ books, portal }));
+  assert.equal(ticked.cmp.g1_books.total.taxable, -4000);
+  const { periods } = plain();
+  assert.match(Y.whyCompare("g1_books", null, ticked.sales, periods, W.readState({ books, portal }), ticked.items).notes.join(), /seem to have these supplies/);
+  const r = run(plain(), W.readState({ books, portal, prevKeep: { by: "A", at: "2026-12-23T00:00:00.000Z" } }));
+  for (const k of ["g1_books", "g3_books"]) assert.deepEqual(round(r.cmp[k].total), Z, k);
+  for (const k of ["oDiff", "o9Diff"]) assert.deepEqual(round(r.out[k].h), Z, k);
+  assert.equal(r.values.get("4A").value.taxable, 50000);
+  assert.equal(r.out.oPrevKept.h.taxable, 4000);
+});
+
+test("table 11 more than table 10: added back", () => {
+  const r = run(plain(), W.readState({ books: { "2025-04": { sales: h(53000, 3180) } }, portal: prevR9(0, 0, 2000, 120) }));
+  for (const k of ["g1_books", "g3_books"]) assert.deepEqual(round(r.cmp[k].total), Z, k);
+  assert.equal(r.values.get("4A").value.taxable, 52000);
+});
+
+test("some of it found by document: only the rest is reduced, never twice", () => {
+  const s = setup();
+  // Found: 3,500 late and -300 amended = 3,200; last year's GSTR-9 says 4,200
+  const state = W.readState({ books: own, portal: prevR9(4200, 252) });
+  const r = run(s, state);
+  assert.deepEqual(round(r.items.rest.h), h(1000, 60));
+  assert.equal(r.items.rest.row, "4B");
+  assert.equal(r.cmp.g1_books.total.taxable, -1000);
+  assert.equal(r.out.oPrevRest.h.taxable, 1000);
+  // More found than last year's GSTR-9 says: nothing more to reduce
+  assert.equal(W.earlierItems(s.y, s.detail, W.readState({ portal: prevR9(2000, 120) })).rest, null);
+});

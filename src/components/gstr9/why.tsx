@@ -3,7 +3,8 @@
 import { Fragment, useState } from "react";
 import { ChevronDown, ChevronRight, Info } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { monthLabel, type EarlierGroup, type EarlierItems, type WorkingState } from "@/lib/gstr9-working";
+import { monthLabel, type EarlierGroup, type EarlierItems, type EarlierRest, type WorkingState } from "@/lib/gstr9-working";
+import { isNil, type Heads } from "@/lib/gst-read/types";
 import { whySentence, type Why } from "@/lib/gstr9-why";
 import { cn } from "@/lib/utils";
 import { HeadsTd, HeadsTh, headKeys, money } from "./cells";
@@ -21,6 +22,9 @@ export function toggleEarlier(state: WorkingState, id: string, takeOut: boolean,
   else next[id] = { by: userName.slice(0, 100), at: new Date().toISOString() };
   return { ...state, earlierKeep: next };
 }
+
+// The same for last year's GSTR-9 10 / 11 not found in the returns
+export const toggleRest = (state: WorkingState, reduce: boolean, userName: string): WorkingState => ({ ...state, prevKeep: reduce ? null : { by: userName.slice(0, 100), at: new Date().toISOString() } });
 
 export interface EarlierEdit {
   state: WorkingState;
@@ -101,10 +105,42 @@ export function EarlierGroupBox({ g, edit, periodName, open: openFirst = false }
   );
 }
 
+// Last year's GSTR-9 tables 10 / 11 with nothing in this year's returns to
+// show them: ticked, reduced from GSTR-1 and GSTR-3B (and table 4 / 5)
+export function EarlierRestBox({ rest, edit }: { rest: EarlierRest; edit: EarlierEdit }) {
+  // As on the tick now (the dialog's own copy may be a step behind)
+  const keep = edit.state.prevKeep;
+  const amounts = (h: Heads) => `Taxable ${money(h.taxable)} · IGST ${money(h.igst)} · CGST ${money(h.cgst)} · SGST ${money(h.sgst)}${h.cess ? ` · Cess ${money(h.cess)}` : ""}`;
+  return (
+    <div className={cn("space-y-0.5 rounded-md border px-3 py-2 text-xs", keep ? "border-amber-400 bg-amber-50 dark:bg-amber-950/30" : "border-sky-300 bg-sky-50 dark:border-sky-800 dark:bg-sky-950/30")}>
+      <div className="font-semibold">Last year&apos;s GSTR-9 tables 10 less 11, not found in this year&apos;s GSTR-1</div>
+      <div className="tabular-nums">{amounts(rest.h)}</div>
+      {!isNil(rest.found, 0.01) && (
+        <div className="tabular-nums text-muted-foreground">
+          As filed last year: {amounts(rest.said)}. The entries found in GSTR-1 are ticked on their own.
+        </div>
+      )}
+      <p className="text-muted-foreground">
+        No invoice date or amendment in this year&apos;s returns shows these, so the month is not known: they come out of the year&apos;s total{rest.row ? `, and out of GSTR-9 table ${rest.row}` : " only; no row of GSTR-9 table 4 / 5 is sure to hold them, so change the row yourself"}.
+        {rest.h.taxable < 0 ? " Table 11 is more than table 10, so reducing them adds the amount back." : ""}
+      </p>
+      <label className="flex items-center gap-2 pt-1 font-medium">
+        <input type="checkbox" checked={!keep} disabled={edit.readOnly} onChange={(e) => edit.onChange(toggleRest(edit.state, e.target.checked, edit.userName))} />
+        Reduce from GSTR-1 and GSTR-3B (differences, summary and GSTR-9 tables)
+      </label>
+      {keep && (
+        <div className="text-amber-800 dark:text-amber-300">
+          Not reduced{keep.by ? `: unticked by ${keep.by}` : ""} on {new Date(keep.at).toLocaleDateString("en-IN")}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Every earlier years' entry found, on top of the Differences tab and on the
 // Next year tab
 export function EarlierPanel({ items, edit, periodName }: { items: EarlierItems | null; edit: EarlierEdit; periodName: (start: string) => string }) {
-  if (!items?.groups.length) return null;
+  if (!items?.groups.length && !items?.rest) return null;
   return (
     <div className="space-y-2 rounded-md border p-3">
       <div>
@@ -116,11 +152,12 @@ export function EarlierPanel({ items, edit, periodName }: { items: EarlierItems 
       {items.groups.map((g) => (
         <EarlierGroupBox key={g.id} g={g} edit={edit} periodName={periodName} />
       ))}
+      {items.rest && <EarlierRestBox rest={items.rest} edit={edit} />}
     </div>
   );
 }
 
-export function WhyDialog({ why, where, onClose, edit, periodName }: { why: Why | null; where: string; onClose: () => void; edit?: EarlierEdit; periodName: (start: string) => string }) {
+export function WhyDialog({ why, where, onClose, edit, periodName, rest }: { rest?: EarlierRest | null; why: Why | null; where: string; onClose: () => void; edit?: EarlierEdit; periodName: (start: string) => string }) {
   return (
     <Dialog open={!!why} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
@@ -180,6 +217,7 @@ export function WhyDialog({ why, where, onClose, edit, periodName }: { why: Why 
             {why.steps.flatMap((s) => s.groups ?? []).map((g) => (
               <EarlierGroupBox key={g.id} g={g} edit={edit} periodName={periodName} open={g.lines.length <= 5} />
             ))}
+            {rest && edit && (why.steps.some((s) => s.rest) || (rest.keep && why.diff && ["g1_books", "g3_books"].includes(why.diff))) && <EarlierRestBox rest={rest} edit={edit} />}
           </>
         )}
       </DialogContent>
