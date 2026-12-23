@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { notFound, parseBody, requireComplianceAccess } from "@/lib/compliance-api";
 import { BOOK_ADD_GROUPS, COLS } from "@/lib/gstr9-working";
+import { HSN_DESC_MAX } from "@/lib/gstr9-detail";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -14,7 +15,7 @@ const rateKey = z.string().max(10);
 const rateTable = z.record(rateKey, z.object({ sales: heads, notes: heads }));
 const hsnLine = z.object({
   hsn: z.string().max(20),
-  desc: z.string().max(300),
+  desc: z.string().transform((s) => s.slice(0, HSN_DESC_MAX)),
   uqc: z.string().max(10),
   qty: cell,
   rate: rateKey,
