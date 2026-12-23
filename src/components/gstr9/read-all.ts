@@ -2,6 +2,7 @@
 
 import axios from "axios";
 import type { GstRead } from "@/lib/gst-read/types";
+import { nameWithGstin } from "@/lib/gst-read/ims";
 import type { ReturnFileRow } from "@/lib/gstr9-server";
 
 // The year's return files (GSTR-1 / 1A / 3B PDFs and JSONs, GSTR-2B JSONs)
@@ -27,7 +28,7 @@ export async function readReturnFiles(job: { id: string; regular: boolean; clien
     try {
       const res = await fetch(client ? `/api/compliance/documents/${f.id}` : `/api/gstr9/files/${f.id}`);
       if (!res.ok) throw new Error("couldn't be downloaded");
-      const gst = await readGstBytes(f.fileName, await res.arrayBuffer());
+      const gst = await readGstBytes(nameWithGstin(f.fileName, f.gstin), await res.arrayBuffer());
       if (!gst) {
         problems.push(`${f.fileName}: not a return the app reads`);
         continue;

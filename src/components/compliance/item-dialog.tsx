@@ -1,5 +1,6 @@
 "use client";
 
+import { uploadEach } from "./file-gstins";
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { toast } from "sonner";
@@ -998,13 +999,18 @@ function FileButtons({
     try {
       let latest: SheetItem | null = null;
       const filed: string[] = [];
-      for (const file of Array.from(files)) {
-        const result = await uploadComplianceFile(file, { clientId: client.id, itemId: item.id, kind });
-        latest = result.item ?? latest;
-        if (result.filed) filed.push(result.filed);
-      }
+      const { added, problems } = await uploadEach(
+        Array.from(files),
+        async (file) => {
+          const result = await uploadComplianceFile(file, { clientId: client.id, itemId: item.id, kind });
+          latest = result.item ?? latest;
+          if (result.filed) filed.push(result.filed);
+        },
+        (error) => (error instanceof Error && !axios.isAxiosError(error) ? error.message : apiError(error))
+      );
       if (latest) onChange(latest);
-      toast.success([files.length === 1 ? "File added" : `${files.length} files added`, ...filed].join(". "));
+      if (added) toast.success([added === 1 ? "File added" : `${added} files added`, ...filed].join(". "));
+      if (problems.length) toast.error(`Not uploaded: ${problems.join("; ")}`, { duration: 15_000 });
     } catch (error) {
       toast.error(error instanceof Error && !axios.isAxiosError(error) ? error.message : apiError(error));
     } finally {

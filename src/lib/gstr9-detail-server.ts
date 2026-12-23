@@ -6,7 +6,7 @@ import { utcDate } from "@/lib/compliance-periods";
 import { putObject, readObject, downloadUrl } from "@/lib/r2";
 import type { GstRead } from "@/lib/gst-read/types";
 import { buildGstr1Detail, buildGstr2bDetail, type ReturnFile } from "@/lib/gst-read/detail";
-import { zippedName } from "@/lib/gst-read/ims";
+import { nameWithGstin, zippedName } from "@/lib/gst-read/ims";
 import type { JobDetail } from "@/lib/gstr9-detail";
 
 // Reads a job's stored GSTR-1 (and 1A) and GSTR-2B JSONs, of the year and
@@ -40,7 +40,7 @@ async function storedFiles(job: { id: string; clientId: string | null; financial
     });
     return docs.flatMap((d) => {
       const kind = kindOf(d.gst as unknown as GstRead);
-      return kind ? [{ storageKey: d.storageKey, gzipped: d.gzipped, fileName: d.fileName, createdAt: d.createdAt, kind }] : [];
+      return kind ? [{ storageKey: d.storageKey, gzipped: d.gzipped, fileName: nameWithGstin(d.fileName, (d.gst as unknown as GstRead).gstin), createdAt: d.createdAt, kind }] : [];
     });
   }
   const files = await prisma.gstr9File.findMany({
@@ -107,9 +107,18 @@ async function inBatches<T, R>(list: T[], size: number, run: (t: T) => Promise<R
 export async function buildJobDetail(job: { id: string; clientId: string | null; financialYear: number }, userName: string): Promise<JobDetail> {
   const stored = await storedFiles(job);
   const errors: string[] = [];
+  const gstinOfJob = (await prisma.gstr9Job.findUniqueOrThrow({ where: { id: job.id }, select: { gstin: true } })).gstin.toUpperCase();
   const read = await inBatches(stored, 6, async (f) => {
     try {
-      return { kind: f.kind, files: await jsonsOf(f) };
+      // Another party's file saved before uploads were checked: left out
+      const files = await jsonsOf(f);
+      const own = files.filter((x) => {
+        const gstin = String(x.data?.gstin ?? x.data?.data?.gstin ?? "").toUpperCase();
+        if (!gstin || gstin === gstinOfJob) return true;
+        errors.push(`${f.fileName}: of GSTIN ${gstin}, not ${gstinOfJob}. It is left out: remove it from the saved files`);
+        return false;
+      });
+      return { kind: f.kind, files: own };
     } catch (e) {
       errors.push(`${f.fileName}: ${e instanceof Error ? e.message : "could not be read"}`);
       return { kind: f.kind, files: [] as ReturnFile[] };
@@ -125,6 +134,7 @@ export async function buildJobDetail(job: { id: string; clientId: string | null;
     builtBy: userName,
     files: { sales: sales.length, twoB: twoB.length },
     errors,
+    gstinChecked: true,
     gstr1: g1.detail,
     gstr2b: g2.detail,
     docs: { sales: g1.docs.length, purchases: g2.docs.length },

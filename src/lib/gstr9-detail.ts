@@ -13,6 +13,8 @@ export interface JobDetail {
   builtBy: string;
   files: { sales: number; twoB: number };
   errors: string[];
+  // Read with each file's GSTIN checked; missing in an older one, read again
+  gstinChecked?: boolean;
   gstr1: Gstr1Detail;
   gstr2b: Gstr2bDetail;
   docs: { sales: number; purchases: number };

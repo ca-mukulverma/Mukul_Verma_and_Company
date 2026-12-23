@@ -350,9 +350,18 @@ GSTR-1A is recorded, the working asks whether one was filed.
   party's GSTIN or TAN, a folder of another month, the same file twice, a
   period guessed from the file name (e.g. a challan) or a file that wasn't
   recognised. Fix the row (work, type, period), tick it and **Upload**.
-  Scanned PDFs can't be read and are placed by hand. Password-protected ZIPs
+  Scanned TDS papers can't be read and are placed by hand. Password-protected ZIPs
   (e.g. from TRACES) can't be opened; they can be kept as they are as a
   client file.
+- **GSTIN check on every upload** (`src/lib/gstin-check.ts`): whichever button a
+  file is added with, the browser reads the GSTINs in it (each file inside a
+  ZIP) and the server refuses it before it is stored, with the reason:
+  - a **GST return**, GSTR-9 / 9C, Table 8A, GST certificate or LUT must show
+    the client's GSTIN. Another GSTIN, or none found (a scan, a protected
+    file), is refused; so is any when no GSTIN is saved for the client;
+  - **any other paper** (challan, PAN card, invoice, TDS…) is refused when it
+    shows another party's GSTIN and not the client's. One that shows no GSTIN
+    is kept, as is a list of many parties (a purchase register).
 - **Standard file names**: every file of a period, and every typed client
   document, is saved under one name whatever it was called on the computer,
   e.g. `CITY MOTORS - GSTR-3B - Sep 2026.pdf`, `CITY MOTORS - GSTR-1 JSON - Sep

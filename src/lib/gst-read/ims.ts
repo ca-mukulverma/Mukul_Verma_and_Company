@@ -107,6 +107,10 @@ export const zippedName = (zip: string, inner: string) => {
   return /\.xlsx$/i.test(name) && !GSTIN_IN_NAME.test(name.toUpperCase()) && GSTIN_IN_NAME.test(zip.toUpperCase()) ? `${zip.replace(/\.zip$/i, "")}_${name}` : name;
 };
 
+// A saved file's name with its GSTIN: a client's files are renamed when saved,
+// and the IMS Excel has its GSTIN nowhere but in its name
+export const nameWithGstin = (fileName: string, gstin: string | null | undefined) => (gstin && !GSTIN_IN_NAME.test(fileName.toUpperCase()) ? `${gstin}_${fileName}` : fileName);
+
 export function readImsOutward(sheets: SheetCells[], fileName = ""): ImsRead {
   const gstin = fileName.toUpperCase().match(GSTIN_IN_NAME)?.[0] ?? null;
   // The summary's "Financial Year - 2026-27" and "Return Period - November"

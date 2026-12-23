@@ -6,6 +6,7 @@ import { parseMonthKey } from "@/lib/compliance-periods";
 import { FORM_LABELS, GstRead } from "@/lib/gst-read/types";
 import { monthLabel } from "@/lib/gst-read/working";
 import { placementOf } from "@/lib/gst-working";
+import { gstinProblem, type FileGstins } from "@/lib/gstin-check";
 
 // Request shapes and checks shared by several /api/compliance routes
 
@@ -37,6 +38,15 @@ export const gstReadSchema = z
 
 export type GstReadInput = z.infer<typeof gstReadSchema>;
 
+// The GSTINs the browser found in the file (lib/gstin-check.ts)
+export const fileGstinsSchema = z
+  .array(z.object({ name: z.string().max(150), owner: z.string().max(15).nullable(), gstins: z.array(z.string().max(15)).max(50), list: z.boolean() }))
+  .max(500, "The ZIP has too many files to check: upload them in smaller ZIPs");
+
+const RETURN_KINDS = ["RETURN_PDF", "RETURN_JSON", "GSTR1A_PDF", "GSTR1A_JSON", "GSTR2B_JSON"];
+// The client's own documents that must show the GSTIN
+const GST_DOC_TYPES = ["GST_CERTIFICATE", "GSTR9", "GSTR9C", "LUT"];
+
 export const uploadSchema = z.object({
   clientId: z.string().min(1),
   itemId: z.string().min(1).optional().nullable(),
@@ -52,6 +62,7 @@ export const uploadSchema = z.object({
   financialYear: z.number().int().min(2000).max(2100).optional().nullable(),
   // GST returns: the figures the browser read from the file (lib/gst-read)
   gst: gstReadSchema.optional().nullable(),
+  gstins: fileGstinsSchema.optional().nullable(),
 });
 
 // Same content → same stored object, so a file uploaded twice is kept once
@@ -69,6 +80,7 @@ export async function checkUploadAllowed(
     if (data.itemId) return badRequest("A client document can't belong to a period");
     if (clientDocType(data.docType)?.yearly && !data.financialYear) return badRequest("Choose the financial year");
   }
+  let isReturn = !!data.gst || GST_DOC_TYPES.includes(data.docType ?? "");
   if (data.itemId) {
     const item = await prisma.complianceItem.findUnique({
       where: { id: data.itemId },
@@ -76,6 +88,7 @@ export async function checkUploadAllowed(
     });
     if (!item || item.clientId !== data.clientId) return notFound("Item not found");
     if (!canWork(item.workTypeId)) return forbidden();
+    if (RETURN_KINDS.includes(data.kind) && ["GSTR1", "GSTR3B"].includes(item.workType.kind)) isReturn = true;
     // A GST return must go to its own work and period
     if (data.gst) {
       const label = `${FORM_LABELS[data.gst.form]} of ${monthLabel(data.gst.month)}`;
@@ -88,10 +101,10 @@ export async function checkUploadAllowed(
   }
   const client = await prisma.client.findUnique({ where: { id: data.clientId }, select: { gstin: true } });
   if (!client) return notFound("Client not found");
-  if (data.gst && client.gstin && client.gstin.toUpperCase() !== data.gst.gstin) {
-    return badRequest(`This file is for GSTIN ${data.gst.gstin}, not this client's (${client.gstin})`);
-  }
-  return null;
+  // The file's GSTIN against the client's
+  const files: FileGstins[] | null | undefined = data.gst ? [{ name: data.fileName, owner: data.gst.gstin, gstins: [data.gst.gstin], list: false }] : data.gstins;
+  const problem = gstinProblem(files, client.gstin, isReturn);
+  return problem ? badRequest(problem) : null;
 }
 
 // A client's monthly RCM / TDS obligation (Compliance → Clients)

@@ -147,7 +147,7 @@ export function OldPeriods({ clientId, workTypes, onChanged }: { clientId: strin
     try {
       const { added, problems } = await uploadTo(row, Array.from(files));
       if (added) toast.success(`${added} file(s) added to ${row.period}`);
-      if (problems.length) toast.error(`Not uploaded: ${problems.join("; ")}`);
+      if (problems.length) toast.error(`Not uploaded: ${problems.join("; ")}`, { duration: 15_000 });
       if (added || row.item) {
         await load();
         onChanged();
