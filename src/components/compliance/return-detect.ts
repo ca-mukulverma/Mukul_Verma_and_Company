@@ -1,3 +1,4 @@
+import { zippedName } from "@/lib/gst-read/ims";
 import JSZip from "jszip";
 import { monthFromFileName } from "./old-period-files";
 import { pdfLines, readGstBytes } from "./gst-file";
@@ -249,8 +250,8 @@ export async function expandFiles(files: InputFile[], depth = 0, from: string | 
       }
       const inner: InputFile[] = [];
       for (const entry of entries) {
-        const name = baseName(entry.name);
-        if (entry.name.startsWith("__MACOSX/") || name.startsWith(".")) continue;
+        const name = archive === "zip" ? zippedName(file.name, entry.name) : baseName(entry.name);
+        if (entry.name.startsWith("__MACOSX/") || baseName(entry.name).startsWith(".")) continue;
         const extension = name.split(".").pop()?.toLowerCase() ?? "";
         inner.push({ file: new File([entry.data as BlobPart], name, { type: MIME[extension] ?? "" }), folder: join(folder, dirName(entry.name)) });
       }

@@ -99,8 +99,16 @@ function formOf(t: string): ImsDoc["form"] {
   return null;
 }
 
+// The Excel in a ZIP, named with the ZIP's name where only that has the GSTIN
+// (the file's own cells name only the recipients)
+const GSTIN_IN_NAME = /(?<![0-9A-Z])\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z](?![0-9A-Z])/;
+export const zippedName = (zip: string, inner: string) => {
+  const name = inner.split("/").pop() ?? inner;
+  return /\.xlsx$/i.test(name) && !GSTIN_IN_NAME.test(name.toUpperCase()) && GSTIN_IN_NAME.test(zip.toUpperCase()) ? `${zip.replace(/\.zip$/i, "")}_${name}` : name;
+};
+
 export function readImsOutward(sheets: SheetCells[], fileName = ""): ImsRead {
-  const gstin = fileName.toUpperCase().match(/(?<![0-9A-Z])\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z](?![0-9A-Z])/)?.[0] ?? null;
+  const gstin = fileName.toUpperCase().match(GSTIN_IN_NAME)?.[0] ?? null;
   // The summary's "Financial Year - 2026-27" and "Return Period - November"
   let month: string | null = null;
   for (const s of sheets) {
@@ -132,7 +140,7 @@ export function readImsOutward(sheets: SheetCells[], fileName = ""): ImsRead {
       origDate: table === "9A" ? col("original invoice date") : table === "9C" ? col("original note date") : table === "15A" ? col("document date") : -1,
       type: col("revised invoice type", "invoice type", "revised note supply type", "note supply type"),
       note: col("note type"),
-      taxable: col("total taxable value", "revised taxable value"),
+      taxable: col("total taxable value", "revised taxable value", "revised total taxable value", "taxable value"),
       igst: col("integrated tax"),
       cgst: col("central tax"),
       sgst: col("state ut tax"),

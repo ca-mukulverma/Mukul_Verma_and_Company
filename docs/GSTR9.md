@@ -362,6 +362,26 @@ input and the final summary.
 Positive / negative meaning is shown on each difference, as in the working
 ("positive difference means sales larger in GSTR-1").
 
+**Red or green** (`lib/gstr9-tone.ts`), from the department's eye, on every
+difference of ₹1 or more (screens, *How this figure comes up*, Summary PDF and
+Excel):
+
+| Difference | Green | Red |
+|---|---|---|
+| GSTR-3B against GSTR-1 | 3B has more | 3B has less |
+| GSTR-1 / 3B / GSTR-9 sales against the books, bills too | More declared | Less declared |
+| ITC in 3B / GSTR-9 against the 2B or books; books' bills against the 2B | Less taken | More taken |
+| ITC reversed | More reversed | Less reversed |
+| RCM liability; RCM tax paid against its ITC | More paid | Less paid |
+| 8D | Positive (2B ITC not taken) | Negative |
+| Tax at rate – charged; 9C table 9 R | More charged / paid | Short |
+| Our GSTR-9 row against the portal's (tables 4, 6, 7) | More tax, less ITC | Otherwise |
+
+Head by head, so one line can have both. Red either way, as the two should
+agree: HSN against GSTR-1, GSTR-1A's zip against its PDF, last year's GSTR-9
+10 – 11 against this year's GSTR-1, and the portal's other rows (5, 8, 9
+onwards).
+
 ### 7.3 Books (typed)
 
 Month-wise (default) or **once for the year** (a toggle on the Books tab; it
@@ -497,15 +517,23 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
   be typed. **Last year's GSTR-9** PDF gives tables 10, 11, 12, 13 (and 8C):
   last year's table 13 is this year's 6A1 unless ticked from the 2B; tables
   10–11 and 12 go into the GSTR 9 WORKING and are checked.
-- **GSTR-1A** is read from its PDF into tables 4 / 5 (it was already). For
-  rate-wise, where no 1A JSON exists, staff choose the rate at which the
-  PDF's totals go. The portal's 1A zip (IMS outward file) gives only the B2B
-  invoices and notes: they are read by rate, and **compared with the 1A
-  PDF** period by period (B2B and notes, taxable value and tax); a
-  difference is flagged in the checks and on the Rate-wise tab. Staff can
-  instead **type all of GSTR-1A by rate** (`oneAByRate`, starting from the
-  zip + PDF figures): it then replaces the zip's documents and the PDF's
-  remainder in the rate-wise working (tables 4 / 5 still come from the PDF).
+- **GSTR-1A** is read from its PDF into tables 4 / 5. **Rate-wise it is
+  worked month by month**, for each month a 1A was filed, B2B and B2C apart
+  (`oneAPeriods`, `state.oneAMonths`):
+  - **B2B** comes from the portal's 1A zip or its Excel (IMS outward file):
+    new invoices, notes, and **amended invoices and notes** (9A / 9C: the
+    change from what was filed before), by rate, **compared with the 1A PDF**;
+    a difference is flagged in the checks and on the Rate-wise tab. A month's
+    B2B can be typed by rate instead; it then replaces the zip's.
+  - **B2C and the rest** (exempt, exports) are only in the PDF, without rates:
+    typed by rate for the month, or all at one rate, against the PDF's figure.
+  - A full 1A JSON has everything by rate: nothing to type.
+  - Older workings: one rate for all of the 1A (`oneARate`) still applies to
+    what is not typed; 1A typed for the whole year (`oneAByRate`) is used
+    until staff press *Enter it month by month*.
+  - An amended document whose original is in no GSTR-1 read has no known
+    change: it is said so, and only the PDF has it.
+  - The IMS Excel names the supplier only in its file name (or its ZIP's).
 
 ### 7.7 GSTR 9 WORKING, Claude's HSN and final review
 

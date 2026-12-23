@@ -1,6 +1,7 @@
 import { jsPDF } from "jspdf";
 import { fyLabel } from "@/lib/gstr9";
 import type { BaseSection, Check } from "@/lib/gstr9-working";
+import { diffTone } from "@/lib/gstr9-tone";
 import { indian } from "@/lib/gstr9-pdf";
 
 // The GSTR 9 summary as a PDF (landscape A4): each section's lines by head,
@@ -107,7 +108,9 @@ export function gstr9SummaryPdf(input: SummaryPdfInput): ArrayBuffer {
         keys.forEach((k, i) => {
           if (i === 0 && !s.taxable) return;
           const n = l.h![k];
-          if (l.difference && Math.abs(n) >= 1) pdf.setTextColor(185, 28, 28);
+          const tone = l.difference ? diffTone(l.key, n) : null;
+          if (tone === "good") pdf.setTextColor(4, 120, 87);
+          else if (tone === "bad") pdf.setTextColor(185, 28, 28);
           pdf.text(indian(n), colX(i) + numW - 1, y, { align: "right" });
           pdf.setTextColor(0);
         });

@@ -2,6 +2,7 @@ import type { Heads } from "@/lib/gst-read/types";
 import { monthLabel, type PeriodResult, type RowKey } from "@/lib/gst-read/working";
 import type { SalesDoc, PurchaseDoc } from "@/lib/gst-read/detail";
 import type { SheetData } from "@/lib/gst-excel";
+import { fineSide, TONE_NOTE } from "@/lib/gstr9-tone";
 import { fyLabel } from "@/lib/gstr9";
 import { COL_LABELS, GSTR9_TABLES, withBookAdds, type BaseSection, type BaseSource, type BookMonth, type Check, type Col, type IssueNote, type RowResult, type WorkingState } from "@/lib/gstr9-working";
 import type { MatchLine } from "@/lib/gstr9-books";
@@ -46,7 +47,11 @@ export interface LinkedExcelInput {
 const HEADS = ["taxable", "igst", "cgst", "sgst", "cess"] as const;
 const HEAD_NAMES = ["Taxable value", "IGST", "CGST", "SGST / UTGST", "Cess"];
 const AMOUNT = "#,##0.00;[Red]-#,##0.00";
+// Without red for a negative: it would win over a difference's own colour
+const PLAIN = "#,##0.00;-#,##0.00";
 const BLUE = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDCE6F1" } } as const;
+const GREEN_TEXT = "FF047857";
+const RED_TEXT = "FFB91C1C";
 const GREY = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF2F2F2" } } as const;
 
 // Column letter of a 1-based column number
@@ -121,6 +126,20 @@ function blocks(ws: Sheet, start: number, list: { key: string; label: string; ro
   ws.getColumn(1).width = 34;
   for (let i = 2; i <= 6; i++) ws.getColumn(i).width = 16;
   return totals;
+}
+
+// Differences by the figure as it stands (the cells may be formulas): green
+// where fine for the department, red where not
+function colourDifferences(ws: Sheet, ref: string, key: string) {
+  const fine = fineSide(key);
+  const font = (good: boolean) => ({ font: { color: { argb: good ? GREEN_TEXT : RED_TEXT } } });
+  ws.addConditionalFormatting({
+    ref,
+    rules: [
+      { type: "cellIs", operator: "greaterThan", formulae: [0.995], priority: 1, style: font(fine === 1) },
+      { type: "cellIs", operator: "lessThan", formulae: [-0.995], priority: 2, style: font(fine === -1) },
+    ],
+  });
 }
 
 export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
@@ -242,7 +261,7 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
   summary.getCell(1, 1).value = "GSTR 9 SUMMARY";
   summary.getCell(1, 1).font = { bold: true, size: 14 };
   summary.getCell(2, 1).value = `${input.name} · GSTIN ${input.gstin} · FY ${fyLabel(input.fy)}`;
-  summary.getCell(3, 1).value = `Made ${new Date().toLocaleString("en-IN")}${input.by ? ` by ${input.by}` : ""}. Every figure is a formula linked to the sheets after this one.`;
+  summary.getCell(3, 1).value = `Made ${new Date().toLocaleString("en-IN")}${input.by ? ` by ${input.by}` : ""}. Every figure is a formula linked to the sheets after this one. ${TONE_NOTE}`;
   summary.getCell(3, 1).font = { italic: true, color: { argb: "FF666666" } };
   r = 5;
   for (const s of input.sections) {
@@ -283,7 +302,10 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
         summary.getRow(r).font = { bold: true };
         for (let c = 1; c <= 6; c++) summary.getCell(r, c).fill = GREY;
       }
-      if (l.difference) for (let c = 2; c <= 6; c++) summary.getCell(r, c).font = { bold: !!l.strong, color: { argb: "FFB91C1C" } };
+      if (l.difference) {
+        for (let c = 2; c <= 6; c++) summary.getCell(r, c).numFmt = PLAIN;
+        colourDifferences(summary, `B${r}:F${r}`, l.key);
+      }
       lineRow.set(l.key, r);
       r++;
     }
@@ -306,7 +328,7 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
   // ── Bill-wise ──
   // A sheet of documents with a total row (SUBTOTAL: respects filters) and,
   // per amount column, its letter and the rows, for linking
-  const billSheet = (name: string, title: string, heads: string[], amountFrom: number, rows: (string | number | null)[][]) => {
+  const billSheet = (name: string, title: string, heads: string[], amountFrom: number, rows: (string | number | null)[][], tone?: string) => {
     const ws = add(name);
     ws.getCell(1, 1).value = title;
     ws.getCell(1, 1).font = { bold: true };
@@ -320,14 +342,16 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
         if (v === null || v === "") return;
         const c = ws.getCell(first + i, j + 1);
         c.value = v;
-        if (typeof v === "number" && j + 1 >= amountFrom) c.numFmt = AMOUNT;
+        if (typeof v === "number" && j + 1 >= amountFrom) c.numFmt = tone ? PLAIN : AMOUNT;
       })
     );
     for (let j = amountFrom; j < amountFrom + 5 && rows.length; j++) {
       const L = colLetter(j);
       const sum = rows.reduce((a, x) => a + (typeof x[j - 1] === "number" ? (x[j - 1] as number) : 0), 0);
       amountCell(ws, 2, j, { formula: `SUBTOTAL(9,${L}${first}:${L}${last})`, result: Math.round(sum * 100) / 100 });
+      if (tone) ws.getCell(2, j).numFmt = PLAIN;
     }
+    if (tone && rows.length) for (const at of [`2:${colLetter(amountFrom + 4)}2`, `${first}:${colLetter(amountFrom + 4)}${last}`]) colourDifferences(ws, `${colLetter(amountFrom)}${at}`, tone);
     heads.forEach((h, j) => (ws.getColumn(j + 1).width = j + 1 >= amountFrom && j + 1 < amountFrom + 5 ? 15 : Math.min(40, Math.max(10, h.length + 2))));
     ws.views = [{ state: "frozen", ySplit: 3 }];
     if (rows.length) ws.autoFilter = { from: { row: 3, column: 1 }, to: { row: last, column: heads.length } };
@@ -500,8 +524,8 @@ export function buildLinkedWorkbook(book: Book, input: LinkedExcelInput) {
       return [l.side === "books" ? "Only in the books" : l.side === "returns" ? "Only in the return" : "In both, amounts differ", l.gstin, l.name, l.no, day(l.date), l.why, n.reason ?? "", n.note ?? "", n.done ? "Done" : "Open", h.taxable, h.igst, h.cgst, h.sgst, h.cess];
     });
   const MATCH_HEADS = ["Where", "GSTIN", "Party", "Number", "Date", "Difference", "Reason", "Note", "Status", "Taxable (books – return)", "IGST", "CGST", "SGST", "Cess"];
-  if (input.match?.sales.length) billSheet("Books vs GSTR-1 bill-wise", "Sales in the books against GSTR-1, bill by bill: the differences, with the reason and note written for each", MATCH_HEADS, 10, matchRows(input.match.sales));
-  if (input.match?.purchases.length) billSheet("Books vs GSTR-2B bill-wise", "ITC in the books against GSTR-2B, bill by bill: the differences, with the reason and note written for each", MATCH_HEADS, 10, matchRows(input.match.purchases));
+  if (input.match?.sales.length) billSheet("Books vs GSTR-1 bill-wise", "Sales in the books against GSTR-1, bill by bill: the differences, with the reason and note written for each", MATCH_HEADS, 10, matchRows(input.match.sales), "match_sales");
+  if (input.match?.purchases.length) billSheet("Books vs GSTR-2B bill-wise", "ITC in the books against GSTR-2B, bill by bill: the differences, with the reason and note written for each", MATCH_HEADS, 10, matchRows(input.match.purchases), "match_purchases");
 
   // ── The working's other sheets ──
   for (const sheet of input.extra ?? []) input.addPlain?.(book, sheet, taken);

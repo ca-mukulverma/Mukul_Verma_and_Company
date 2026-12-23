@@ -151,7 +151,7 @@ export function WhyDialog({ why, where, onClose, edit, periodName }: { why: Why 
                             <span className="absolute left-2 font-normal text-muted-foreground">{s.sign === null ? "=" : i === 0 && s.sign === 1 ? "" : s.sign === 1 ? "Add" : "Less"}</span>
                             {s.label}
                           </td>
-                          <HeadsTd h={s.h} taxable={why.taxable} cess diff={answer && why.title.includes("–")} />
+                          <HeadsTd h={s.h} taxable={why.taxable} cess diff={answer && why.diff ? why.diff : undefined} />
                         </tr>
                         {s.parts?.map((p, j) => (
                           <tr key={j} className="border-b text-xs text-muted-foreground">
