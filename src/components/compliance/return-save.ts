@@ -87,12 +87,15 @@ export function matchParty(d: Detected, party: ClientRef[]): Pick<Row, "client" 
     const gstin = d.gstin.toUpperCase();
     const found = party.find((c) => c.gstin?.toUpperCase() === gstin);
     if (found) return { client: found, idCheck: "match", idNote: several ? `GSTIN of ${found.state ?? found.gstin}` : "GSTIN matches", newGstin: null };
-    if (!party.some((c) => c.gstin)) return { ...none, idNote: `GSTIN ${gstin}; the client has no GSTIN saved` };
+    if (!party.some((c) => c.gstin)) return { ...none, client: null, error: `Rejected: it is of GSTIN ${gstin}, and this client has no GSTIN saved to check it against. Save the client's GSTIN first` };
     const pan = main.pan ?? panOfGstin(main.gstin);
     if (pan && panOfGstin(gstin) === pan) {
       return { client: null, idCheck: "none", idNote: null, newGstin: gstin, error: `GSTIN ${gstin} (${gstState(gstin)}) is this party's, but not added yet` };
     }
-    return { client: null, idCheck: "mismatch", idNote: null, newGstin: null, error: `GSTIN ${gstin} is not this party's (${party.map((c) => c.gstin).filter(Boolean).join(", ")})` };
+    return { client: null, idCheck: "mismatch", idNote: null, newGstin: null, error: `Rejected: it is of GSTIN ${gstin}, not this party's (${party.map((c) => c.gstin).filter(Boolean).join(", ")})` };
+  }
+  if (d.found && /^GSTR/.test(d.found)) {
+    return { client: null, idCheck: "mismatch", idNote: null, newGstin: null, error: "Rejected: no GSTIN found in it (a scan, password-protected or damaged?), so it can't be checked. Upload the file as downloaded from the GST portal" };
   }
   if (d.tan) {
     const tan = d.tan.toUpperCase();
@@ -333,7 +336,7 @@ export async function saveFilesHeadless(files: File[], party: ClientRef[], workT
       results.get(r.id) ?? {
         name: r.file.name,
         ok: false,
-        message: `Not saved: ${whyHeld(r)}. Upload it from the client's page (Compliance → Clients → Upload documents)`,
+        message: r.error?.startsWith("Rejected") ? r.error : `Not saved: ${whyHeld(r)}. Upload it from the client's page (Compliance → Clients → Upload documents)`,
       }
   );
 }

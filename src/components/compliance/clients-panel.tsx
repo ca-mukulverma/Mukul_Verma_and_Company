@@ -1,5 +1,6 @@
 "use client";
 
+import { uploadEach } from "./file-gstins";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { toast } from "sonner";
@@ -1168,9 +1169,16 @@ function Documents({ data, onChanged }: { data: ClientDetail; onChanged: () => v
     if (!files?.length) return;
     setUploading(true);
     try {
-      for (const file of Array.from(files)) await uploadComplianceFile(file, { clientId: data.client.id, itemId: null, kind: "OTHER" });
-      toast.success("Added");
-      onChanged();
+      const { added, problems } = await uploadEach(
+        Array.from(files),
+        (file) => uploadComplianceFile(file, { clientId: data.client.id, itemId: null, kind: "OTHER" }),
+        (error) => (error instanceof Error && !axios.isAxiosError(error) ? error.message : apiError(error))
+      );
+      if (problems.length) toast.error(`Not uploaded: ${problems.join("; ")}`, { duration: 15_000 });
+      if (added) {
+        toast.success("Added");
+        onChanged();
+      }
     } catch (error) {
       toast.error(error instanceof Error && !axios.isAxiosError(error) ? error.message : apiError(error));
     } finally {

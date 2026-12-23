@@ -33,6 +33,9 @@ export async function uploadGstr9File(
     if (!gst && !want) throw new Error(`${file.name}: not a GST return the app can read (GSTR-1, 1A, 3B PDF or 2B JSON)`);
   }
   const kind = want?.kind ?? kindOfRead(gst!);
+  // Which GSTINs it shows: the server refuses another party's file
+  const { fileGstins } = await import("@/components/compliance/file-gstins");
+  const gstins = kind === "TALLY_BOOKS" ? null : await fileGstins(file, gst);
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
   const contentType = CONTENT_TYPES[extension] ?? file.type;
   const original = await file.arrayBuffer();
@@ -41,7 +44,7 @@ export async function uploadGstr9File(
 
   const send = async (gzipped: boolean) => {
     const body = gzipped ? await gzip(original) : original;
-    const meta = { kind, month: gst?.month ?? want?.month ?? null, fileName: file.name.slice(-150), contentType, size: body.byteLength, sha256, gzipped, gst };
+    const meta = { kind, month: gst?.month ?? want?.month ?? null, fileName: file.name.slice(-150), contentType, size: body.byteLength, sha256, gzipped, gst, gstins };
     const { data: link } = await axios.post(`/api/gstr9/jobs/${jobId}/upload-url`, meta);
     if (!link.alreadyStored) {
       const response = await fetch(link.url, { method: "PUT", body, headers: { "Content-Type": contentType, ...(gzipped && { "Content-Encoding": "gzip" }) } });

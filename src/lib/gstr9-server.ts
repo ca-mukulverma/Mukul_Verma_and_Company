@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { ALLOWED_TYPES, gstReadSchema, MAX_DOCUMENT_BYTES } from "@/lib/compliance-schemas";
+import { fileGstinsSchema, ALLOWED_TYPES, gstReadSchema, MAX_DOCUMENT_BYTES } from "@/lib/compliance-schemas";
+import { gstinProblem } from "@/lib/gstin-check";
 import { prisma } from "@/lib/prisma";
 import { partyName } from "@/lib/compliance";
 import { todayIST, utcDate } from "@/lib/compliance-periods";
@@ -87,12 +88,13 @@ async function clientDocs(clientId: string, fy: number): Promise<DocRead[]> {
   return docs.map((d) => ({ id: d.id, fileName: d.fileName, createdAt: d.createdAt.toISOString(), read: d.gst as unknown as GstRead }));
 }
 
+// Only the returns of the job's own GSTIN
 async function jobDocs(jobId: string): Promise<DocRead[]> {
   const files = await prisma.gstr9File.findMany({
     where: { jobId, gst: { not: Prisma.DbNull } },
-    select: { id: true, fileName: true, createdAt: true, gst: true },
+    select: { id: true, fileName: true, createdAt: true, gst: true, job: { select: { gstin: true } } },
   });
-  return files.map((d) => ({ id: d.id, fileName: d.fileName, createdAt: d.createdAt.toISOString(), read: d.gst as unknown as GstRead }));
+  return files.filter((d) => (d.gst as unknown as GstRead).gstin === d.job.gstin).map((d) => ({ id: d.id, fileName: d.fileName, createdAt: d.createdAt.toISOString(), read: d.gst as unknown as GstRead }));
 }
 
 export interface JobReturns {
@@ -126,6 +128,8 @@ export async function jobReturns(job: { id: string; clientId: string | null; fin
 export interface ReturnFileRow {
   id: string;
   fileName: string;
+  // The GSTIN read from it: a client's file is renamed when it is saved
+  gstin: string | null;
   read: boolean;
   // Not read, or read before everything now read was
   needs: boolean;
@@ -160,7 +164,7 @@ export async function returnFiles(job: { id: string; clientId: string | null; fi
         select: { id: true, fileName: true, gst: true },
         orderBy: { createdAt: "asc" },
       });
-  return rows.map((d) => ({ id: d.id, fileName: d.fileName, read: !!d.gst, needs: needsRead(d.gst) }));
+  return rows.map((d) => ({ id: d.id, fileName: d.fileName, gstin: (d.gst as unknown as GstRead | null)?.gstin ?? null, read: !!d.gst, needs: needsRead(d.gst) }));
 }
 
 // ── One job, everything the working page shows ──
@@ -361,6 +365,7 @@ export const gstr9FileSchema = z
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
     gzipped: z.boolean(),
     gst: gstReadSchema.optional().nullable(),
+    gstins: fileGstinsSchema.optional().nullable(),
   })
   .refine((f) => !isMonthlyKind(f.kind) || !!f.month || !!f.gst, "Choose the month of the return")
   .refine((f) => f.kind === "TALLY_BOOKS" || f.size <= MAX_DOCUMENT_BYTES, "The file is larger than 15 MB");
@@ -373,7 +378,12 @@ export async function gstr9FileProblem(
   if (job.clientId && isMonthlyKind(f.kind)) {
     return "A client's monthly returns are kept in Compliance (Upload documents or the GST download): they show here from there";
   }
-  if (f.gst && f.gst.gstin !== job.gstin) return `This file is of ${f.gst.gstin}, not ${job.gstin}`;
+  // Its GSTIN against the job's (the books from Tally carry none: their
+  // company is chosen by staff)
+  if (f.kind !== "TALLY_BOOKS") {
+    const problem = gstinProblem(f.gst ? [{ name: f.fileName, owner: f.gst.gstin, gstins: [f.gst.gstin], list: false }] : f.gstins, job.gstin, f.kind !== "OTHER");
+    if (problem) return problem;
+  }
   const month = f.gst?.month ?? f.month;
   if (month && isMonthlyKind(f.kind) && !allMonths(job.financialYear).includes(month)) return `${month} is outside FY ${fyLabel(job.financialYear)} and its specified period`;
   return null;

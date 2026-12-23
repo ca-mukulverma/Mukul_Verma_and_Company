@@ -193,7 +193,7 @@ function JobPage() {
         // HSN reader changed with it), and one read before the 1A zip's
         // amended documents were counted
         const oldOneA = Object.values(fresh.detail?.gstr1.oneAImsParts ?? {}).some((x) => !x.amend);
-        const stale = !fresh.detail || !fresh.detail.gstr1.hsnMonths || oldOneA || (!!fresh.jsons.latestAt && fresh.jsons.latestAt > fresh.detail.builtAt);
+        const stale = !fresh.detail || !fresh.detail.gstr1.hsnMonths || oldOneA || !fresh.detail.gstinChecked || (!!fresh.jsons.latestAt && fresh.jsons.latestAt > fresh.detail.builtAt);
         if (fresh.jsons.count && (all || (stale && !tried.current.has(jsonKey)))) {
           tried.current.add(jsonKey);
           setReadingText("Reading the GSTR-1 / 2B JSONs invoice by invoice…");
@@ -216,12 +216,16 @@ function JobPage() {
           { which: "8a" as const, f: pick(of("TABLE_8A"), st.table8a) },
         ].filter((t): t is { which: "system" | "prev" | "8a"; f: NonNullable<typeof t.f> } => !!t.f && (all || !tried.current.has(t.f.id)));
         const fy = fyLabel(job.financialYear);
-        // Another GSTIN or year: asked when reading everything, else left
+        // Another year: asked when reading everything, else left
         const use = (fileName: string, gstin: string | null | undefined, year?: string | null) => {
-          const other = (gstin && gstin !== job.gstin) || (year && year !== fy);
-          if (!other) return true;
-          const what = `${fileName} is for ${gstin || job.gstin}${year ? `, FY ${year}` : ""}`;
-          if (all) return confirm(`${what}, not ${job.gstin} FY ${fy}. Use it anyway?`);
+          // Another party's file is never used; another year's only if staff say so
+          if (gstin !== job.gstin) {
+            problems.push(gstin ? `${fileName} is of GSTIN ${gstin}, not ${job.gstin}: not used. Remove it` : `${fileName}: no GSTIN found in it, so it can't be checked against ${job.gstin}: not used`);
+            return false;
+          }
+          if (!year || year === fy) return true;
+          const what = `${fileName} is for FY ${year}`;
+          if (all) return confirm(`${what}, not FY ${fy}. Use it anyway?`);
           problems.push(`${what}: not used`);
           return false;
         };

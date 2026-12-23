@@ -62,6 +62,9 @@ export async function uploadComplianceFile(
     const { readGstFile } = await import("./gst-file");
     target = { ...target, gst: await readGstFile(file) };
   }
+  // Which GSTINs it shows: the server refuses another party's file
+  const { fileGstins } = await import("./file-gstins");
+  const gstins = await fileGstins(file, target.gst);
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
   const contentType = CONTENT_TYPES[extension] ?? file.type;
   const original = await file.arrayBuffer();
@@ -72,6 +75,7 @@ export async function uploadComplianceFile(
     const body = gzipped ? await gzip(original) : original;
     const meta = {
       ...target,
+      gstins,
       fileName: file.name.slice(-150),
       contentType,
       size: body.byteLength,

@@ -217,7 +217,10 @@ browser for what it is (`src/components/gstr9/identify.ts`): a month's return
 month; the portal's GSTR-9 PDFs (system-computed; filed GSTR-9 / 9C, this
 year's or last year's by its financial year); the Table 8A Excel. A file of
 another GSTIN, or a month outside the year and April – October next year, is
-refused with the reason. A regular client's monthly returns go to its
+refused with the reason. **Every file is checked for its GSTIN** by the server
+too, whichever button it came by (`src/lib/gstin-check.ts`; see
+[COMPLIANCE.md](COMPLIANCE.md)); a JSON of another GSTIN saved before this is
+left out of the working, and named on the Rate-wise tab. A regular client's monthly returns go to its
 Compliance documents (by GSTIN and period, as the GST download saves them);
 everything else, and an outside party's returns, to the job. A GSTR-1 / 1A
 JSON in parts keeps every part. Files it doesn't recognise go under the slots
@@ -283,9 +286,10 @@ read is read by itself in its place.
 All three are **read by themselves**: on opening the GSTR-9, and when one is
 saved (by the queue or uploaded, ZIP or Excel for 8A), each file not read yet
 or saved after the last read is read in the browser and the working is saved
-(unless there is unsaved typing: then it is only marked to save). A file for
-another GSTIN or financial year is not used by itself (a warning says so);
-**Read everything again** reads it and asks before using it.
+(unless there is unsaved typing: then it is only marked to save). A file of
+another GSTIN, or with none in it, is **never used** (a warning says so). One
+of another financial year is not used by itself; **Read everything again**
+reads it and asks before using it.
 
 The portal steps for these three are **not taught yet**: until the admin has
 recorded them on the real portal (Chrome Recorder after login + a sanitised

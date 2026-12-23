@@ -1,5 +1,6 @@
 "use client";
 
+import { uploadEach } from "@/components/compliance/file-gstins";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { toast } from "sonner";
@@ -72,15 +73,13 @@ export function ClientDocumentsTab({ clientId }: { clientId: string }) {
     if (!files.length) return toast.error("Choose the file to upload");
     setUploading(true);
     try {
-      for (const file of files) {
-        await uploadComplianceFile(file, {
-          clientId,
-          kind: "OTHER",
-          docType,
-          financialYear: type?.yearly ? financialYear : null,
-        });
-      }
-      toast.success(files.length > 1 ? `${files.length} files uploaded` : "File uploaded");
+      const { added, problems } = await uploadEach(
+        files,
+        (file) => uploadComplianceFile(file, { clientId, kind: "OTHER", docType, financialYear: type?.yearly ? financialYear : null }),
+        (e) => errorOf(e, "The file could not be uploaded")
+      );
+      if (problems.length) toast.error(`Not uploaded: ${problems.join("; ")}`, { duration: 15_000 });
+      if (added) toast.success(added > 1 ? `${added} files uploaded` : "File uploaded");
       setFiles([]);
       setInputKey((k) => k + 1);
       await load();
