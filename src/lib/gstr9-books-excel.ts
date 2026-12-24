@@ -32,7 +32,7 @@ const add = (a: Heads, b: Heads): Heads => {
 const ZERO: Heads = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
 
 // Every bill as workOutBooks counted it in its month
-export function bookBills(result: BooksResult): BookBill[] {
+export function bookBills(result: Pick<BooksResult, "vouchers">): BookBill[] {
   const out: BookBill[] = [];
   for (const v of [...result.vouchers].sort((a, b) => a.d.localeCompare(b.d) || a.no.localeCompare(b.no, undefined, { numeric: true }))) {
     const at = { m: v.m, v };
@@ -52,7 +52,7 @@ export function bookBills(result: BooksResult): BookBill[] {
 }
 
 export const LINE_NAMES: Record<BookLine, string> = { sales: "Sales", notes: "Credit / debit note", exempt: "Exempt, nil, non-GST", itc: "ITC", rcmOut: "RCM liability", rcmIn: "ITC on RCM" };
-const ITC_TYPE: Record<string, string> = { ip: "Inputs", is: "Input services", cg: "Capital goods", blocked: "Blocked 17(5)" };
+export const ITC_TYPE: Record<string, string> = { ip: "Inputs", is: "Input services", cg: "Capital goods", blocked: "Blocked 17(5)" };
 const TREATED: Record<ClassifiedVoucher["kind"], string> = {
   sales: "Sales",
   note: "Credit / debit note",

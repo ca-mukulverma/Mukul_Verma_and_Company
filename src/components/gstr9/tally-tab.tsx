@@ -11,13 +11,14 @@ import { downloadTallyExtension, extensionCanReadBooks, tallyExtensionVersion, B
 import { addHeads, ZERO, type Heads } from "@/lib/gst-read/types";
 import { monthLabel } from "@/lib/gst-read/working";
 import { rateLabel, sortRateKeys } from "@/lib/gstr9-rates";
-import { itc6bSplit, ROLE_LABELS, workOutBooks, type BooksResult, type BooksSource, type ClassifiedVoucher, type JobBooks, type Mapping, type Suggestion, type TallyBooksFile, type VoucherFilter } from "@/lib/gstr9-books";
+import { itc6bSplit, ROLE_LABELS, workOutBooks, type BooksResult, type BooksSource, type JobBooks, type Mapping, type Suggestion, type TallyBooksFile, type VoucherFilter } from "@/lib/gstr9-books";
 import { sumBooks, type BookMonth, type Itc6bBill, type Values, type VoucherReview, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import { addRateTables } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
 import { AmountInput, HeadsTd, HeadsTh, money } from "./cells";
 import { MappingPanel } from "./tally-mapping";
 import { MatchPanel } from "./tally-match";
+import { KIND_LABELS, VoucherList } from "./tally-vouchers";
 import { loadBooksFile, loadDetailDocs, readFromTally, readTallyXmlFiles, saveBooksFile, tallyCompanies } from "./tally-pull";
 
 // Books from Tally (docs/GSTR9.md §7.5): each Tally company of the GSTIN read
@@ -27,7 +28,6 @@ import { loadBooksFile, loadDetailDocs, readFromTally, readTallyXmlFiles, saveBo
 // returns, and then put into the Books tab.
 
 const day = (d: string) => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
-const KIND_LABELS: Record<ClassifiedVoucher["kind"], string> = { sales: "Sale", note: "Note", purchase: "ITC", rcm: "RCM", transfer: "Transfer", setoff: "Set-off / tax paid", left: "Left out by staff", other: "Other" };
 
 interface Job {
   id: string;
@@ -530,7 +530,11 @@ function Summary({
   onChange: (next: WorkingState) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
-  const [voucher, setVoucher] = useState<string | null>(null);
+  // The vouchers of the period opened ("year": of every period)
+  const opened = useMemo(() => {
+    const months = new Set(periods.filter((p) => open === "year" || p.key === open).flatMap((p) => p.months));
+    return result.vouchers.filter((v) => months.has(v.m) && v.kind !== "transfer").sort((a, b) => a.d.localeCompare(b.d) || a.no.localeCompare(b.no, undefined, { numeric: true }));
+  }, [result, periods, open]);
   const flagged = result.vouchers.filter((v) => v.flags.length);
   const ofPeriod = (p: WorkPeriod) => sumBooks(p.months.map((m) => result.months[m]));
   const yearBook = sumBooks(periods.map(ofPeriod));
@@ -552,7 +556,7 @@ function Summary({
           <div className="text-sm font-semibold">The books worked out</div>
           <div className="text-xs text-muted-foreground">
             Every voucher that touches a GST ledger is taken, whatever its type (journals too). {result.vouchers.length} vouchers for GST · left out: {result.leftOut.otherGstin} of other GSTINs / types, {result.leftOut.outsideYear} outside the year,{" "}
-            {result.leftOut.transfers} branch transfers, {result.leftOut.setoffs} GST set-off / tax payment entries, {result.leftOut.byStaff} left out by staff. Click a period for its vouchers.
+            {result.leftOut.transfers} branch transfers, {result.leftOut.setoffs} GST set-off / tax payment entries, {result.leftOut.byStaff} left out by staff. Click a period, or the year, for its bills: sales and purchases apart, with a search.
           </div>
         </div>
         {!readOnly && (
@@ -618,7 +622,6 @@ function Summary({
           <tbody>
             {periods.map((p) => {
               const b = ofPeriod(p);
-              const list = open === p.key ? result.vouchers.filter((v) => p.months.includes(v.m) && v.kind !== "transfer") : [];
               return (
                 <Fragment key={p.key}>
                   <tr className="cursor-pointer border-b hover:bg-muted/40" onClick={() => setOpen(open === p.key ? null : p.key)}>
@@ -634,20 +637,30 @@ function Summary({
                   {open === p.key && (
                     <tr>
                       <td colSpan={width} className="bg-muted/20 p-2">
-                        <VoucherList list={list} sources={sources} voucher={voucher} setVoucher={setVoucher} />
+                        <VoucherList list={opened} sources={sources} />
                       </td>
                     </tr>
                   )}
                 </Fragment>
               );
             })}
-            <tr className="font-semibold">
-              <td className="px-2 py-1">Year</td>
+            <tr className="cursor-pointer font-semibold hover:bg-muted/40" title="Every bill of the year, to search" onClick={() => setOpen(open === "year" ? null : "year")}>
+              <td className="flex items-center gap-1 px-2 py-1">
+                {open === "year" ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                Year
+              </td>
               {groups.map((g) => (
                 <HeadsTd key={g.label} h={g.pick(yearBook) ?? null} taxable={g.taxable} />
               ))}
               <td className="px-2 py-1 text-right tabular-nums">{money(yearBook?.exempt ?? 0)}</td>
             </tr>
+            {open === "year" && (
+              <tr>
+                <td colSpan={width} className="bg-muted/20 p-2">
+                  <VoucherList list={opened} sources={sources} />
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -720,92 +733,6 @@ function Summary({
           )}
         </div>
       </div>
-    </div>
-  );
-}
-
-function VoucherList({
-  list,
-  sources,
-  voucher,
-  setVoucher,
-}: {
-  list: ClassifiedVoucher[];
-  sources: { s: BooksSource; file: TallyBooksFile }[];
-  voucher: string | null;
-  setVoucher: (k: string | null) => void;
-}) {
-  if (!list.length) return <p className="text-xs text-muted-foreground">No GST vouchers this month.</p>;
-  return (
-    <div className="max-h-[28rem] overflow-auto">
-      <table className="w-full text-xs">
-        <thead className="sticky top-0 bg-background">
-          <tr className="border-b text-muted-foreground">
-            {["Date", "Type", "No.", "Party", "GSTIN", "Is", "Taxable", "IGST", "CGST", "SGST", "Flags"].map((h) => (
-              <th key={h} className="px-2 py-0.5 text-left font-medium">
-                {h}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {list.slice(0, 2000).map((v) => {
-            const key = `${v.src}-${v.idx}`;
-            const heads: Heads | null = v.rates ? addHeads(...Object.values(v.rates)) : (v.itc ?? v.rcm ?? null);
-            const raw = sources[v.src]?.file.vouchers[v.idx];
-            const map = sources[v.src]?.s.mapping?.ledgers ?? {};
-            const roleOf = (name: string) => {
-              const hit = Object.entries(map).find(([k]) => k.toLowerCase() === name.toLowerCase());
-              return hit ? `${hit[1].role}${hit[1].rate ? ` ${hit[1].rate}%` : ""}` : "not mapped";
-            };
-            return (
-              <Fragment key={key}>
-                <tr className={cn("cursor-pointer border-b hover:bg-muted/40", v.flags.length && "bg-red-50 dark:bg-red-950/30")} onClick={() => setVoucher(voucher === key ? null : key)}>
-                  <td className="whitespace-nowrap px-2 py-0.5">{day(v.d)}</td>
-                  <td className="px-2 py-0.5">{v.vt}</td>
-                  <td className="px-2 py-0.5">
-                    {v.no}
-                    {v.ref ? ` (${v.ref})` : ""}
-                  </td>
-                  <td className="max-w-[14rem] truncate px-2 py-0.5">{v.party}</td>
-                  <td className="px-2 py-0.5 font-mono">{v.gstin}</td>
-                  <td className="px-2 py-0.5">
-                    {v.journal && <span className="mr-1 rounded bg-sky-100 px-1 text-[10px] text-sky-800 dark:bg-sky-950 dark:text-sky-300">journal</span>}
-                    {v.decided?.fix && <span className="mr-1 rounded bg-emerald-100 px-1 text-[10px] text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">corrected</span>}
-                    {KIND_LABELS[v.kind]}
-                    {v.reversal ? " · ITC reversed" : ""}
-                    {v.rcm ? ` · RCM liability${v.rcmIn ? `, ITC on RCM ${money(v.rcmIn.igst + v.rcmIn.cgst + v.rcmIn.sgst + v.rcmIn.cess)}` : ""}` : ""}
-                    {v.rates ? ` · ${Object.keys(v.rates).map(rateLabel).join(", ")}` : v.itcType ? ` · ${v.itcType}` : ""}
-                  </td>
-                  <HeadsTd h={heads ? { ...heads, taxable: v.rates || (!v.itc && v.rcm) ? heads.taxable : 0 } : null} />
-                  <td className="px-2 py-0.5 text-red-700 dark:text-red-400">{v.flags.join("; ")}</td>
-                </tr>
-                {voucher === key && raw && (
-                  <tr>
-                    <td colSpan={11} className="bg-background px-6 py-1">
-                      {raw.nar && <div className="mb-1 italic text-muted-foreground">{raw.nar}</div>}
-                      <table className="text-xs">
-                        <tbody>
-                          {raw.l.map(([name, amt], i) => (
-                            <tr key={i}>
-                              <td className="pr-4">{name}</td>
-                              <td className="pr-4 text-muted-foreground">{roleOf(name)}</td>
-                              <td className="pr-2 text-right tabular-nums">{amt < 0 ? money(-amt) : ""}</td>
-                              <td className="text-right tabular-nums">{amt > 0 ? money(amt) : ""}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                      {raw.i?.length ? <div className="mt-1 text-muted-foreground">Items: {raw.i.map(([n, a, q]) => `${n} × ${q} = ${money(Math.abs(a))}`).join("; ")}</div> : null}
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
-            );
-          })}
-        </tbody>
-      </table>
-      {list.length > 2000 && <p className="px-2 py-1 text-xs text-muted-foreground">The first 2,000 of {list.length} are shown.</p>}
     </div>
   );
 }
