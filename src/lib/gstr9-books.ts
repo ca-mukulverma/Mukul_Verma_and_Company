@@ -332,6 +332,30 @@ export function sideRole(role: Role, side: VoucherSide): Role {
   return `${side === "purchase" ? "in" : "out"}_${m[1]}` as Role;
 }
 
+// A purchase return entered in the sales ledgers: a debit (or credit) note
+// that debits a supplier under Sundry Creditors, with sales and output tax
+// ledgers credited. Goods going back to a supplier reduce ITC; taken as the
+// ledgers say it would be a debit note to a customer, and cut the month's
+// credit notes (they can go negative). A note that credits the supplier (a
+// supplier who also buys, returning goods) is a sales return as usual.
+export function supplierReturn(lines: [string, number][], base: string, map: Map<string, LedgerMap>, parties: Map<string, "sales" | "purchase">, party?: string): boolean {
+  if (base !== "Debit Note" && base !== "Credit Note") return false;
+  const own = party ? parties.get(party.toLowerCase()) : undefined;
+  const found = new Set(own ? [own] : lines.map(([name]) => parties.get(name.toLowerCase())).filter(Boolean));
+  if (found.size !== 1 || !found.has("purchase")) return false;
+  let sales = 0;
+  let tax = 0;
+  for (const [name, amt] of lines) {
+    const r = map.get(name.toLowerCase())?.role;
+    if (r?.startsWith("sales")) sales += amt;
+    else if (r && /^(out|gst)_/.test(r)) tax += amt;
+  }
+  return sales >= 0.01 && tax >= 0.01;
+}
+
+// The role of a line in such a voucher: the purchase side of its ledger
+const returnRole = (r: Role): Role => (r.startsWith("sales") ? "purchase_goods" : (r.replace(/^(out|gst)_/, "in_") as Role));
+
 export interface LedgerSides {
   ledger: string;
   role?: Role;
@@ -601,6 +625,9 @@ export interface ClassifiedVoucher {
   key: string;
   // A journal or other non-invoice voucher that touches GST ledgers
   journal?: boolean;
+  // A purchase return entered in the sales ledgers (supplierReturn): shown to
+  // staff, also after they decide on it
+  viaSales?: boolean;
   // What staff decided, if anything
   decided?: VoucherReview;
 }
@@ -792,6 +819,11 @@ export function workOutBooks(
       // A tax ledger kept for both sides is output tax or ITC by the side
       // the voucher is on
       const side = voucherSide(v.l, base, map, parties, v.party);
+      // A purchase return entered in the sales ledgers reduces ITC, unless
+      // staff take it as the ledgers say
+      const viaSales = supplierReturn(v.l, base, map, parties, v.party);
+      const asReturn = viaSales && !decided?.treat;
+      if (asReturn) flags.push("Purchase return entered in sales ledgers: taken off ITC, not as a sales debit note (correct the ledgers in Tally)");
       for (const [name, amt] of v.l) {
         const m = map.get(name.toLowerCase());
         if (!m) {
@@ -801,7 +833,7 @@ export function workOutBooks(
           unmapped.set(name.toLowerCase(), u);
           continue;
         }
-        const r = sideRole(m.role, side);
+        const r = asReturn ? returnRole(m.role) : sideRole(m.role, side);
         if (r !== "ignore" && !r.startsWith("out_") && !r.startsWith("in_") && !r.startsWith("rcm_")) businessLines++;
         if (r.startsWith("sales")) salesLines.push({ role: r, rate: m.rate, amt });
         else if (r.startsWith("out_")) {
@@ -828,7 +860,7 @@ export function workOutBooks(
       }
       const gstin = v.pg || (v.party ? ledgerGstin.get(v.party.toLowerCase()) : undefined);
       const journal = !INVOICE_BASES.has(base) && (anyGst || Math.abs(totalTax(tax)) >= 0.01);
-      const out: ClassifiedVoucher = { src, idx, d: v.d, m: v.d.slice(0, 7), vt: v.vt, base, no: v.no, ref: v.ref, party: v.party, gstin, kind: "other", flags, key, journal, decided };
+      const out: ClassifiedVoucher = { src, idx, d: v.d, m: v.d.slice(0, 7), vt: v.vt, base, no: v.no, ref: v.ref, party: v.party, gstin, kind: "other", flags, key, journal, ...(viaSales && { viaSales }), decided };
       if (transfer && decided?.treat !== "include") {
         leftOut.transfers++;
         out.kind = "transfer";

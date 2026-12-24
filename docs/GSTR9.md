@@ -515,6 +515,11 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    tax payment (GST ledgers only, against each other or bank) is left out.
    The *Review* panel lists the journals, the set-offs left out and the
    decisions; staff can take, leave or retake a voucher as a sale or a note.
+   **Purchase returns entered in sales ledgers**: a debit or credit note that
+   debits a supplier (under Sundry Creditors) and credits a sales ledger and
+   output tax is taken as a purchase return: ITC down, output tax and *Credit
+   less debit notes* untouched. It is flagged and listed in the *Review* panel,
+   where staff can take it as the ledgers say.
 7. **CGST / SGST / IGST corrections**: where the books charge CGST + SGST on
    an inter-state supply (place of supply from the party's GSTIN, else the
    voucher's state), IGST within the state, or unequal CGST and SGST, a

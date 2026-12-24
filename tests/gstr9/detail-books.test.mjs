@@ -348,6 +348,51 @@ test("one CGST / SGST ledger: sales returns, purchase returns and notes without 
   assert.equal(x.m.sales.cgst, 90);
 });
 
+test("a purchase return entered in the sales ledgers reduces ITC, not the credit notes", () => {
+  const ledgers = { "5 IGST Sale": { role: "sales", rate: 5 }, IGST: { role: "out_igst" }, "One IGST": { role: "gst_igst" }, Cust: { role: "ignore" }, Supp: { role: "ignore" } };
+  const cn = { id: "1", d: "2025-11-06", vt: "Credit Note", no: "CN1", party: "Cust", l: [["Cust", 2100], ["5 IGST Sale", -2000], ["IGST", -100]] };
+  const run = (vouchers, review) => {
+    const file = {
+      format: "mvc-tally-books", version: 1, company: "C", readAt: "", from: "", to: "",
+      groups: [{ name: "Sundry Debtors", parent: "" }, { name: "Sundry Creditors", parent: "" }],
+      ledgers: [{ name: "Cust", group: "Sundry Debtors" }, { name: "Supp", group: "Sundry Creditors" }],
+      voucherTypes: ["Sales", "Credit Note", "Debit Note"].map((n) => ({ name: n, base: n })),
+      stockItems: [], vouchers,
+    };
+    const r = B.workOutBooks([{ id: "s", file, mapping: { ledgers }, filter: { kind: "all" } }], { gstin: GSTIN, fy: 2025 }, review);
+    return { m: r.months["2025-11"], rt: r.rates["2025-11"], v: r.vouchers.find((x) => x.no === "DN1") };
+  };
+  const dn = (vt, party, tax = "IGST", l) => ({ id: "2", d: "2025-11-20", vt, no: "DN1", party, l: l ?? [[party ?? "Supp", -10500], ["5 IGST Sale", 10000], [tax, 500]] });
+  for (const v of [dn("Debit Note", "Supp"), dn("Credit Note", "Supp"), dn("Debit Note", undefined), dn("Debit Note", "Supp", "One IGST")]) {
+    const x = run([cn, v]);
+    assert.equal(x.m.notes.igst, 100, "only the credit note, not negative");
+    assert.equal(x.m.notes.taxable, 2000);
+    assert.equal(x.rt["5"].notes.taxable, 2000);
+    assert.equal(x.m.itc.igst, -500, "ITC reduced");
+    assert.equal(x.m.itcReversed, undefined);
+    assert.equal(x.v.kind, "purchase");
+    assert.equal(x.v.viaSales, true);
+    assert.equal(x.v.flags.length, 1);
+  }
+  // Staff take it as the ledgers say
+  for (const treat of ["include", "note"]) {
+    const x = run([cn, dn("Debit Note", "Supp")], { "s|2": { treat, by: "A", at: "" } });
+    assert.equal(x.m.notes.igst, -400);
+    assert.equal(x.m.itc, undefined);
+    assert.equal(x.v.viaSales, true, "stays in the review list");
+  }
+  // A debit note to a customer is still one
+  let x = run([cn, dn("Debit Note", "Cust")]);
+  assert.equal(x.m.notes.igst, -400);
+  assert.equal(x.v.viaSales, undefined);
+  // A supplier who also buys: a sale, and its return, stay sales
+  x = run([dn("Sales", "Supp")]);
+  assert.equal(x.m.sales.igst, 500);
+  x = run([dn("Credit Note", "Supp", "IGST", [["Supp", 10500], ["5 IGST Sale", -10000], ["IGST", -500]])]);
+  assert.equal(x.m.notes.igst, 500);
+  assert.equal(x.m.itc, undefined);
+});
+
 test("Claude's mapping file is read and checked", () => {
   const file = { format: "mvc-tally-books", version: 1, company: "C", readAt: "", from: "", to: "", groups: [], ledgers: [{ name: "Sales @18%", group: "Sales Accounts" }, { name: "Cash", group: "Cash-in-Hand" }], voucherTypes: [], stockItems: [], vouchers: [] };
   const req = B.claudeRequest(file, { name: "Client", gstin: GSTIN, fy: "2025-26" }, null);
