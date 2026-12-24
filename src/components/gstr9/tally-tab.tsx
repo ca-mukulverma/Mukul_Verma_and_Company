@@ -755,7 +755,7 @@ function ReviewPanel({
   readOnly: boolean;
   userName: string;
 }) {
-  const [show, setShow] = useState<"fix" | "journal" | "setoff" | "done">("fix");
+  const [show, setShow] = useState<"fix" | "returns" | "journal" | "setoff" | "done">("fix");
   const review = state.review ?? {};
   const decide = (key: string, d: Omit<VoucherReview, "by" | "at"> | null) => {
     const next = { ...review };
@@ -764,6 +764,7 @@ function ReviewPanel({
     onChange({ ...state, review: next });
   };
   const journals = result.vouchers.filter((v) => v.journal && v.kind !== "setoff" && v.kind !== "transfer");
+  const returns = result.vouchers.filter((v) => v.viaSales);
   const setoffs = result.vouchers.filter((v) => v.kind === "setoff" || v.kind === "left");
   const decided = result.vouchers.filter((v) => v.decided);
   const company = (v: { src: number }) => (sources.length > 1 ? `${sources[v.src]?.s.company} · ` : "");
@@ -777,22 +778,23 @@ function ReviewPanel({
   };
   const tabs: [typeof show, string, number][] = [
     ["fix", "CGST / SGST / IGST corrections to confirm", result.suggestions.length],
+    ["returns", "Purchase returns entered in sales ledgers", returns.length],
     ["journal", "GST entries passed through journals", journals.length],
     ["setoff", "Left out: set-off / tax payment", setoffs.length],
     ["done", "Decided by staff", decided.length],
   ];
-  if (!result.suggestions.length && !journals.length && !setoffs.length && !decided.length) return null;
+  if (!result.suggestions.length && !returns.length && !journals.length && !setoffs.length && !decided.length) return null;
   return (
     <div className="space-y-2 rounded-md border">
       <div className="border-b bg-muted/50 px-3 py-2">
         <div className="text-sm font-semibold">Entries to check before the books go in</div>
         <div className="text-xs text-muted-foreground">
-          A correction is used in the books only once staff accept it (the Tally entry itself is not changed: correct it in Tally too, or note it). Journals that touch GST ledgers are taken as their ledgers say; change any that is wrong.
+          A correction is used in the books only once staff accept it (the Tally entry itself is not changed: correct it in Tally too, or note it). Journals that touch GST ledgers are taken as their ledgers say; change any that is wrong. A debit note to a supplier entered in sales ledgers is taken as a purchase return (ITC reduced); choose &quot;Take as the ledgers say&quot; if it is a sale.
         </div>
       </div>
       <div className="flex flex-wrap gap-1 px-3 text-xs">
         {tabs.map(([k, label, n]) => (
-          <button key={k} onClick={() => setShow(k)} className={cn("rounded border px-2 py-1", show === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted", k === "fix" && n > 0 && show !== k && "border-amber-400 text-amber-800 dark:text-amber-300")}>
+          <button key={k} onClick={() => setShow(k)} className={cn("rounded border px-2 py-1", show === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted", (k === "fix" || k === "returns") && n > 0 && show !== k && "border-amber-400 text-amber-800 dark:text-amber-300")}>
             {label} ({n})
           </button>
         ))}
@@ -801,7 +803,7 @@ function ReviewPanel({
         {show === "fix" && (
           <SuggestionTable list={result.suggestions} company={company} readOnly={readOnly} onAccept={(sg, fix) => decide(sg.key, { ...(review[sg.key] ?? {}), fix, rejected: undefined })} onReject={(sg) => decide(sg.key, { ...(review[sg.key] ?? {}), rejected: true, fix: undefined })} acceptAll={acceptAll} />
         )}
-        {(show === "journal" || show === "setoff" || show === "done") && (
+        {(show === "returns" || show === "journal" || show === "setoff" || show === "done") && (
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-background">
               <tr className="border-b text-muted-foreground">
@@ -815,7 +817,7 @@ function ReviewPanel({
               </tr>
             </thead>
             <tbody>
-              {(show === "journal" ? journals : show === "setoff" ? setoffs : decided).slice(0, 1000).map((v) => {
+              {(show === "returns" ? returns : show === "journal" ? journals : show === "setoff" ? setoffs : decided).slice(0, 1000).map((v) => {
                 const raw = lineOf(v);
                 const heads: Heads | null = v.rates ? addHeads(...Object.values(v.rates)) : (v.itc ?? v.rcm ?? null);
                 const treat = v.decided?.treat ?? "";
