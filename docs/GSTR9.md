@@ -490,8 +490,11 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    ITC by type (6B; capital goods and input services of bills found in the
    year's GSTR-2B go to 6B, the balance is inputs), HSN from stock items where stock is kept; unmapped
    ledgers and vouchers to look at (tax matching no rate, tax with no sale,
-   ITC on blocked items). Each month opens to its vouchers, each voucher to
-   its ledger lines with their mapping. The rate per voucher comes from the
+   ITC on blocked items). Each month, and the year, opens to its bills with
+   **sales and purchases apart** (purchases: ITC and RCM; set-offs and entries
+   in no figure on a third list), totals by line, and a **search** (bill or
+   voucher number, party, GSTIN, amount, date, ledger, item, narration; every
+   word must match); each voucher opens to its ledger lines with their mapping. The rate per voucher comes from the
    sales ledger's rate, else from rate-wise tax ledgers, else from tax ÷ value.
 4. **Fill the Books tab with these** (asks before replacing typed books):
    the months and their rates; the Books tab says it was filled from Tally.
