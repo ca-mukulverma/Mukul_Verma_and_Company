@@ -16,6 +16,8 @@ const FINE: Record<string, 1 | -1> = {
   // ITC taken: less than the 2B / books is fine; reversed: more is fine
   itc3b_2b: -1,
   itc3b_books: -1,
+  itcFiled_2b: -1,
+  itcFiled_books: -1,
   rev_diff: 1,
   // RCM: more tax paid is fine, more ITC on it is not
   rcm_diff: 1,
@@ -28,7 +30,9 @@ const FINE: Record<string, 1 | -1> = {
   oDiff: 1,
   o9Diff: 1,
   iDiff: -1,
+  iDiffOwn: -1,
   i6bDiff: -1,
+  i6bFiled: -1,
   i8d: 1,
   rDiff: 1,
   r4gDiff: 1,
