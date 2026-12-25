@@ -122,3 +122,9 @@ test("Claude's answer is corrected on reading", () => {
   assert.equal(mapping.ledgers["RTS Q1"].role, "ignore");
   assert.match(warnings.join(), /SCHEME: Claude said Not for GST/);
 });
+
+test("long notes from Claude are kept, and cut only when very long", () => {
+  const read = (n) => B.readClaudeAnswer(JSON.stringify({ ledgers: base, notes: "x".repeat(n) }), fileOf([withGst]), "x").mapping.notes.length;
+  assert.equal(read(9000), 9000);
+  assert.equal(read(50000), B.MAX_MAPPING_NOTES);
+});
