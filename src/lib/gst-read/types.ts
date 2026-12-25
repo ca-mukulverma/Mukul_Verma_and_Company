@@ -75,6 +75,9 @@ export interface Gstr3bRead extends ReadBase {
     reversedOthers: Heads; // 4B(2)
     net: Heads; // 4C
     ineligible: Heads; // 4D(2)
+    // 4D(1): ITC reversed in 4B(2) earlier and taken back now, already in
+    // 4A. Left out: read before this was read; null: not found in the PDF
+    reclaimed?: Heads | null;
   };
   // Labels of tables that couldn't be read (the file is then flagged)
   unread: string[];

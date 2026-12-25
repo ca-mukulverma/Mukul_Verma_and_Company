@@ -66,7 +66,7 @@ Rows: GSTR 1 (B2B, B2C, amendments, credit notes, debit notes, tax free,
 exports, net sales), GSTR 1A (same), total net after GSTR 1A, GSTR 3B sales
 (3.1(a) + (b) + (c) + (e)) and the difference; RCM output (3.1(d)) and input
 (4A(2) + 4A(3)) and the difference; input other than RCM (4A(1) + 4A(4) +
-4A(5)), reversal (4B), net ITC, allowable ITC as per 2B and the difference;
+4A(5)), of which ITC reclaimed (4D(1), shown when there is any), reversal (4B), net ITC, allowable ITC as per 2B and the difference;
 ineligible ITC (4D(2) against 2B *ITC not available*) and ITC rejected in 2B.
 Columns: taxable value, IGST, CGST, SGST, cess (only when there is any), total
 tax and total value, for the year's **Total** and every month or quarter.
