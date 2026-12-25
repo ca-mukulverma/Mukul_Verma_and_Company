@@ -278,10 +278,10 @@ test("GSTR 9 summary: 6B of the year, linked Excel and summary PDF", async () =>
   const books = W.booksYear(state, months);
   const full = W.baseWorkingFull(values, year, books, state);
   const line = (k) => full.sections.flatMap((s) => s.lines).find((l) => l.key === k);
-  // 6B (48000) – reversed 7I (100) – 12 (300) + 13 (500)
+  // 6B (48000) – 12 (300) + 13 (500)
   assert.equal(line("i6b").h.cgst, 48000);
-  assert.equal(line("i6bAdj").h.cgst, 48100);
-  assert.equal(line("i6bDiff").h.cgst, 44100);
+  assert.equal(line("i6bAdj").h.cgst, 48200);
+  assert.equal(line("i6bDiff").h.cgst, 44200);
   // Last year's 10 taken off the turnover
   assert.equal(line("oPrev").h.taxable, 1000);
 

@@ -56,7 +56,7 @@ const REV_NET: Part[] = [
   ["itc_rev", "ITC reversed (4B)", 1],
   ["itc_recl", "ITC reclaimed, reversed earlier (4D(1))", -1],
 ];
-const RETURN_PARTS: Record<string, Part[]> = { g1: G1, itc3b: ITC3B, itcOwn3b: [...ITC3B, ["itc_recl", "ITC reversed earlier and reclaimed (4D(1))", -1]], revNet3b: REV_NET };
+const RETURN_PARTS: Record<string, Part[]> = { g1: G1, itc3b: ITC3B, revNet3b: REV_NET };
 
 // What each comparison's difference is made of: the first line less the
 // second, less earlier years' entries where the books are compared
@@ -66,15 +66,13 @@ const MADE: Record<string, { from: string; less: string; earlier?: boolean; taxO
   g3_books: { from: "g3", less: "books", earlier: true },
   itc3b_2b: { from: "itc3b", less: "itc2b" },
   itc3b_books: { from: "itc3b", less: "itcBooks" },
-  itcFiled_2b: { from: "itc3b", less: "itc2b" },
-  itcFiled_books: { from: "itc3b", less: "itcBooks" },
   rev_diff: { from: "rev3b", less: "revBooks" },
   rcm_diff: { from: "rcm3b", less: "rcmBooks" },
   rcmIn_diff: { from: "rcmIn3b", less: "rcmInBooks" },
   rcm_gap3b: { from: "rcm3b", less: "rcmIn3b", taxOnly: true },
   rcm_gapBooks: { from: "rcmBooks", less: "rcmInBooks", taxOnly: true },
 };
-export const canExplain = (key: string) => key in MADE || key === "g1" || key === "books" || key === "itc3b" || key === "itcOwn3b" || key === "revNet3b" || key === "g1_prev_late" || key === "g1_prev_amend";
+export const canExplain = (key: string) => key in MADE || key === "g1" || key === "books" || key === "itc3b" || key === "revNet3b" || key === "g1_prev_late" || key === "g1_prev_amend";
 
 const taxOnly = (h: Heads | null): Heads | null => (h ? { ...h, taxable: 0 } : null);
 
@@ -137,9 +135,8 @@ export function whyCompare(key: string, index: number | null, comparison: Compar
     return why;
   }
 
-  // ITC and reversals are compared net of what was reclaimed, where any was
-  const own = made.from === "itc3b" && lines.has("itcOwn3b") && !key.startsWith("itcFiled");
-  add(own ? "itcOwn3b" : made.from === "rev3b" && lines.has("revNet3b") ? "revNet3b" : made.from, 1);
+  // Reversals are compared net of what was reclaimed, where any was
+  add(made.from === "rev3b" && lines.has("revNet3b") ? "revNet3b" : made.from, 1);
   if (made.earlier) {
     const late = groups("late");
     const amend = groups("amend");
@@ -173,7 +170,7 @@ export function whyCompare(key: string, index: number | null, comparison: Compar
   add(made.less, -1);
   if (made.from === "itc3b") {
     const back = at.filter((i) => some(periods[i].rows.itc_recl));
-    if (back.length) why.notes.push(`${back.map((i) => `${monthLabel(periods[i].months[periods[i].months.length - 1])}'s GSTR-3B takes back ITC of ${inr(totalTax(periods[i].rows.itc_recl!))} reversed earlier (4D(1))`).join("; ")}: ${own ? "left out here; the lines 'as filed' have it in" : "it is in 4A but not in that month's GSTR-2B or purchases"}.`);
+    if (back.length) why.notes.push(`${back.map((i) => `${monthLabel(periods[i].months[periods[i].months.length - 1])}'s GSTR-3B takes back ITC of ${inr(totalTax(periods[i].rows.itc_recl!))} reversed earlier (4D(1))`).join("; ")}: it is in 4A but not in that month's GSTR-2B or purchases.`);
   }
   why.steps.push({ key: "answer", label: "Difference", sign: null, h: answer });
   if (index === null && !byYear && at.length < periods.length) why.notes.push("Only the periods where both figures are known are added up.");
