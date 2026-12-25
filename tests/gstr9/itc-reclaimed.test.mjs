@@ -94,7 +94,21 @@ test("differences and summary show the reclaim", () => {
   assert.equal(line("revNet3b").total.cgst, 0);
   const itc = cmp.find((c) => c.title.startsWith("ITC other"));
   assert.equal(itc.lines.find((l) => l.key === "itcReclIn").total.cgst, 986643);
-  assert.equal(itc.lines.find((l) => l.key === "itc3b_2b").values[3].cgst, 986643);
+  const of = (k) => itc.lines.find((l) => l.key === k);
+  // The reversal and the reclaim are off before comparing; as filed below
+  assert.equal(of("itc3b_2b").values[3].cgst, 0);
+  assert.equal(of("itc3b_books").values[1].cgst, 0);
+  assert.equal(of("itc3b_books").values[3].cgst, 0);
+  assert.equal(of("itcFiled_2b").values[3].cgst, 986643);
+  assert.equal(of("itcFiled_2b").total.cgst, 840790.73);
+  assert.equal(of("itc3b_2b").total.cgst, -145852.27);
+  const own = Y.whyCompare("itc3b_2b", 3, itc, periods, state, null);
+  assert.equal(own.steps[0].key, "itcOwn3b");
+  assert.equal(own.steps[0].parts.at(-1).h.cgst, 986643);
+  assert.equal(Y.whyCompare("itcFiled_2b", 3, itc, periods, state, null).steps[0].key, "itc3b");
+  const notes = W.itcRowNotes(periods, state);
+  assert.match(notes["7H1"], /May 2025 CGST ₹9,86,643\.00/);
+  assert.match(notes["6H"], /Jul 2025 CGST ₹9,86,643\.00/);
   const why = Y.whyCompare("rev_diff", null, rev, periods, state, null);
   if (why) assert.equal(why.steps[0].key, "revNet3b");
   assert.match(Y.whyCompare("itc3b_books", 3, itc, periods, state, null).notes.join(), /Jul 2025's GSTR-3B takes back/);
@@ -104,7 +118,8 @@ test("differences and summary show the reclaim", () => {
   assert.equal(at("i4b"), 986643);
   assert.equal(at("iRevNet"), 0);
   // The books compare the same through 3B's net ITC and through 6B
-  assert.equal(at("i6bDiff"), at("iDiff"));
+  assert.equal(at("i6bDiff"), at("iDiffOwn"));
+  assert.equal(at("i6bFiled"), at("iDiff"));
 });
 
 test("books taken from the returns have the reversal net of the reclaim", () => {

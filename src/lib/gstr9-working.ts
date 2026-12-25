@@ -1715,6 +1715,20 @@ export interface BooksYear {
   total: { sales: Heads; notes: Heads; exempt: number; itc: Heads; rcmOut: Heads; rcmIn: Heads; itcReversed: Heads };
 }
 
+// Where the year's ITC reversed and reclaimed sit in GSTR-9, by period: shown
+// under their rows (row code → note)
+export function itcRowNotes(periods: PeriodResult[], state: WorkingState): Record<string, string> {
+  const heads = (h: Heads) => (["igst", "cgst", "sgst", "cess"] as const).filter((k) => Math.abs(h[k]) >= 0.01).map((k) => `${k === "cess" ? "Cess" : k.toUpperCase()} ${rupees(h[k])}`).join(", ");
+  const list = (key: RowKey) => periods.filter((p) => p.rows[key] && !isNil(p.rows[key]!, 0.01)).map((p) => `${monthLabel(p.months[p.months.length - 1])} ${heads(p.rows[key]!)}`).join("; ");
+  const rev = list("itc_rev");
+  const recl = list("itc_recl");
+  const last = hasTax(prevRow(state, "12"));
+  return {
+    ...(rev && { "7H1": `ITC reversed in GSTR-3B 4B: ${rev}. Here unless typed by rule in 7A to 7G${last ? "; last year's ITC reversed (last year's table 12) is left out" : ""}` }),
+    ...(recl && { "6H": `ITC reversed earlier and reclaimed, GSTR-3B 4D(1): ${recl}. Taken out of 6B` }),
+  };
+}
+
 // The books taken from the returns, period by period (start → its books),
 // for when the books match them: sales from GSTR-1 + 1A (B2B, B2C, exports
 // and this year's amendments; earlier years' amendments left out, as they
@@ -1838,6 +1852,10 @@ export function comparisons(periods: PeriodResult[], raw: WorkingState, earlierB
   // ITC reversed earlier and taken back: in 4A, so in the net ITC too
   const recl = periods.map((p) => (p.rows.itc_recl && !isNil(p.rows.itc_recl, 0.01) ? p.rows.itc_recl : null));
   const reclaimed = recl.some(Boolean);
+  const itc4a = line("itc4a", "GSTR-3B ITC availed (4A, other than RCM)", periods.map((p) => p.rows.itc_in ?? null));
+  const reversedAny = rev3b.values.some((x) => x && !isNil(x, 0.01));
+  const itcOwn3b = line("itcOwn3b", "GSTR-3B ITC after reversed and reclaimed ITC", itc3b.values.map((x, i) => (x ? subHeads(x, recl[i] ?? ZERO) : null)));
+  const itcCompared = reclaimed ? itcOwn3b : itc3b;
   const revNet3b = line("revNet3b", "GSTR-3B ITC reversed, net of ITC reclaimed", periods.map((p, i) => (p.rows.itc_rev ? subHeads(p.rows.itc_rev, recl[i] ?? ZERO) : null)));
   const revBooks = line("revBooks", "Books: ITC reversed by journal (credit to input tax ledgers)", periods.map((p) => periodBooks(state, p, (b) => b?.itcReversed ?? null)), false, yearOf((b) => b?.itcReversed ?? null));
   const rcm3b = line("rcm3b", "GSTR-3B 3.1(d): RCM liability (taxable value and tax)", periods.map((p) => p.rows.rcm_out ?? null));
@@ -1882,19 +1900,16 @@ export function comparisons(periods: PeriodResult[], raw: WorkingState, earlierB
     },
     {
       title: "ITC other than RCM: GSTR-3B, GSTR-2B and books",
-      note: `Positive difference: more ITC claimed in GSTR-3B${reclaimed ? ". ITC reversed and later reclaimed is short in the month of the reversal and more in the month it is taken back" : ""}`,
+      note: `Positive difference: more ITC claimed in GSTR-3B. The ITC reversed in GSTR-3B (4B) is taken off first${reclaimed ? ", and so is ITC reversed earlier and taken back (4D(1)): it is not a purchase of that month. The last two lines have it in, as filed" : ""}`,
       lines: [
+        ...(reversedAny || reclaimed ? [itc4a, line("itcRevIn", "Less: ITC reversed in GSTR-3B (4B)", rev3b.values.map((x) => (x && !isNil(x, 0.01) ? x : null)))] : []),
         itc3b,
-        ...(reclaimed
-          ? [
-              line("itcRevIn", "of which: ITC reversed (4B), taken off above", rev3b.values.map((x) => (x && !isNil(x, 0.01) ? subHeads(ZERO, x) : null))),
-              line("itcReclIn", "of which: ITC reclaimed, reversed in an earlier GSTR-3B (4D(1)), included above", recl),
-            ]
-          : []),
+        ...(reclaimed ? [line("itcReclIn", "Less: ITC reversed earlier and reclaimed in GSTR-3B (4D(1))", recl), itcOwn3b] : []),
         itc2b,
         itcBooks,
-        diffLine("itc3b_2b", "GSTR-3B – GSTR-2B", itc3b, itc2b),
-        diffLine("itc3b_books", "GSTR-3B – books", itc3b, itcBooks),
+        diffLine("itc3b_2b", reclaimed ? "GSTR-3B (after reversed and reclaimed ITC) – GSTR-2B" : "GSTR-3B (net of ITC reversed) – GSTR-2B", itcCompared, itc2b),
+        diffLine("itc3b_books", reclaimed ? "GSTR-3B (after reversed and reclaimed ITC) – books" : "GSTR-3B (net of ITC reversed) – books", itcCompared, itcBooks),
+        ...(reclaimed ? [diffLine("itcFiled_2b", "With the ITC reclaimed, as filed: GSTR-3B – GSTR-2B", itc3b, itc2b), diffLine("itcFiled_books", "With the ITC reclaimed, as filed: GSTR-3B – books", itc3b, itcBooks)] : []),
       ],
     },
     {
@@ -2196,14 +2211,17 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
     ...addLine("iBooksAdd", ["itc"]),
     line("iBooksRev", "of which ITC reversed in the books by journal", [[bItcRev, 1]], { books: true }),
     line("iDiff", "Difference returns – books", [[L("iAdj"), 1], [L("iBooks"), -1]], { difference: true, books: true }),
+    ...(reclaimed ? [line("iDiffOwn", "The same without the ITC reclaimed (4D(1))", [[L("iDiff"), 1], [L("iReclaimed"), -1]], { difference: true, books: true })] : []),
     line("i6bIp", "GSTR-9 6B: inputs", [[r9("6B-IP", "GSTR-9 6B inputs"), 1]]),
     line("i6bCg", "GSTR-9 6B: capital goods", [[r9("6B-CG", "GSTR-9 6B capital goods"), 1]]),
     line("i6bIs", "GSTR-9 6B: input services", [[r9("6B-IS", "GSTR-9 6B input services"), 1]]),
     line("i6b", "Total 6B (inputs + capital goods + input services, = 8B)", [[L("i6bIp"), 1], [L("i6bCg"), 1], [L("i6bIs"), 1]], { strong: true }),
+    line("i6bRev", "Less: ITC reversed in GSTR-3B (table 7I)", [[r9("7I", "GSTR-9 7I"), 1]], { sign: -1 }),
     line("i6b12", "Less: this year's ITC reversed in next year's GSTR-3B (table 12)", [[r12, 1]], { sign: -1 }),
     line("i6b13", "Add: this year's ITC taken in next year's GSTR-3B (table 13)", [[r13, 1]]),
-    line("i6bAdj", "6B of the year (6B – 12 + 13)", [[L("i6b"), 1], [L("i6b12"), -1], [L("i6b13"), 1]], { strong: true }),
+    line("i6bAdj", "6B of the year, net of ITC reversed (6B – 7I – 12 + 13)", [[L("i6b"), 1], [L("i6bRev"), -1], [L("i6b12"), -1], [L("i6b13"), 1]], { strong: true }),
     line("i6bDiff", "Difference 6B of the year – books", [[L("i6bAdj"), 1], [L("iBooks"), -1]], { difference: true, books: true }),
+    ...(reclaimed ? [line("i6bFiled", "The same with the ITC reclaimed (6H) added", [[L("i6bDiff"), 1], [r9("6H", "GSTR-9 6H"), 1]], { difference: true, books: true })] : []),
     line("i8a", "ITC as per GSTR-2B (8A)", [[r9("8A", "GSTR-9 8A"), 1]]),
     line("i8d", "8D: 2B – (6B + 8C)", [[r9("8D", "GSTR-9 8D"), 1]], { difference: true }),
   ];
@@ -2244,7 +2262,7 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
       },
       {
         title: "Input: ITC in GSTR-3B adjusted for last year's and next year's items, against the books",
-        note: "Other than RCM: the ITC on RCM (4A(2) + 4A(3)) is taken out here and shown under RCM input below. 6A1, 8C, 12 and 13 are as on the GSTR-9 tab. Books ITC is net of the ITC reversed in the books. 6B of the year takes off 12 and adds 13.",
+        note: "Other than RCM: the ITC on RCM (4A(2) + 4A(3)) is taken out here and shown under RCM input below. 6A1, 8C, 12 and 13 are as on the GSTR-9 tab. Books ITC is net of the ITC reversed in the books. 6B of the year takes off the ITC reversed (7I) and 12, and adds 13.",
         taxable: false,
         lines: inp,
       },
