@@ -11,7 +11,7 @@ import { downloadTallyExtension, extensionCanReadBooks, tallyExtensionVersion, B
 import { addHeads, ZERO, type Heads } from "@/lib/gst-read/types";
 import { monthLabel } from "@/lib/gst-read/working";
 import { rateLabel, sortRateKeys } from "@/lib/gstr9-rates";
-import { itc6bSplit, ROLE_LABELS, workOutBooks, type BooksResult, type BooksSource, type JobBooks, type Mapping, type Suggestion, type TallyBooksFile, type VoucherFilter } from "@/lib/gstr9-books";
+import { acceptSuggestion, isCorrected, itc6bSplit, keepAsEntered, ROLE_LABELS, workOutBooks, type BooksResult, type BooksSource, type JobBooks, type Mapping, type Suggestion, type TallyBooksFile, type VoucherFilter } from "@/lib/gstr9-books";
 import { sumBooks, type BookMonth, type Itc6bBill, type Values, type VoucherReview, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import { addRateTables } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
@@ -556,7 +556,7 @@ function Summary({
           <div className="text-sm font-semibold">The books worked out</div>
           <div className="text-xs text-muted-foreground">
             Every voucher that touches a GST ledger is taken, whatever its type (journals too). {result.vouchers.length} vouchers for GST · left out: {result.leftOut.otherGstin} of other GSTINs / types, {result.leftOut.outsideYear} outside the year,{" "}
-            {result.leftOut.transfers} branch transfers, {result.leftOut.setoffs} GST set-off / tax payment entries, {result.leftOut.byStaff} left out by staff. Click a period, or the year, for its bills: sales and purchases apart, with a search.
+            {result.leftOut.transfers} branch transfers, {result.leftOut.setoffs} GST set-off / tax payment entries, {result.leftOut.notPosted} not posted to the ledgers in Tally (delivery notes, orders), {result.leftOut.byStaff} left out by staff. Click a period, or the year, for its bills: sales and purchases apart, with a search.
           </div>
         </div>
         {!readOnly && (
@@ -763,9 +763,9 @@ function ReviewPanel({
     else delete next[key];
     onChange({ ...state, review: next });
   };
-  const journals = result.vouchers.filter((v) => v.journal && v.kind !== "setoff" && v.kind !== "transfer");
+  const journals = result.vouchers.filter((v) => v.journal && v.kind !== "setoff" && v.kind !== "transfer" && v.kind !== "notposted");
   const returns = result.vouchers.filter((v) => v.viaSales);
-  const setoffs = result.vouchers.filter((v) => v.kind === "setoff" || v.kind === "left");
+  const setoffs = result.vouchers.filter((v) => v.kind === "setoff" || v.kind === "notposted" || v.kind === "left");
   const decided = result.vouchers.filter((v) => v.decided);
   const company = (v: { src: number }) => (sources.length > 1 ? `${sources[v.src]?.s.company} · ` : "");
   const lineOf = (v: { src: number; idx: number }) => sources[v.src]?.file.vouchers[v.idx];
@@ -773,14 +773,14 @@ function ReviewPanel({
     if (!confirm(`Accept all ${result.suggestions.length} corrections as suggested?`)) return;
     const next = { ...review };
     const at = new Date().toISOString();
-    for (const sg of result.suggestions) next[sg.key] = { ...(next[sg.key] ?? {}), fix: sg.proposed, by: userName, at };
+    for (const sg of result.suggestions) next[sg.key] = { ...acceptSuggestion(next[sg.key], sg, sg.proposed), by: userName, at };
     onChange({ ...state, review: next });
   };
   const tabs: [typeof show, string, number][] = [
     ["fix", "CGST / SGST / IGST corrections to confirm", result.suggestions.length],
     ["returns", "Purchase returns entered in sales ledgers", returns.length],
     ["journal", "GST entries passed through journals", journals.length],
-    ["setoff", "Left out: set-off / tax payment", setoffs.length],
+    ["setoff", "Left out: set-off, tax payment, delivery notes", setoffs.length],
     ["done", "Decided by staff", decided.length],
   ];
   if (!result.suggestions.length && !returns.length && !journals.length && !setoffs.length && !decided.length) return null;
@@ -801,7 +801,7 @@ function ReviewPanel({
       </div>
       <div className="max-h-[32rem] overflow-auto px-3 pb-3">
         {show === "fix" && (
-          <SuggestionTable list={result.suggestions} company={company} readOnly={readOnly} onAccept={(sg, fix) => decide(sg.key, { ...(review[sg.key] ?? {}), fix, rejected: undefined })} onReject={(sg) => decide(sg.key, { ...(review[sg.key] ?? {}), rejected: true, fix: undefined })} acceptAll={acceptAll} />
+          <SuggestionTable list={result.suggestions} company={company} readOnly={readOnly} onAccept={(sg, fix) => decide(sg.key, acceptSuggestion(review[sg.key], sg, fix))} onReject={(sg) => decide(sg.key, keepAsEntered(review[sg.key], sg))} acceptAll={acceptAll} />
         )}
         {(show === "returns" || show === "journal" || show === "setoff" || show === "done") && (
           <table className="w-full text-xs">
@@ -834,7 +834,7 @@ function ReviewPanel({
                       <select
                         disabled={readOnly}
                         value={treat}
-                        onChange={(e) => decide(v.key, e.target.value || v.decided?.fix ? { ...(v.decided ?? {}), treat: (e.target.value || undefined) as VoucherReview["treat"] } : null)}
+                        onChange={(e) => decide(v.key, e.target.value || isCorrected(v.decided) ? { ...(v.decided ?? {}), treat: (e.target.value || undefined) as VoucherReview["treat"] } : null)}
                         className="h-7 rounded border border-input bg-background px-1"
                       >
                         <option value="">As worked out: {KIND_LABELS[v.kind]}{v.reversal ? " (ITC reversed)" : ""}</option>
@@ -845,7 +845,7 @@ function ReviewPanel({
                       </select>
                     </td>
                     <HeadsTd h={heads ? { ...heads, taxable: v.rates || (!v.itc && v.rcm) ? heads.taxable : 0 } : null} />
-                    <td className="whitespace-nowrap px-2 py-0.5 text-muted-foreground">{v.decided ? `${v.decided.by}${v.decided.fix ? " (corrected)" : ""}` : ""}</td>
+                    <td className="whitespace-nowrap px-2 py-0.5 text-muted-foreground">{v.decided ? `${v.decided.by}${isCorrected(v.decided) ? " (corrected)" : ""}` : ""}</td>
                   </tr>
                 );
               })}
@@ -898,10 +898,11 @@ function SuggestionTable({
         </thead>
         <tbody>
           {list.slice(0, 1000).map((sg) => {
-            const fix = edit[sg.key] ?? sg.proposed;
-            const set = (k: keyof Suggestion["proposed"], n: number | null) => setEdit({ ...edit, [sg.key]: { ...fix, [k]: n ?? 0 } });
+            const id = `${sg.key}|${sg.side}`;
+            const fix = edit[id] ?? sg.proposed;
+            const set = (k: keyof Suggestion["proposed"], n: number | null) => setEdit({ ...edit, [id]: { ...fix, [k]: n ?? 0 } });
             return (
-              <tr key={sg.key} className="border-b align-top">
+              <tr key={id} className="border-b align-top">
                 <td className="whitespace-nowrap px-2 py-0.5">{day(sg.d)}</td>
                 <td className="px-2 py-0.5">
                   {company(sg)}

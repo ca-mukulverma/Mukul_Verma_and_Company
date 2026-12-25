@@ -60,6 +60,7 @@ const TREATED: Record<ClassifiedVoucher["kind"], string> = {
   rcm: "RCM",
   transfer: "Left out: branch transfer",
   setoff: "Left out: GST set-off / payment",
+  notposted: "Left out: not posted to the ledgers in Tally",
   left: "Left out by staff",
   other: "Not in any figure",
 };
