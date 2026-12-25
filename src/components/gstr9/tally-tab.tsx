@@ -98,6 +98,7 @@ export function TallyTab({
     const typed = Object.values(state.books ?? {}).some((m) => m && Object.keys(m).length) || !!state.booksYear;
     if (typed && !confirm("Replace the books typed in the Books tab (and their rates) with these figures from Tally?")) return;
     if (result.bothSides.length && !confirm(`${result.bothSides.map((b) => b.ledger).join(", ")} carry both output tax and ITC but are mapped one way only: the output tax and ITC are wrong. Fill anyway?`)) return;
+    if (result.partGst.length && !confirm(`${result.partGst.length} scheme / discount / credit note ledger(s) have GST in some entries only but are mapped one way for all: the taxable value of credit notes is wrong. Fill anyway?`)) return;
     if (result.unmapped.length && !confirm(`${result.unmapped.length} ledger(s) are not mapped and are left out. Fill anyway?`)) return;
     const adds = state.bookAdds ?? [];
     const keepAdds = !adds.length || confirm(`${adds.length} figure(s) were added to the books separately, with reasons (Books tab). Keep them on top of the books from Tally?\n\nOK: keep them · Cancel: take them out`);
@@ -286,6 +287,43 @@ export function TallyTab({
               }}
             >
               Map {result.bothSides.length === 1 ? "it" : "them"} as one ledger for both and save
+            </Button>
+          )}
+        </div>
+      )}
+
+      {result && result.partGst.length > 0 && (
+        <div className="space-y-1 rounded-md border border-red-300 bg-red-50 p-3 text-xs dark:bg-red-950/30">
+          <div className="text-sm font-semibold text-red-700 dark:text-red-400">Scheme, discount and credit note ledgers with GST in some entries only: the taxable value of credit notes below is wrong</div>
+          <p>
+            Mapped as sales, their entries without GST are taken too; mapped as not for GST, their GST credit notes have tax but no taxable value. Taken entry by entry, those with output tax go in the taxable value and the others (financial credit notes, provisions) are left out and listed below to check.
+          </p>
+          <ul className="max-h-60 list-disc overflow-auto pl-4">
+            {result.partGst.map((p) => (
+              <li key={`${p.src}-${p.ledger}`}>
+                <b>{p.ledger}</b> ({p.company}): mapped {p.role ? ROLE_LABELS[p.role] : "nothing"} · {p.withGst} entries with GST {money(p.withGstAmount)} · {p.without} without {money(p.withoutAmount)}
+              </li>
+            ))}
+          </ul>
+          {!readOnly && (
+            <Button
+              size="sm"
+              onClick={async () => {
+                try {
+                  for (const [src, { s }] of loaded.entries()) {
+                    const fix = result.partGst.filter((p) => p.src === src);
+                    if (!fix.length || !s.mapping) continue;
+                    const ledgers = { ...s.mapping.ledgers };
+                    for (const p of fix) ledgers[p.ledger] = { role: "sales_if_gst" };
+                    await put({ action: "mapping", sourceId: s.id, mapping: { ledgers, source: "staff", notes: s.mapping.notes } });
+                  }
+                  toast.success("Taken entry by entry: the books are worked out again");
+                } catch {
+                  // put has shown the error
+                }
+              }}
+            >
+              Take {result.partGst.length === 1 ? "it" : `all ${result.partGst.length}`} entry by entry and save
             </Button>
           )}
         </div>
@@ -556,7 +594,7 @@ function Summary({
           <div className="text-sm font-semibold">The books worked out</div>
           <div className="text-xs text-muted-foreground">
             Every voucher that touches a GST ledger is taken, whatever its type (journals too). {result.vouchers.length} vouchers for GST · left out: {result.leftOut.otherGstin} of other GSTINs / types, {result.leftOut.outsideYear} outside the year,{" "}
-            {result.leftOut.transfers} branch transfers, {result.leftOut.setoffs} GST set-off / tax payment entries, {result.leftOut.notPosted} not posted to the ledgers in Tally (delivery notes, orders), {result.leftOut.byStaff} left out by staff. Click a period, or the year, for its bills: sales and purchases apart, with a search.
+            {result.leftOut.transfers} branch transfers, {result.leftOut.setoffs} GST set-off / tax payment entries, {result.leftOut.notPosted} not posted to the ledgers in Tally (delivery notes, orders), {result.leftOut.noGst} with a scheme / discount without GST, {result.leftOut.byStaff} left out by staff. Click a period, or the year, for its bills: sales and purchases apart, with a search.
           </div>
         </div>
         {!readOnly && (
@@ -755,7 +793,7 @@ function ReviewPanel({
   readOnly: boolean;
   userName: string;
 }) {
-  const [show, setShow] = useState<"fix" | "returns" | "journal" | "setoff" | "done">("fix");
+  const [show, setShow] = useState<"fix" | "returns" | "journal" | "setoff" | "nogst" | "done">("fix");
   const review = state.review ?? {};
   const decide = (key: string, d: Omit<VoucherReview, "by" | "at"> | null) => {
     const next = { ...review };
@@ -766,6 +804,7 @@ function ReviewPanel({
   const journals = result.vouchers.filter((v) => v.journal && v.kind !== "setoff" && v.kind !== "transfer" && v.kind !== "notposted");
   const returns = result.vouchers.filter((v) => v.viaSales);
   const setoffs = result.vouchers.filter((v) => v.kind === "setoff" || v.kind === "notposted" || v.kind === "left");
+  const noGst = result.vouchers.filter((v) => v.noGst);
   const decided = result.vouchers.filter((v) => v.decided);
   const company = (v: { src: number }) => (sources.length > 1 ? `${sources[v.src]?.s.company} · ` : "");
   const lineOf = (v: { src: number; idx: number }) => sources[v.src]?.file.vouchers[v.idx];
@@ -781,9 +820,10 @@ function ReviewPanel({
     ["returns", "Purchase returns entered in sales ledgers", returns.length],
     ["journal", "GST entries passed through journals", journals.length],
     ["setoff", "Left out: set-off, tax payment, delivery notes", setoffs.length],
+    ["nogst", "Scheme / discount without GST, left out", noGst.length],
     ["done", "Decided by staff", decided.length],
   ];
-  if (!result.suggestions.length && !returns.length && !journals.length && !setoffs.length && !decided.length) return null;
+  if (!result.suggestions.length && !returns.length && !journals.length && !setoffs.length && !noGst.length && !decided.length) return null;
   return (
     <div className="space-y-2 rounded-md border">
       <div className="border-b bg-muted/50 px-3 py-2">
@@ -803,7 +843,7 @@ function ReviewPanel({
         {show === "fix" && (
           <SuggestionTable list={result.suggestions} company={company} readOnly={readOnly} onAccept={(sg, fix) => decide(sg.key, acceptSuggestion(review[sg.key], sg, fix))} onReject={(sg) => decide(sg.key, keepAsEntered(review[sg.key], sg))} acceptAll={acceptAll} />
         )}
-        {(show === "returns" || show === "journal" || show === "setoff" || show === "done") && (
+        {(show === "returns" || show === "journal" || show === "setoff" || show === "nogst" || show === "done") && (
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-background">
               <tr className="border-b text-muted-foreground">
@@ -817,7 +857,7 @@ function ReviewPanel({
               </tr>
             </thead>
             <tbody>
-              {(show === "returns" ? returns : show === "journal" ? journals : show === "setoff" ? setoffs : decided).slice(0, 1000).map((v) => {
+              {(show === "returns" ? returns : show === "journal" ? journals : show === "setoff" ? setoffs : show === "nogst" ? noGst : decided).slice(0, 1000).map((v) => {
                 const raw = lineOf(v);
                 const heads: Heads | null = v.rates ? addHeads(...Object.values(v.rates)) : (v.itc ?? v.rcm ?? null);
                 const treat = v.decided?.treat ?? "";

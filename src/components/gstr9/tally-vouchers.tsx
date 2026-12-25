@@ -15,7 +15,7 @@ import { HeadsTd, HeadsTh, money } from "./cells";
 // apart, with a search; each voucher opens to its ledger lines
 
 const day = (d: string) => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
-export const KIND_LABELS: Record<ClassifiedVoucher["kind"], string> = { sales: "Sale", note: "Note", purchase: "ITC", rcm: "RCM", transfer: "Transfer", setoff: "Set-off / tax paid", notposted: "Not posted in Tally", left: "Left out by staff", other: "Other" };
+export const KIND_LABELS: Record<ClassifiedVoucher["kind"], string> = { sales: "Sale", note: "Note", purchase: "ITC", rcm: "RCM", transfer: "Transfer", setoff: "Set-off / tax paid", notposted: "Not posted in Tally", nogst: "Without GST, left out", left: "Left out by staff", other: "Other" };
 const SIDE_LABELS: Record<VoucherSide, string> = { sales: "Sales", purchases: "Purchases", other: "Not in the figures" };
 const SIDES: VoucherSide[] = ["sales", "purchases", "other"];
 const SHOWN = 2000;
