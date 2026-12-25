@@ -26,7 +26,7 @@ import { R9C_LABELS, STAGE_LABELS, files9c, fyLabel, fyText, needs9cByLaw } from
 import { REASON_TABLES, r9cChecks, r9cFinal, r9cWorking, reasonsOf, tables9c, type R9cInput } from "@/lib/gstr9c";
 import type { PanTurnover } from "@/lib/gstr9-pan";
 import type { ExcelBooks } from "@/lib/gstr9-books-excel";
-import { ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, earlierItems, earlierRowNotes, itcRowNotes, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
+import { ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, earlierItems, earlierRowNotes, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
 import type { MatchLine } from "@/lib/gstr9-books";
@@ -755,7 +755,7 @@ function JobPage() {
         <TabsContent value="gstr9">
           <div className="space-y-4">
             <PortalPdfs files={job.files} state={state} onChange={change} readOnly={readOnly} />
-            <TablesTab values={values} state={state} onChange={change} checks={checks} readOnly={readOnly} rowNotes={{ ...(items ? earlierRowNotes(items) : {}), ...itcRowNotes(job.periods, work) }} />
+            <TablesTab values={values} state={state} onChange={change} checks={checks} readOnly={readOnly} rowNotes={items ? earlierRowNotes(items) : {}} />
           </div>
         </TabsContent>
         <TabsContent value="working">
