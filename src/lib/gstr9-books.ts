@@ -3,7 +3,7 @@ import { addHeads, Heads, round2, subHeads, totalTax, ZERO } from "@/lib/gst-rea
 import { docNo, purchaseKey, type PurchaseDoc, type SalesDoc } from "@/lib/gst-read/detail";
 import { isTaxedKey, RateTable, rateKey, rateOf, TAX_RATES } from "@/lib/gstr9-rates";
 import { amount, attr, blocks, field, objects, tallyDate, withoutLists } from "@/lib/tally-xml";
-import type { BookMonth, VoucherReview } from "@/lib/gstr9-working";
+import type { BookMonth, TaxHeadsFix, VoucherReview } from "@/lib/gstr9-working";
 import { GST_STATES } from "@/lib/gst-states";
 
 // Books from Tally for GSTR-9 (docs/GSTR9.md §7.5): every voucher of the
@@ -59,6 +59,19 @@ export interface TallyBooksFile {
 // ── Reading Tally's XML ──
 
 const BASE_TYPES = ["Sales", "Purchase", "Credit Note", "Debit Note", "Journal", "Payment", "Receipt", "Contra", "Delivery Note", "Receipt Note", "Rejections In", "Rejections Out", "Stock Journal", "Physical Stock", "Memorandum", "Reversing Journal", "Payroll", "Attendance", "Material In", "Material Out", "Job Work In Order", "Job Work Out Order", "Sales Order", "Purchase Order"];
+
+// Voucher types Tally never posts to the ledgers: stock movements, orders and
+// provisional entries. Their amounts are not in the books, even when a sales
+// and a tax ledger are chosen in them (a delivery note to a branch)
+const NOT_POSTED = new Set(["Delivery Note", "Receipt Note", "Rejections In", "Rejections Out", "Stock Journal", "Physical Stock", "Memorandum", "Reversing Journal", "Attendance", "Material In", "Material Out", "Job Work In Order", "Job Work Out Order", "Sales Order", "Purchase Order"]);
+
+// The built-in type of a voucher type from its name alone (a Day Book XML
+// without the masters). "Sales Order" is an order, not a sale
+export function baseFromName(name: string): string {
+  const own = BASE_TYPES.filter((b) => NOT_POSTED.has(b)).find((b) => name.toLowerCase().includes(b.toLowerCase()));
+  if (own) return own;
+  return /credit note/i.test(name) ? "Credit Note" : /debit note/i.test(name) ? "Debit Note" : /sale/i.test(name) ? "Sales" : /purchase/i.test(name) ? "Purchase" : /journal/i.test(name) ? "Journal" : "";
+}
 
 export function parseGroups(xml: string) {
   return objects(xml, "GROUP")
@@ -378,7 +391,9 @@ export function ledgerSides(file: TallyBooksFile, mapping?: Pick<Mapping, "ledge
   const parties = partySides(file);
   const out = new Map<string, LedgerSides>();
   for (const v of file.vouchers) {
-    const side = voucherSide(v.l, baseOf.get(v.vt.toLowerCase()) ?? "", map, parties, v.party);
+    const base = baseOf.get(v.vt.toLowerCase()) ?? "";
+    if (NOT_POSTED.has(base)) continue;
+    const side = voucherSide(v.l, base, map, parties, v.party);
     if (!side) continue;
     const seen = new Set<string>();
     for (const [name, amt] of v.l) {
@@ -593,7 +608,7 @@ export function readClaudeAnswer(text: string, file: TallyBooksFile, by: string)
 
 // ── Working out the books ──
 
-export type VoucherKind = "sales" | "note" | "purchase" | "rcm" | "transfer" | "setoff" | "left" | "other";
+export type VoucherKind = "sales" | "note" | "purchase" | "rcm" | "transfer" | "setoff" | "notposted" | "left" | "other";
 
 export interface ClassifiedVoucher {
   // Which source (company) and which voucher in its file
@@ -644,9 +659,28 @@ export interface Suggestion {
   gstin?: string;
   side: "sales" | "itc";
   issue: string;
-  now: { igst: number; cgst: number; sgst: number };
-  proposed: { igst: number; cgst: number; sgst: number };
+  now: TaxHeadsFix;
+  proposed: TaxHeadsFix;
+  // Tax posted to the other side's ledger: accepting takes all of it here
+  move?: boolean;
 }
+
+// What staff's yes to a suggestion saves, beside what was decided before
+export function acceptSuggestion(was: VoucherReview | undefined, s: Pick<Suggestion, "side" | "move">, fix: TaxHeadsFix): Omit<VoucherReview, "by" | "at"> {
+  const rest: Partial<VoucherReview> = { ...was, fix: undefined, rejected: undefined };
+  if (s.move) return { ...rest, move: s.side, sides: { [s.side]: fix } };
+  return { ...rest, sides: { ...rest.sides, [s.side]: fix } };
+}
+
+// Their no: the entry stays as it is on that side (both, for a wrong ledger)
+export function keepAsEntered(was: VoucherReview | undefined, s: Pick<Suggestion, "side" | "move">): Omit<VoucherReview, "by" | "at"> {
+  const rest: Partial<VoucherReview> = { ...was, fix: undefined, rejected: undefined };
+  if (s.move) return { ...rest, move: undefined, sides: { sales: "keep", itc: "keep" } };
+  return { ...rest, sides: { ...rest.sides, [s.side]: "keep" } };
+}
+
+// Whether staff corrected the tax of a voucher
+export const isCorrected = (d?: VoucherReview) => !!d && (!!d.fix || !!d.move || [d.sides?.sales, d.sides?.itc].some((x) => x && x !== "keep"));
 
 export interface BooksResult {
   vouchers: ClassifiedVoucher[];
@@ -656,8 +690,9 @@ export interface BooksResult {
   itcByType: Record<"ip" | "is" | "cg" | "blocked", Heads>;
   unmapped: { ledger: string; vouchers: number; amount: number }[];
   // Vouchers left out: another GSTIN, outside the year, transfers, GST
-  // set-off / tax payment entries, and those staff left out
-  leftOut: { otherGstin: number; outsideYear: number; transfers: number; setoffs: number; byStaff: number };
+  // set-off / tax payment entries, vouchers Tally does not post to the ledgers
+  // (delivery notes, orders), and those staff left out
+  leftOut: { otherGstin: number; outsideYear: number; transfers: number; setoffs: number; notPosted: number; byStaff: number };
   // CGST / SGST / IGST corrections to accept (open: not decided yet)
   suggestions: Suggestion[];
   // HSN from the stock items sold (when the books keep stock)
@@ -746,7 +781,7 @@ function stateCode(pos?: string, gstin?: string): string | null {
 
 // CGST / SGST / IGST as they should be: CGST = SGST within the state, IGST
 // across states. Null when the voucher is right (or can't be told)
-function headsFix(tax: Heads, intra: boolean | null): { issue: string; proposed: { igst: number; cgst: number; sgst: number } } | null {
+function headsFix(tax: TaxHeadsFix, intra: boolean | null): { issue: string; proposed: TaxHeadsFix } | null {
   const half = (n: number) => round2(n / 2);
   const local = round2(tax.cgst + tax.sgst);
   if (intra === false && Math.abs(local) >= 1) return { issue: "CGST + SGST charged on an inter-state supply: should be IGST", proposed: { igst: round2(tax.igst + local), cgst: 0, sgst: 0 } };
@@ -757,6 +792,9 @@ function headsFix(tax: Heads, intra: boolean | null): { issue: string; proposed:
   if (Math.abs(tax.cgst - tax.sgst) >= 1) return { issue: `CGST ${tax.cgst.toFixed(2)} and SGST ${tax.sgst.toFixed(2)} are not equal`, proposed: { igst: tax.igst, cgst: half(local), sgst: round2(local - half(local)) } };
   return null;
 }
+
+const headsOf = (h: Heads): TaxHeadsFix => ({ igst: h.igst, cgst: h.cgst, sgst: h.sgst });
+const hasTax = (h: Heads) => Math.abs(h.igst) >= 0.01 || Math.abs(h.cgst) >= 0.01 || Math.abs(h.sgst) >= 0.01;
 
 const INVOICE_BASES = new Set(["Sales", "Purchase", "Credit Note", "Debit Note"]);
 
@@ -770,7 +808,7 @@ export function workOutBooks(
   const rates: Record<string, RateTable> = {};
   const itcByType = { ip: { ...ZERO }, is: { ...ZERO }, cg: { ...ZERO }, blocked: { ...ZERO } };
   const unmapped = new Map<string, { ledger: string; vouchers: number; amount: number }>();
-  const leftOut = { otherGstin: 0, outsideYear: 0, transfers: 0, setoffs: 0, byStaff: 0 };
+  const leftOut = { otherGstin: 0, outsideYear: 0, transfers: 0, setoffs: 0, notPosted: 0, byStaff: 0 };
   const suggestions: Suggestion[] = [];
   const ownState = job.gstin.slice(0, 2);
   const hsnMap = new Map<string, { hsn: string; rate: string; taxable: number; qty: number }>();
@@ -797,6 +835,8 @@ export function workOutBooks(
       const base = baseOf.get(v.vt.toLowerCase()) ?? "";
       const key = `${sourceId ?? src}|${v.id}`;
       const decided = review[key];
+      // Not in the ledgers of Tally: left out unless staff take it
+      const notPosted = NOT_POSTED.has(base) && !(decided?.treat && decided.treat !== "leave");
       const flags: string[] = [];
       const salesLines: { role: Role; rate?: number; amt: number }[] = [];
       const tax = { ...ZERO };
@@ -826,6 +866,7 @@ export function workOutBooks(
       if (asReturn) flags.push("Purchase return entered in sales ledgers: taken off ITC, not as a sales debit note (correct the ledgers in Tally)");
       for (const [name, amt] of v.l) {
         const m = map.get(name.toLowerCase());
+        if (!m && notPosted) continue;
         if (!m) {
           const u = unmapped.get(name.toLowerCase()) ?? { ledger: name, vouchers: 0, amount: 0 };
           u.vouchers++;
@@ -861,6 +902,12 @@ export function workOutBooks(
       const gstin = v.pg || (v.party ? ledgerGstin.get(v.party.toLowerCase()) : undefined);
       const journal = !INVOICE_BASES.has(base) && (anyGst || Math.abs(totalTax(tax)) >= 0.01);
       const out: ClassifiedVoucher = { src, idx, d: v.d, m: v.d.slice(0, 7), vt: v.vt, base, no: v.no, ref: v.ref, party: v.party, gstin, kind: "other", flags, key, journal, ...(viaSales && { viaSales }), decided };
+      if (notPosted && decided?.treat !== "leave") {
+        leftOut.notPosted++;
+        out.kind = "notposted";
+        if (salesLines.length || hasTax(tax) || hasTax(itc) || hasTax(rcm)) vouchers.push(out);
+        return;
+      }
       if (transfer && decided?.treat !== "include") {
         leftOut.transfers++;
         out.kind = "transfer";
@@ -879,24 +926,76 @@ export function workOutBooks(
         vouchers.push(out);
         return;
       }
+      const other = stateCode(v.pos, gstin);
+      const intra = other ? other === ownState : null;
+      // A purchase: only the supplier's GSTIN tells the supplier's state. The
+      // voucher's place of supply is the buyer's own (IGST on a bank's charges)
+      const supplier = stateCode(undefined, gstin);
+      const intraItc = supplier ? supplier === ownState : null;
+      // Tax posted to the other side's ledger: SGST of a purchase debited to
+      // Output SGST, CGST of a sale credited to Input CGST. The line goes the
+      // same way as the purchase (or the sale). Not for customers' credit notes
+      // on an expense ledger, nor output tax credited against ITC (RCM)
+      const salesValue = round2(salesLines.reduce((s, l) => s + l.amt, 0));
+      const customer = !!v.party && parties.get(v.party.toLowerCase()) === "sales";
+      const sameWay = (value: number, h: Heads, sign: 1 | -1) => hasTax(h) && [h.igst, h.cgst, h.sgst].every((x) => x * value * sign >= 0);
+      let wrongSide: "sales" | "itc" | null = null;
+      if (!hasTax(rcm) && !asReturn && !decided?.treat) {
+        // A round-off mapped as an expense doesn't make a sale a purchase
+        if (salesLines.length && Math.abs(purchaseValue) <= Math.max(1, Math.abs(salesValue) * 0.01) && Math.abs(salesValue) >= 0.01 && sameWay(salesValue, itc, -1)) wrongSide = "sales";
+        else if (!salesLines.length && !customer && base !== "Credit Note" && Math.abs(purchaseValue) >= 0.01 && sameWay(purchaseValue, tax, -1)) wrongSide = "itc";
+      }
+      const moved = decided?.move && !hasTax(rcm) ? decided.move : null;
+      const merged = (to: "sales" | "itc"): Heads => (to === "sales" ? subHeads(tax, itc) : subHeads(itc, tax));
+      if (moved === "sales") {
+        Object.assign(tax, merged("sales"));
+        Object.assign(itc, ZERO);
+        taxRates.clear();
+      } else if (moved === "itc") {
+        Object.assign(itc, merged("itc"));
+        Object.assign(tax, ZERO);
+        taxRates.clear();
+      }
+      // A correction saved before the sides were kept apart is used where the
+      // voucher has tax on one side only. Not used, and asked again: on both
+      // sides (it went to both), and IGST made CGST + SGST on a purchase whose
+      // supplier's state isn't known
+      const old = decided?.fix && !decided.sides && !moved ? decided.fix : undefined;
+      const oldUnsure = !!old && (!!wrongSide || (hasTax(tax) && hasTax(itc)) || (hasTax(itc) && intraItc === null && Math.abs(itc.igst) >= 1 && Math.abs(itc.cgst) < 0.01 && Math.abs(itc.sgst) < 0.01 && !old.igst));
+      if (oldUnsure) out.decided = { ...decided!, fix: undefined };
+      if (oldUnsure) flags.push("The correction accepted earlier is no longer used (it was wrong for this kind of entry): check the tax");
+      const fixOf = (s: "sales" | "itc"): TaxHeadsFix | "keep" | undefined => decided?.sides?.[s] ?? (old && !oldUnsure ? old : decided?.rejected ? "keep" : undefined);
+      const askMove = wrongSide && !moved && !fixOf("sales") && !fixOf("itc") ? wrongSide : null;
+      const suggest = (s: "sales" | "itc", issue: string, now: TaxHeadsFix, proposed: TaxHeadsFix, move?: boolean) => suggestions.push({ key, src, idx, d: v.d, vt: v.vt, no: v.no, party: v.party, gstin, side: s, issue, now, proposed, ...(move && { move }) });
+      if (askMove) {
+        // Shown as the note's own (positive) amounts for a note
+        const note = askMove === "sales" && (base === "Credit Note" || base === "Debit Note" || salesValue < 0);
+        const whole = merged(askMove);
+        const all = headsOf(note ? neg(whole) : whole);
+        const wrong = askMove === "sales" ? itc : tax;
+        const heads = (["igst", "cgst", "sgst"] as const).filter((h) => Math.abs(wrong[h]) >= 0.01).map((h) => h.toUpperCase()).join(" and ");
+        const more = headsFix(all, askMove === "sales" ? intra : intraItc);
+        const now = askMove === "sales" ? (note ? neg(tax) : tax) : itc;
+        suggest(askMove, `${heads} posted to the ${askMove === "sales" ? "input tax ledger on a sale: should be output tax" : "output tax ledger on a purchase: should be ITC"}${more ? `; ${more.issue}` : ""}`, headsOf(now), more?.proposed ?? all, true);
+      }
       const month = (months[out.m] ??= {});
       const rt = (rates[out.m] ??= {});
       const hasSales = salesLines.length > 0 || Math.abs(totalTax(tax)) >= 0.5;
-      const other = stateCode(v.pos, gstin);
-      const intra = other ? other === ownState : null;
       if (hasSales) {
-        const total = round2(salesLines.reduce((s, l) => s + l.amt, 0));
+        const total = salesValue;
         const isNote = decided?.treat === "note" ? true : decided?.treat === "sales" ? false : base === "Credit Note" || base === "Debit Note" || total < 0 || (total === 0 && totalTax(tax) < 0);
         const signLines = isNote ? salesLines.map((l) => ({ ...l, amt: -l.amt })) : salesLines;
         let signedTax = isNote ? neg(tax) : tax;
         // CGST / SGST / IGST: a correction staff accepted, else a suggestion
         const exportOnly = salesLines.length > 0 && salesLines.every((l) => l.role === "sales_export");
-        if (decided?.fix) signedTax = { ...signedTax, ...decided.fix };
-        else if (!exportOnly && !decided?.rejected) {
+        const mine = fixOf("sales");
+        const corrected = !!mine && mine !== "keep";
+        if (corrected) signedTax = { ...signedTax, ...mine };
+        else if (!exportOnly && !mine && !askMove) {
           const fix = headsFix(signedTax, intra);
-          if (fix) suggestions.push({ key, src, idx, d: v.d, vt: v.vt, no: v.no, party: v.party, gstin, side: "sales", issue: fix.issue, now: { igst: signedTax.igst, cgst: signedTax.cgst, sgst: signedTax.sgst }, proposed: fix.proposed });
+          if (fix) suggest("sales", fix.issue, headsOf(signedTax), fix.proposed);
         }
-        const fixedRates = decided?.fix ? new Map<number, number>() : new Map([...taxRates].map(([r, t]) => [r, isNote ? -t : t]));
+        const fixedRates = corrected ? new Map<number, number>() : new Map([...taxRates].map(([r, t]) => [r, isNote ? -t : t]));
         const { rates: split, flags: f } = splitByRate(signLines, signedTax, fixedRates);
         flags.push(...f);
         out.kind = isNote ? "note" : "sales";
@@ -943,10 +1042,11 @@ export function workOutBooks(
       }
       if (!isRcm && Math.abs(totalTax(itc)) >= 0.01) {
         let itcNow = itc;
-        if (decided?.fix) itcNow = { ...itc, ...decided.fix };
-        else if (!decided?.rejected && totalTax(itc) > 0) {
-          const fix = headsFix(itc, intra);
-          if (fix) suggestions.push({ key, src, idx, d: v.d, vt: v.vt, no: v.no, party: v.party, gstin, side: "itc", issue: fix.issue, now: { igst: itc.igst, cgst: itc.cgst, sgst: itc.sgst }, proposed: fix.proposed });
+        const mine = fixOf("itc");
+        if (mine && mine !== "keep") itcNow = { ...itc, ...mine };
+        else if (!mine && !askMove && totalTax(itc) > 0) {
+          const fix = headsFix(itc, intraItc);
+          if (fix) suggest("itc", fix.issue, headsOf(itc), fix.proposed);
         }
         out.itc = itcNow;
         out.itcType = blocked ? "blocked" : cg ? "cg" : services ? "is" : "ip";

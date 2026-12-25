@@ -1,5 +1,5 @@
 import { askTallyExtension, tallyStatus } from "@/components/billing/tally-extension";
-import { parseGroups, parseLedgers, parseStockItems, parseVouchers, parseVoucherTypes, type TallyBooksFile, type TallyVoucher } from "@/lib/gstr9-books";
+import { baseFromName, parseGroups, parseLedgers, parseStockItems, parseVouchers, parseVoucherTypes, type TallyBooksFile, type TallyVoucher } from "@/lib/gstr9-books";
 import { tallyError } from "@/lib/tally-xml";
 import { uploadGstr9File } from "./upload";
 import type { PurchaseDoc, SalesDoc } from "@/lib/gst-read/detail";
@@ -91,7 +91,7 @@ export async function readTallyXmlFiles(files: File[], company: string, from: st
   if (!out.vouchers.length) throw new Error("No vouchers found in the file(s): export the Day Book from Tally as XML (Alt+E → Export → Day Book, period: the year)");
   out.vouchers = dedupe(out.vouchers).filter((v) => v.d >= from && v.d <= to);
   // A Day Book alone has no voucher types: take the names as they are
-  if (!out.voucherTypes.length) out.voucherTypes = [...new Set(out.vouchers.map((v) => v.vt))].map((name) => ({ name, base: /credit note/i.test(name) ? "Credit Note" : /debit note/i.test(name) ? "Debit Note" : /sale/i.test(name) ? "Sales" : /purchase/i.test(name) ? "Purchase" : /journal/i.test(name) ? "Journal" : "" }));
+  if (!out.voucherTypes.length) out.voucherTypes = [...new Set(out.vouchers.map((v) => v.vt))].map((name) => ({ name, base: baseFromName(name) }));
   return out;
 }
 

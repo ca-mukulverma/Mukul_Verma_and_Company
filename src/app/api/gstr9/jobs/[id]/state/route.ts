@@ -83,6 +83,13 @@ const schema = z.object({
           z.object({
             treat: z.enum(["leave", "include", "sales", "note"]).optional(),
             fix: z.object({ igst: cell, cgst: cell, sgst: cell }).optional(),
+            sides: z
+              .object({
+                sales: z.union([z.literal("keep"), z.object({ igst: cell, cgst: cell, sgst: cell })]).optional(),
+                itc: z.union([z.literal("keep"), z.object({ igst: cell, cgst: cell, sgst: cell })]).optional(),
+              })
+              .optional(),
+            move: z.enum(["sales", "itc"]).optional(),
             rejected: z.boolean().optional(),
             by,
             at,

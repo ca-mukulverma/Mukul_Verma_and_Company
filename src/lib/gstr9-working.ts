@@ -322,13 +322,24 @@ export function bookAddsOf(state: WorkingState, groups: BookAddGroup[], sign: Pa
   return { h, reasons: list.map((a) => a.reason) };
 }
 
+export interface TaxHeadsFix {
+  igst: number;
+  cgst: number;
+  sgst: number;
+}
 export interface VoucherReview {
   // "leave": not for GST (set-off, tax payment, wrong ledger); "include":
   // taken as the ledgers say; "sales" / "note": taken as that
   treat?: "leave" | "include" | "sales" | "note";
-  // Tax heads as corrected (CGST / SGST / IGST), accepted by staff
-  fix?: { igst: number; cgst: number; sgst: number };
-  // A suggestion staff said no to
+  // Tax heads as corrected (CGST / SGST / IGST) and accepted by staff, for the
+  // sale / note and for the ITC of the voucher apart; "keep": as entered
+  sides?: { sales?: TaxHeadsFix | "keep"; itc?: TaxHeadsFix | "keep" };
+  // The voucher's tax is all on this side: a tax line posted to the other
+  // side's ledger (SGST of a purchase in Output SGST) is taken with it
+  move?: "sales" | "itc";
+  // Decisions saved before the sides were kept apart: one correction for the
+  // whole voucher (used only where it can belong to one side), or a no to all
+  fix?: TaxHeadsFix;
   rejected?: boolean;
   by: string;
   at: string;

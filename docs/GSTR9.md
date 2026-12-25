@@ -520,11 +520,24 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    output tax is taken as a purchase return: ITC down, output tax and *Credit
    less debit notes* untouched. It is flagged and listed in the *Review* panel,
    where staff can take it as the ledgers say.
+   **Vouchers Tally does not post to the ledgers** (delivery and receipt notes,
+   rejections, stock journals, orders, memorandum, reversing journals) are left
+   out even when they carry a sales ledger and tax, as a delivery note to a
+   branch does; they are counted and listed with the set-offs, where staff can
+   take one.
 7. **CGST / SGST / IGST corrections**: where the books charge CGST + SGST on
    an inter-state supply (place of supply from the party's GSTIN, else the
    voucher's state), IGST within the state, or unequal CGST and SGST, a
    correction is suggested. Staff accept it (or edit it) or keep the entry;
-   only accepted corrections go into the books working. The books show the
+   only accepted corrections go into the books working. On a purchase only the
+   supplier's GSTIN tells the state (Tally's place of supply there is the
+   buyer's own), so IGST on a bank's charges is left alone. The sale and the
+   ITC of one voucher are corrected apart (`VoucherReview.sides`). **Tax posted
+   to the wrong side's ledger** (SGST of a purchase in Output SGST, CGST of a
+   sale in Input CGST) is one suggestion that takes all the voucher's tax to
+   its own side (`VoucherReview.move`). A correction accepted before these
+   rules (`fix`) is still used where the voucher has tax on one side; where it
+   was wrong it is dropped, flagged and asked again. The books show the
    three heads separately everywhere (summary, by rate, ITC type, vouchers,
    matching), as do the returns.
 

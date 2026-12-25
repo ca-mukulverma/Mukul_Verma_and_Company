@@ -4,7 +4,7 @@ import { Fragment, useDeferredValue, useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { addHeads, type Heads } from "@/lib/gst-read/types";
-import type { BooksSource, ClassifiedVoucher, TallyBooksFile } from "@/lib/gstr9-books";
+import { isCorrected, type BooksSource, type ClassifiedVoucher, type TallyBooksFile } from "@/lib/gstr9-books";
 import { ITC_TYPE, LINE_NAMES } from "@/lib/gstr9-books-excel";
 import { rateLabel } from "@/lib/gstr9-rates";
 import { indexVoucher, lineTotals, sidesOf, voucherSearch, type VoucherSide } from "@/lib/gstr9-voucher-list";
@@ -15,7 +15,7 @@ import { HeadsTd, HeadsTh, money } from "./cells";
 // apart, with a search; each voucher opens to its ledger lines
 
 const day = (d: string) => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
-export const KIND_LABELS: Record<ClassifiedVoucher["kind"], string> = { sales: "Sale", note: "Note", purchase: "ITC", rcm: "RCM", transfer: "Transfer", setoff: "Set-off / tax paid", left: "Left out by staff", other: "Other" };
+export const KIND_LABELS: Record<ClassifiedVoucher["kind"], string> = { sales: "Sale", note: "Note", purchase: "ITC", rcm: "RCM", transfer: "Transfer", setoff: "Set-off / tax paid", notposted: "Not posted in Tally", left: "Left out by staff", other: "Other" };
 const SIDE_LABELS: Record<VoucherSide, string> = { sales: "Sales", purchases: "Purchases", other: "Not in the figures" };
 const SIDES: VoucherSide[] = ["sales", "purchases", "other"];
 const SHOWN = 2000;
@@ -127,7 +127,7 @@ export function VoucherList({ list, sources }: { list: ClassifiedVoucher[]; sour
                       <td className="px-2 py-0.5 font-mono">{v.gstin}</td>
                       <td className="px-2 py-0.5">
                         {v.journal && <span className={cn(badge, "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300")}>journal</span>}
-                        {v.decided?.fix && <span className={cn(badge, "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300")}>corrected</span>}
+                        {isCorrected(v.decided) && <span className={cn(badge, "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300")}>corrected</span>}
                         {what}
                       </td>
                       <TaxableTd n={h && taxable ? h.taxable : null} />
