@@ -3,7 +3,6 @@
 import "./globals.css";
 import { Inter } from "next/font/google";
 import { ThemeProvider } from "@/components/theme-provider";
-import { NotificationProvider } from "@/components/notifications/notification-system";
 import { Toaster } from "sonner";
 import { GlobalLoading } from "@/components/ui/global-loading";
 import { AuthProvider } from "@/context/auth-provider";
@@ -34,11 +33,10 @@ export default function RootLayout({
       <body className={inter.className}>
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
           <AuthProvider>
-            <NotificationProvider>
-                {pathname !== '/' && <GlobalLoading />}
-                {children}
-                <Toaster position="top-right" richColors closeButton />
-            </NotificationProvider>
+            {/* The notification loader is in dashboard/layout.tsx only: a second one here doubled its polling */}
+            {pathname !== '/' && <GlobalLoading />}
+            {children}
+            <Toaster position="top-right" richColors closeButton />
           </AuthProvider>
         </ThemeProvider>
       </body>

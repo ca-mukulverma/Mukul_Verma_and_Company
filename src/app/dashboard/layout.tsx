@@ -26,6 +26,8 @@ import { activeHref, BOTTOM_BAR_HREFS, navGroups, navItems, NavItem } from "@/co
 
 const COLLAPSED_KEY = "sidebar-collapsed";
 
+// Menu links use prefetch={false}: preloading every page in the menu ran the middleware
+// (and used Vercel Active CPU) once per link. Pages load when clicked.
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { status } = useSession();
 
@@ -115,6 +117,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
     const content = (
       <Link
         href={item.href}
+        prefetch={false}
         className={cn(
           "relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
           sidebarCollapsed && "justify-center px-2",
@@ -160,6 +163,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
             <div className="flex h-14 items-center border-b px-4">
               <Link
                 href="/dashboard/my-work"
+                prefetch={false}
                 className={cn("flex items-center gap-2 font-semibold", sidebarCollapsed && "w-full justify-center")}
               >
                 <Building2 className="h-6 w-6" />
@@ -227,7 +231,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
           <div className={cn("flex min-w-0 flex-1 flex-col", sidebarCollapsed ? "lg:ml-20" : "lg:ml-64")}>
             {/* Phone top bar */}
             <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b bg-background px-3 lg:hidden">
-              <Link href="/dashboard/my-work" className="flex items-center gap-1.5 font-semibold">
+              <Link href="/dashboard/my-work" prefetch={false} className="flex items-center gap-1.5 font-semibold">
                 <Building2 className="h-6 w-6" />
                 <span>MV Company</span>
               </Link>
@@ -263,6 +267,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
                   <Link
                     key={item.href}
                     href={item.href}
+                    prefetch={false}
                     className={cn(
                       "relative flex flex-col items-center gap-0.5 py-2 text-[11px]",
                       active ? "text-primary" : "text-muted-foreground"
@@ -326,6 +331,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
                         <Link
                           key={item.href}
                           href={item.href}
+                          prefetch={false}
                           onClick={() => setIsMobileNavOpen(false)}
                           className={cn(
                             "flex items-center gap-3 rounded-md px-3 py-2.5 text-base",
