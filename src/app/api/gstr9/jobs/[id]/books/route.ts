@@ -5,7 +5,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { badRequest, notFound, parseBody, requireComplianceAccess } from "@/lib/compliance-api";
 import { logGstr9 } from "@/lib/gstr9-server";
-import { readJobBooks, ROLE_KEYS, type BooksSource, type JobBooks, type Role } from "@/lib/gstr9-books";
+import { cutNotes, readJobBooks, ROLE_KEYS, type BooksSource, type JobBooks, type Role } from "@/lib/gstr9-books";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -21,7 +21,7 @@ const filter = z.discriminatedUnion("kind", [
 const mapping = z.object({
   ledgers: z.record(z.string().max(150), z.object({ role: z.enum(ROLE_KEYS as [Role, ...Role[]]), rate: z.number().positive().max(100).optional() })),
   source: z.enum(["claude", "staff"]),
-  notes: z.string().max(5000).optional(),
+  notes: z.string().transform(cutNotes).optional(),
 });
 
 const schema = z.discriminatedUnion("action", [

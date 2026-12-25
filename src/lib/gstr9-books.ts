@@ -731,6 +731,11 @@ function sideInfo(s?: LedgerSides) {
   };
 }
 
+// Claude's notes run long for a company with many ledgers; beyond this they
+// are cut, never a reason to refuse the mapping
+export const MAX_MAPPING_NOTES = 20000;
+export const cutNotes = (notes: string) => (notes.length > MAX_MAPPING_NOTES ? `${notes.slice(0, MAX_MAPPING_NOTES - 1)}…` : notes);
+
 const answerSchema = z.object({
   format: z.literal("mvc-gstr9-mapping").optional(),
   ledgers: z.record(z.string(), z.object({ role: z.string(), rate: z.union([z.number(), z.string()]).optional().nullable() })),
@@ -780,7 +785,7 @@ export function readClaudeAnswer(text: string, file: TallyBooksFile, by: string)
   }
   const missing = [...names.values()].filter((n) => !ledgers[n]);
   if (missing.length) warnings.push(`${missing.length} ledger(s) not in Claude's answer, left unmapped: ${missing.slice(0, 10).join(", ")}${missing.length > 10 ? "…" : ""}`);
-  return { mapping: { ledgers, by, at: new Date().toISOString(), source: "claude", notes: parsed.data.notes ?? undefined }, warnings };
+  return { mapping: { ledgers, by, at: new Date().toISOString(), source: "claude", notes: parsed.data.notes ? cutNotes(parsed.data.notes) : undefined }, warnings };
 }
 
 // ── Working out the books ──
