@@ -214,6 +214,7 @@ export const ROLES = {
   sales_exempt: "Exempt sales",
   sales_nil: "Nil-rated sales",
   sales_nongst: "Non-GST supplies (petrol, liquor, sale of land, 'no supply')",
+  sales_if_gst: "Scheme, discount, incentive, coupon, rate-difference and credit note ledgers posted SOMETIMES with GST and sometimes without. The app decides entry by entry: with output tax on it, it is part of the taxable value (a GST credit note); without, it is a financial credit note and left out",
   out_igst: "Output IGST (tax charged on sales). Give the rate when the ledger is for one rate only",
   out_cgst: "Output CGST. Give the full GST rate (18 for a 'CGST 9%' ledger) when for one rate only",
   out_sgst: "Output SGST / UTGST. Give the full GST rate (18 for an 'SGST 9%' ledger) when for one rate only",
@@ -246,6 +247,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   sales_exempt: "Exempt sales",
   sales_nil: "Nil-rated sales",
   sales_nongst: "Non-GST sales",
+  sales_if_gst: "Scheme / discount / credit note (GST entry by entry)",
   out_igst: "Output IGST",
   out_cgst: "Output CGST",
   out_sgst: "Output SGST",
@@ -319,6 +321,9 @@ export function voucherSide(lines: [string, number][], base: string, map?: Map<s
     let purchase = false;
     for (const [name] of lines) {
       const r = map.get(name.toLowerCase())?.role;
+      // A scheme or discount ledger is also used with suppliers: it doesn't
+      // tell the side
+      if (r === "sales_if_gst") continue;
       if (r?.startsWith("sales")) return "sales";
       if (r && PURCHASE_ROLES.has(r)) purchase = true;
     }
@@ -360,6 +365,7 @@ export function supplierReturn(lines: [string, number][], base: string, map: Map
   let tax = 0;
   for (const [name, amt] of lines) {
     const r = map.get(name.toLowerCase())?.role;
+    if (r === "sales_if_gst") continue;
     if (r?.startsWith("sales")) sales += amt;
     else if (r && /^(out|gst)_/.test(r)) tax += amt;
   }
@@ -430,6 +436,170 @@ export function oneLedgerForBoth(file: TallyBooksFile, mapping: Pick<Mapping, "l
     .map((s) => ({ ...s, role: s.role!, suggested: `gst_${s.role!.split("_")[1]}` as Role }));
 }
 
+// ── Scheme, discount and credit note ledgers: GST entry by entry ──
+// One ledger (Credit Note Scheme, RTS Qtr-1, Rate Diff.) is often debited in
+// GST credit notes and also in entries without GST (a financial credit note,
+// a provision). Mapped as sales, the entries without GST are taken too;
+// mapped as not for GST, the GST credit notes have tax and no taxable value.
+// Mapped sales_if_gst, the tax in each voucher decides.
+
+interface ValueFit {
+  // Indexes of the lines that make up the taxable value with the tax
+  take: number[];
+  // The value the tax ledgers' rates give, when they have rates
+  implied: number | null;
+}
+
+// The lines the output tax of a voucher is on. fixed: its other taxable
+// sales lines. Null: no choice of lines agrees with the tax
+function linesTaxed(fixed: number, amts: number[], tax: Heads, taxRates: Map<number, number>, fewest = false): ValueFit | null {
+  const gst = round2(tax.igst + tax.cgst + tax.sgst);
+  const rated = round2([...taxRates.values()].reduce((s, t) => s + t, 0));
+  const implied = impliedValue(tax, taxRates);
+  // How far a value is from the tax; Infinity when it doesn't agree. Tax may
+  // be rounded to the rupee
+  const off = (value: number) => {
+    if (implied !== null && Math.abs(rated - gst) < 0.01) {
+      const d = Math.abs(value - implied);
+      return d <= Math.max(6, Math.abs(implied) * 0.005) ? d : Infinity;
+    }
+    const k = value * gst > 0 ? rateOf(value, gst) : null;
+    return k && k !== "odd" ? Math.abs((value * Number(k)) / 100 - gst) : Infinity;
+  };
+  const all = amts.map((_, i) => i);
+  const whole = off(fixed + amts.reduce((s, a) => s + a, 0));
+  const none = off(fixed);
+  if (!fewest && whole <= none && whole < Infinity) return { take: all, implied };
+  if (none < Infinity) return { take: [], implied };
+  let best: { take: number[]; d: number } | null = null;
+  // Every choice of lines when the value is known; one line alone when only
+  // a rate can tell (too many choices would agree with some rate)
+  const choices = implied !== null && amts.length <= 12 ? Array.from({ length: (1 << amts.length) - 1 }, (_, i) => all.filter((x) => (i + 1) & (1 << x))) : all.map((i) => [i]);
+  for (const take of choices) {
+    const d = off(fixed + take.reduce((s, i) => s + amts[i], 0));
+    if (d < Infinity && (!best || (d <= 1 ? 0 : d) < (best.d <= 1 ? 0 : best.d) || ((d <= 1 ? 0 : d) === (best.d <= 1 ? 0 : best.d) && take.length < best.take.length))) best = { take, d };
+  }
+  if (best) return { take: best.take, implied };
+  return whole < Infinity ? { take: all, implied } : null;
+}
+
+// The taxable value the rates of the tax ledgers give. Not when CGST and
+// SGST differ (a line in the wrong ledger): half the value would be missed
+function impliedValue(tax: Heads, taxRates: Map<number, number>): number | null {
+  if (!taxRates.size || Math.abs(tax.cgst - tax.sgst) >= 1) return null;
+  return round2([...taxRates].reduce((s, [r, t]) => s + (t * 100) / r, 0));
+}
+
+export interface PartGst {
+  ledger: string;
+  role?: Role;
+  // Vouchers with GST on this ledger, and without, with their amounts
+  withGst: number;
+  withGstAmount: number;
+  without: number;
+  withoutAmount: number;
+}
+
+const NOT_VALUE_GROUPS = /^(sundry debtors|sundry creditors|bank accounts|bank od a\/c|bank occ a\/c|cash-in-hand|duties & taxes)$/i;
+
+// Ledgers to be mapped sales_if_gst: mapped as sales but debited (as a
+// discount or scheme is) in entries without tax; or not for GST / not mapped,
+// but the taxable value of vouchers with output tax
+export function partGstLedgers(file: TallyBooksFile, mapping: Pick<Mapping, "ledgers"> | null): PartGst[] {
+  if (!mapping) return [];
+  const map = new Map(Object.entries(mapping.ledgers).map(([k, v]) => [k.toLowerCase(), v]));
+  const baseOf = new Map(file.voucherTypes.map((t) => [t.name.toLowerCase(), t.base]));
+  const parties = partySides(file);
+  const parent = new Map(file.groups.map((g) => [g.name.toLowerCase(), g.parent]));
+  // Parties, banks, cash and tax ledgers are never a taxable value
+  const notValue = new Set<string>();
+  for (const l of file.ledgers) {
+    let g = l.group;
+    for (let i = 0; g && i < 15; i++) {
+      if (NOT_VALUE_GROUPS.test(g)) {
+        notValue.add(l.name.toLowerCase());
+        break;
+      }
+      g = parent.get(g.toLowerCase()) ?? "";
+    }
+  }
+  type Use = PartGst & { dr: number; saleCr: number };
+  const uses = new Map<string, Use>();
+  const usageOf = (name: string) => {
+    const k = name.toLowerCase();
+    const role = map.get(k)?.role;
+    const u = uses.get(k) ?? { ledger: name, ...(role && { role }), withGst: 0, withGstAmount: 0, without: 0, withoutAmount: 0, dr: 0, saleCr: 0 };
+    uses.set(k, u);
+    return u;
+  };
+  for (const v of file.vouchers) {
+    const base = baseOf.get(v.vt.toLowerCase()) ?? "";
+    if (NOT_POSTED.has(base)) continue;
+    const side = voucherSide(v.l, base, map, parties, v.party);
+    const tax = { ...ZERO };
+    const taxRates = new Map<number, number>();
+    let fixed = 0;
+    let skip = supplierReturn(v.l, base, map, parties, v.party);
+    const known: number[] = [];
+    const sales: [string, number][] = [];
+    const open: [string, number][] = [];
+    // One entry per ledger: its lines in the voucher added up
+    const byLedger = new Map<string, [string, number]>();
+    for (const [name, amt] of v.l) {
+      const k = name.toLowerCase();
+      const m = map.get(k);
+      const r = m ? sideRole(m.role, side) : undefined;
+      if (r?.startsWith("rcm_") || r === "transfer") skip = true;
+      else if (r?.startsWith("out_")) {
+        const h = HEADS_OF[r.slice(4)];
+        tax[h] = round2(tax[h] + amt);
+        if (m!.rate && h !== "cess") taxRates.set(m!.rate, round2((taxRates.get(m!.rate) ?? 0) + amt));
+      } else if (r === "sales" || r === "sales_export") {
+        fixed = round2(fixed + amt);
+        sales.push([k, amt]);
+      }
+      else if (r === "sales_if_gst") known.push(amt);
+      else if ((!r || r === "ignore") && !notValue.has(k) && k !== v.party?.toLowerCase() && Math.abs(amt) >= 1) open.push([name, amt]);
+      if (!r || r === "ignore" || r === "sales") byLedger.set(k, [name, round2((byLedger.get(k)?.[1] ?? 0) + amt)]);
+    }
+    if (skip) continue;
+    const taxed = Math.abs(tax.igst + tax.cgst + tax.sgst) >= 0.5;
+    let on = new Set<string>();
+    // Mapped as sales, but in a voucher whose tax is on less than its lines
+    let beyond = new Set<string>();
+    if (taxed) {
+      const already = linesTaxed(fixed, known, tax, taxRates);
+      if (!already && open.length) {
+        const amts = [...known, ...open.map(([, a]) => a)];
+        const fit = linesTaxed(fixed, amts, tax, taxRates, true);
+        on = new Set((fit?.take ?? []).filter((i) => i >= known.length).map((i) => open[i - known.length][0].toLowerCase()));
+      }
+      if (!already && !on.size && sales.length) {
+        const fit = linesTaxed(0, [...sales.map(([, a]) => a), ...known], tax, taxRates, true);
+        const implied = impliedValue(tax, taxRates);
+        if (fit) beyond = new Set(sales.filter((_, i) => !fit.take.includes(i)).map(([k]) => k));
+        else if (implied !== null && implied * fixed > 0 && Math.abs(implied) < Math.abs(fixed)) beyond = new Set(sales.map(([k]) => k));
+      }
+    }
+    for (const [k, [name, amt]] of byLedger) {
+      const u = usageOf(name);
+      if (amt < 0) u.dr = round2(u.dr - amt);
+      else if (base === "Sales") u.saleCr = round2(u.saleCr + amt);
+      if (u.role === "sales" ? taxed && !beyond.has(k) : on.has(k)) {
+        u.withGst++;
+        u.withGstAmount = round2(u.withGstAmount + Math.abs(amt));
+      } else {
+        u.without++;
+        u.withoutAmount = round2(u.withoutAmount + Math.abs(amt));
+      }
+    }
+  }
+  return [...uses.values()]
+    .filter((u) => (u.role === "sales" ? u.without > 0 && u.dr > u.saleCr : u.withGst > 0))
+    .sort((a, b) => b.withGstAmount - a.withGstAmount || a.ledger.localeCompare(b.ledger))
+    .map(({ ledger, role, withGst, withGstAmount, without, withoutAmount }) => ({ ledger, ...(role && { role }), withGst, withGstAmount, without, withoutAmount }));
+}
+
 // Which vouchers of a company belong to this GSTIN (a company with several
 // registrations, or one used for several GSTINs)
 export type VoucherFilter = { kind: "all" } | { kind: "gstin" } | { kind: "voucherTypes"; list: string[] };
@@ -473,12 +643,14 @@ export const CLAUDE_PROMPT = `You are helping a firm of Chartered Accountants in
 
 The attached JSON file (format "mvc-gstr9-claude-request") lists every ledger of one Tally company with its group, the GST details Tally holds, how many vouchers touch it, its total debits and credits for the year, and up to three example vouchers each. Clients keep their books differently: one CGST/SGST/IGST ledger or one per rate; ITC booked through expense entries or journals; RCM through journals; exports; several branches. Work from the evidence in the file, not from the names alone.
 
-For EVERY ledger in the file decide its "role" from the list in the file's "roles" (sales, sales_export, sales_exempt, sales_nil, sales_nongst, out_igst, out_cgst, out_sgst, out_cess, in_igst, in_cgst, in_sgst, in_cess, gst_igst, gst_cgst, gst_sgst, gst_cess, rcm_igst, rcm_cgst, rcm_sgst, rcm_cess, purchase_goods, purchase_services, capital_goods, blocked, transfer, ignore). Rules:
+For EVERY ledger in the file decide its "role" from the list in the file's "roles" (sales, sales_export, sales_exempt, sales_nil, sales_nongst, sales_if_gst, out_igst, out_cgst, out_sgst, out_cess, in_igst, in_cgst, in_sgst, in_cess, gst_igst, gst_cgst, gst_sgst, gst_cess, rcm_igst, rcm_cgst, rcm_sgst, rcm_cess, purchase_goods, purchase_services, capital_goods, blocked, transfer, ignore). Rules:
 - Party ledgers (debtors, creditors), bank, cash, capital, loans, salary, TDS, round off and the like are "ignore".
 - Give "rate" (the full GST rate, e.g. 18) only for a sales, output-tax, gst_* or rcm_* ledger that is clearly for one rate (its name, Tally's GST rate, or the examples show it). For a CGST or SGST ledger of 9% the rate is 18; for "RCM CGST 2.5%" (GTA) it is 5. The rate of an RCM ledger gives the taxable value of RCM journals that have no expense line.
 - A tax ledger under Duties & Taxes that is credited on sales is output tax; one debited on purchases or expenses is input tax (ITC).
 - Many clients keep ONE ledger per head (e.g. "CGST A/c") for both: credited on sales AND debited on purchases. Look at each tax ledger's "bySide" (its debits and credits on sales-side and purchase-side vouchers). When a ledger has real amounts on both sides, its role is gst_igst / gst_cgst / gst_sgst / gst_cess, NEVER out_* or in_*: mapped as output tax, its purchase debits would wrongly reduce the output tax (even make it negative) and the ITC would be lost. The app then takes its credits on sales as output tax and its debits on purchases as ITC, voucher by voucher (sales side: a sales ledger in the voucher, else a party under Sundry Debtors, else a Sales / Credit Note type; purchase side likewise with purchase / expense ledgers and Sundry Creditors).
-- Sales return and purchase return ledgers, and discount / rate-difference ledgers that carry GST in credit or debit notes, are sales-side or purchase-side ledgers (sales; purchase_goods or purchase_services), not "ignore". A tax ledger credited in journals together with an input ledger debited for the same amount, for services from unregistered persons, imports of services, legal fees, GTA and the like, is RCM payable (rcm_*). The input ledger debited in such an entry stays input tax (in_* or gst_*): the app takes it as ITC on RCM, apart from other ITC.
+- Sales return and purchase return ledgers, and discount / rate-difference ledgers that carry GST in credit or debit notes, are sales-side or purchase-side ledgers (sales; purchase_goods or purchase_services), not "ignore".
+- Scheme, incentive, coupon, quarterly payout, discount, rate-difference and credit note ledgers given to CUSTOMERS are often posted with GST in some entries (GST credit notes) and without GST in others (financial credit notes, provisions, journals). Such a ledger is sales_if_gst, NEVER sales or ignore: the app then takes it entry by entry, by whether output tax is in the voucher. Use it also when only some examples show output tax, and for the sister ledgers of the same kind (each quarter's, each salesman's). Give no rate.
+- A tax ledger credited in journals together with an input ledger debited for the same amount, for services from unregistered persons, imports of services, legal fees, GTA and the like, is RCM payable (rcm_*). The input ledger debited in such an entry stays input tax (in_* or gst_*): the app takes it as ITC on RCM, apart from other ITC.
 - "transfer" only for stock or branch transfers between units of the same GSTIN. Transfers to another GSTIN are sales.
 - When unsure, choose the most likely role and say why in "notes".
 
@@ -601,6 +773,11 @@ export function readClaudeAnswer(text: string, file: TallyBooksFile, by: string)
     ledgers[w.ledger] = { role: w.suggested, ...(ledgers[w.ledger].rate && { rate: ledgers[w.ledger].rate }) };
     warnings.push(`${w.ledger}: Claude said ${ROLE_LABELS[w.role]}, but it is credited on ${w.salesCrN} sales (${w.salesCr.toFixed(2)}) and debited on ${w.purchaseDrN} purchases (${w.purchaseDr.toFixed(2)}): taken as ${ROLE_LABELS[w.suggested]}`);
   }
+  // A scheme or discount ledger posted with and without GST: entry by entry
+  for (const p of partGstLedgers(file, { ledgers })) {
+    ledgers[p.ledger] = { role: "sales_if_gst" };
+    warnings.push(`${p.ledger}: Claude said ${p.role ? ROLE_LABELS[p.role] : "nothing"}, but it is in ${p.withGst} entries with GST (${p.withGstAmount.toFixed(2)}) and ${p.without} without (${p.withoutAmount.toFixed(2)}): taken as ${ROLE_LABELS.sales_if_gst}`);
+  }
   const missing = [...names.values()].filter((n) => !ledgers[n]);
   if (missing.length) warnings.push(`${missing.length} ledger(s) not in Claude's answer, left unmapped: ${missing.slice(0, 10).join(", ")}${missing.length > 10 ? "…" : ""}`);
   return { mapping: { ledgers, by, at: new Date().toISOString(), source: "claude", notes: parsed.data.notes ?? undefined }, warnings };
@@ -608,7 +785,7 @@ export function readClaudeAnswer(text: string, file: TallyBooksFile, by: string)
 
 // ── Working out the books ──
 
-export type VoucherKind = "sales" | "note" | "purchase" | "rcm" | "transfer" | "setoff" | "notposted" | "left" | "other";
+export type VoucherKind = "sales" | "note" | "purchase" | "rcm" | "transfer" | "setoff" | "notposted" | "nogst" | "left" | "other";
 
 export interface ClassifiedVoucher {
   // Which source (company) and which voucher in its file
@@ -640,6 +817,9 @@ export interface ClassifiedVoucher {
   key: string;
   // A journal or other non-invoice voucher that touches GST ledgers
   journal?: boolean;
+  // Value of sales_if_gst ledgers in it that has no GST: in no figure
+  // (signed as in Tally: a debit is negative)
+  noGst?: number;
   // A purchase return entered in the sales ledgers (supplierReturn): shown to
   // staff, also after they decide on it
   viaSales?: boolean;
@@ -692,7 +872,7 @@ export interface BooksResult {
   // Vouchers left out: another GSTIN, outside the year, transfers, GST
   // set-off / tax payment entries, vouchers Tally does not post to the ledgers
   // (delivery notes, orders), and those staff left out
-  leftOut: { otherGstin: number; outsideYear: number; transfers: number; setoffs: number; notPosted: number; byStaff: number };
+  leftOut: { otherGstin: number; outsideYear: number; transfers: number; setoffs: number; notPosted: number; byStaff: number; noGst: number };
   // CGST / SGST / IGST corrections to accept (open: not decided yet)
   suggestions: Suggestion[];
   // HSN from the stock items sold (when the books keep stock)
@@ -700,6 +880,10 @@ export interface BooksResult {
   // Tax ledgers mapped output only (or input only) that are used on both
   // sides: the output tax and ITC are wrong until mapped as one for both
   bothSides: { src: number; company: string; ledger: string; role: Role; suggested: Role; salesCr: number; purchaseDr: number; salesN: number; purchaseN: number }[];
+  // Scheme, discount and credit note ledgers with GST in some entries only,
+  // mapped one way for all: the taxable value of notes is wrong until mapped
+  // sales_if_gst
+  partGst: (PartGst & { src: number; company: string })[];
 }
 
 const HEADS_OF: Record<string, keyof Heads> = { igst: "igst", cgst: "cgst", sgst: "sgst", cess: "cess" };
@@ -808,11 +992,12 @@ export function workOutBooks(
   const rates: Record<string, RateTable> = {};
   const itcByType = { ip: { ...ZERO }, is: { ...ZERO }, cg: { ...ZERO }, blocked: { ...ZERO } };
   const unmapped = new Map<string, { ledger: string; vouchers: number; amount: number }>();
-  const leftOut = { otherGstin: 0, outsideYear: 0, transfers: 0, setoffs: 0, notPosted: 0, byStaff: 0 };
+  const leftOut = { otherGstin: 0, outsideYear: 0, transfers: 0, setoffs: 0, notPosted: 0, byStaff: 0, noGst: 0 };
   const suggestions: Suggestion[] = [];
   const ownState = job.gstin.slice(0, 2);
   const hsnMap = new Map<string, { hsn: string; rate: string; taxable: number; qty: number }>();
   const bothSides: BooksResult["bothSides"] = [];
+  const partGst: BooksResult["partGst"] = [];
   const from = `${job.fy}-04-01`;
   const to = `${job.fy + 1}-03-31`;
 
@@ -823,6 +1008,7 @@ export function workOutBooks(
     const stock = new Map(file.stockItems.map((s) => [s.name.toLowerCase(), s]));
     const parties = partySides(file);
     for (const w of oneLedgerForBoth(file, mapping)) bothSides.push({ src, company: file.company, ledger: w.ledger, role: w.role, suggested: w.suggested, salesCr: w.salesCr, purchaseDr: w.purchaseDr, salesN: w.salesCrN, purchaseN: w.purchaseDrN });
+    for (const p of partGstLedgers(file, mapping)) partGst.push({ ...p, src, company: file.company });
     file.vouchers.forEach((v, idx) => {
       if (v.d < from || v.d > to) {
         leftOut.outsideYear++;
@@ -839,6 +1025,8 @@ export function workOutBooks(
       const notPosted = NOT_POSTED.has(base) && !(decided?.treat && decided.treat !== "leave");
       const flags: string[] = [];
       const salesLines: { role: Role; rate?: number; amt: number }[] = [];
+      // Lines of scheme / discount ledgers: taken only as far as GST is on them
+      const ifGst: number[] = [];
       const tax = { ...ZERO };
       const taxRates = new Map<number, number>();
       const itc = { ...ZERO };
@@ -876,7 +1064,8 @@ export function workOutBooks(
         }
         const r = asReturn ? returnRole(m.role) : sideRole(m.role, side);
         if (r !== "ignore" && !r.startsWith("out_") && !r.startsWith("in_") && !r.startsWith("rcm_")) businessLines++;
-        if (r.startsWith("sales")) salesLines.push({ role: r, rate: m.rate, amt });
+        if (r === "sales_if_gst") ifGst.push(amt);
+        else if (r.startsWith("sales")) salesLines.push({ role: r, rate: m.rate, amt });
         else if (r.startsWith("out_")) {
           const h = HEADS_OF[r.slice(4)];
           tax[h] = round2(tax[h] + amt);
@@ -899,9 +1088,35 @@ export function workOutBooks(
         else if (r === "blocked") blocked = true;
         if (r === "purchase_goods" || r === "purchase_services" || r === "capital_goods" || r === "blocked") purchaseValue = round2(purchaseValue - amt);
       }
+      let noGst = 0;
+      if (ifGst.length) {
+        const sum = round2(ifGst.reduce((s, a) => s + a, 0));
+        // Tax of a sale posted to an input ledger counts too (asked below)
+        const stray = side === "sales" && !purchaseValue && !hasTax(rcm) && hasTax(itc);
+        const on = stray ? subHeads(tax, itc) : tax;
+        const onRates = stray ? new Map<number, number>() : taxRates;
+        const gst = round2(on.igst + on.cgst + on.sgst);
+        const fixed = round2(salesLines.filter((l) => l.role === "sales" || l.role === "sales_export").reduce((s, l) => s + l.amt, 0));
+        let taken = 0;
+        if (Math.abs(gst) < 0.5) taken = decided?.treat && decided.treat !== "leave" ? sum : 0;
+        else {
+          const fit = linesTaxed(fixed, ifGst, on, onRates);
+          const implied = impliedValue(on, onRates);
+          const rest = implied === null ? 0 : round2(implied - fixed);
+          if (fit) taken = round2(fit.take.reduce((s, i) => s + ifGst[i], 0));
+          // One line for both parts: the value the tax is on, from its rate
+          else if (rest * sum > 0 && Math.abs(rest) < Math.abs(sum)) {
+            taken = rest;
+            flags.push(`Scheme / discount of ${Math.abs(sum).toFixed(2)}: GST is on ${Math.abs(rest).toFixed(2)} only (worked out from the tax)`);
+          } else taken = sum;
+        }
+        noGst = round2(sum - taken);
+        const only = onRates.size === 1 ? [...onRates.keys()][0] : undefined;
+        if (Math.abs(taken) >= 0.01) salesLines.push({ role: "sales", rate: only, amt: taken });
+      }
       const gstin = v.pg || (v.party ? ledgerGstin.get(v.party.toLowerCase()) : undefined);
       const journal = !INVOICE_BASES.has(base) && (anyGst || Math.abs(totalTax(tax)) >= 0.01);
-      const out: ClassifiedVoucher = { src, idx, d: v.d, m: v.d.slice(0, 7), vt: v.vt, base, no: v.no, ref: v.ref, party: v.party, gstin, kind: "other", flags, key, journal, ...(viaSales && { viaSales }), decided };
+      const out: ClassifiedVoucher = { src, idx, d: v.d, m: v.d.slice(0, 7), vt: v.vt, base, no: v.no, ref: v.ref, party: v.party, gstin, kind: "other", flags, key, journal, ...(viaSales && { viaSales }), ...(Math.abs(noGst) >= 0.01 && { noGst }), decided };
       if (notPosted && decided?.treat !== "leave") {
         leftOut.notPosted++;
         out.kind = "notposted";
@@ -1062,6 +1277,10 @@ export function workOutBooks(
         }
         if (!hasSales && out.kind === "other") out.kind = "purchase";
       }
+      if (out.noGst) {
+        leftOut.noGst++;
+        if (out.kind === "other") out.kind = "nogst";
+      }
       if (out.kind !== "other" || anyGst || flags.length) vouchers.push(out);
     });
   });
@@ -1076,6 +1295,7 @@ export function workOutBooks(
     suggestions,
     hsn: [...hsnMap.values()].sort((a, b) => a.hsn.localeCompare(b.hsn)),
     bothSides,
+    partGst,
   };
 }
 

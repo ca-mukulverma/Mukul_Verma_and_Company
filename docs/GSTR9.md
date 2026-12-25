@@ -485,6 +485,17 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    such a ledger one way only is corrected on reading (with a warning); and a
    saved mapping like that is shown in red on the Books from Tally tab and in
    the mapping, with a one-click fix, and asked about before filling.
+   **Scheme, discount and credit note ledgers with GST in some entries only**
+   (*Credit Note Scheme*, *RTS Qtr-1*, coupons, rate difference): mapped
+   *Scheme / discount / credit note (GST entry by entry)* (`sales_if_gst`).
+   A voucher with output tax takes them in its taxable value; without, they
+   are a financial credit note, in no figure, listed in the *Review* panel
+   (staff can take one). Where a voucher has both kinds of lines, the lines
+   that agree with the tax are taken; where one line covers both, the value
+   its tax is on (flagged). Ledgers that need it but are mapped as sales or
+   not for GST are found from the vouchers (`partGstLedgers`), shown in red
+   with a one-click fix, asked about before filling, and corrected on reading
+   Claude's answer.
 3. **Worked out**: month by month (sales, notes, exempt, ITC, RCM output,
    RCM input), by rate,
    ITC by type (6B; capital goods and input services of bills found in the
