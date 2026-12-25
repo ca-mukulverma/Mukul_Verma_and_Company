@@ -145,6 +145,10 @@ export function readGstr3bPdf(lines: string[]): Gstr3bRead | null {
   const reversedRules = row("4B(1)", /^\(1\) As per rules 38/i, itcRow, 4);
   const reversedOthers = row("4B(2)", /^\(2\) Others/i, itcRow, 4);
   const net = row("4C", /^C\. Net ITC available/i, itcRow, 4);
+  // 4D(1), before 4D(2): its figures are never taken from the row after it
+  const at4d1 = findLine(lines, /^\(1\) ITC reclaimed/i, from);
+  const at4d2 = findLine(lines, /^\(2\) Ineligible ITC/i, from);
+  const reclaimed = at4d1 >= 0 && (at4d2 < 0 || at4d2 > at4d1) ? itcRow(amountsAfter(lines, at4d1, 4, at4d2 < 0 ? 3 : at4d2 - at4d1)) : null;
   const ineligible = row("4D(2)", /^\(2\) Ineligible ITC/i, itcRow, 4);
   const read6 = readPayment(lines);
   // A nil 6.1 on a return with tax on it is a misread: not kept
@@ -165,7 +169,7 @@ export function readGstr3bPdf(lines: string[]): Gstr3bRead | null {
     nilExempt,
     rcmInward,
     nonGst,
-    itc: { importGoods, importServices, rcm, isd, other, reversedRules, reversedOthers, net, ineligible },
+    itc: { importGoods, importServices, rcm, isd, other, reversedRules, reversedOthers, net, ineligible, reclaimed },
     unread,
     payment,
     ...(paymentLines && { paymentLines }),

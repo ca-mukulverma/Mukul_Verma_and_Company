@@ -1,5 +1,5 @@
 import { addHeads, addPayments, Gstr2bRead, Gstr3bRead, Heads, isNil, netSales, Payment3b, paymentUsable, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
-import { buildPeriod, DocRead, monthLabel, PeriodResult, RowKey, sumRows } from "@/lib/gst-read/working";
+import { buildPeriod, DocRead, markReclaims, monthLabel, PeriodResult, RowKey, sumRows } from "@/lib/gst-read/working";
 import { bookRatesOf, claimedTotal, gstr1Rates, YEAR_KEY, type BookRates, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
 import { docNo, purchaseKey, type AmendLine, type OneAImsPart, type PurchaseDoc } from "@/lib/gst-read/detail";
 import { addRateTables, RateTable, rateTableTotal, ROUND_OFF, subRateTables } from "@/lib/gstr9-rates";
@@ -34,6 +34,7 @@ export function buildPartyPeriods(docs: DocRead[], first: string, last: string, 
     periods.push(buildPeriod({ start: m, months, quarterly, docs: docs.filter((d) => months.includes(d.read.month)), gstr1: null, gstr3b: null }));
     m = addMonth(m, months.length);
   }
+  markReclaims(periods);
   return periods;
 }
 
@@ -509,8 +510,13 @@ export interface YearReturns {
     isd: Heads;
     other: Heads;
     reversed: Heads;
+    // Reversed earlier and taken back (4D(1), or worked out): part of 4A(5)
+    reclaimed: Heads;
     ineligible: Heads;
   };
+  // Periods with ITC reclaimed. workedOut: 4D(1) is nil or not read, the 3B's
+  // ITC is more than its 2B by what an earlier 3B reversed
+  reclaims?: { start: string; h: Heads; workedOut: boolean }[];
   // GSTR-3B table 6.1 for the year: tax payable and how it was paid, with
   // interest and late fee. Payable of a GSTR-3B whose 6.1 isn't read is its
   // 3.1 (a), (b) and (d); its payment is not known
@@ -554,8 +560,10 @@ export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearRetur
     const z = { itcIgst: 0, itcCgst: 0, itcSgst: 0, itcCess: 0, cash: 0, interest: 0, fee: 0 };
     return { igst: { ...z, payable: h.igst }, cgst: { ...z, payable: h.cgst }, sgst: { ...z, payable: h.sgst }, cess: { ...z, payable: h.cess } };
   };
+  const reclaims = periods.filter((p) => p.rows.itc_recl && !isNil(p.rows.itc_recl, 0.01)).map((p) => ({ start: p.start, h: p.rows.itc_recl!, workedOut: !!p.reclaimWorkedOut }));
   return {
     rows: sumRows(periods),
+    reclaims,
     b3: {
       outward: sum((r) => r.outward),
       zeroRated: sum((r) => r.zeroRated),
@@ -568,6 +576,7 @@ export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearRetur
       isd: sum((r) => r.itc.isd),
       other: sum((r) => r.itc.other),
       reversed: sum((r) => addHeads(r.itc.reversedRules, r.itc.reversedOthers)),
+      reclaimed: addHeads(...reclaims.map((x) => x.h)),
       ineligible: sum((r) => r.itc.ineligible),
     },
     paid: addPayments(...reads3b.map((r) => (paymentUsable(r) ? r.payment : payableOnly(r)))),
@@ -1244,18 +1253,18 @@ export const GSTR9_TABLES: Table9[] = [
         label: "6B Inward supplies (other than imports and RCM): Inputs",
         cols: TAX,
         kind: "auto",
-        calc: (c) => minus(TAX, toValues(c.y.b3.other, false), c.get("6A1"), c.get("6B-CG"), c.get("6B-IS")),
-        hint: "GSTR-3B 4A(5) of the year, less the previous year's ITC taken this year (6A1), less capital goods and input services: net, so 6J stays nil",
+        calc: (c) => minus(TAX, toValues(c.y.b3.other, false), c.get("6A1"), c.get("6H"), c.get("6B-CG"), c.get("6B-IS")),
+        hint: "GSTR-3B 4A(5) of the year, less the previous year's ITC taken this year (6A1), less ITC reclaimed (6H), less capital goods and input services: net, so 6J stays nil",
       },
-      { code: "6B-CG", label: "6B Inward supplies: Capital Goods", cols: TAX, kind: "auto", calc: (c) => itc6bOf(c.state, minus(TAX, toValues(c.y.b3.other, false), c.get("6A1"))).cg, hint: "Capital goods ITC in the books, bills found in the year's GSTR-2B and not claimed next year (filled with the books from Tally); kept within the 3B ITC" },
-      { code: "6B-IS", label: "6B Inward supplies: Input Services", cols: TAX, kind: "auto", calc: (c) => itc6bOf(c.state, minus(TAX, toValues(c.y.b3.other, false), c.get("6A1"))).is, hint: "Input services ITC in the books, bills found in the year's GSTR-2B and not claimed next year (filled with the books from Tally); kept within the 3B ITC" },
+      { code: "6B-CG", label: "6B Inward supplies: Capital Goods", cols: TAX, kind: "auto", calc: (c) => itc6bOf(c.state, minus(TAX, toValues(c.y.b3.other, false), c.get("6A1"), c.get("6H"))).cg, hint: "Capital goods ITC in the books, bills found in the year's GSTR-2B and not claimed next year (filled with the books from Tally); kept within the 3B ITC" },
+      { code: "6B-IS", label: "6B Inward supplies: Input Services", cols: TAX, kind: "auto", calc: (c) => itc6bOf(c.state, minus(TAX, toValues(c.y.b3.other, false), c.get("6A1"), c.get("6H"))).is, hint: "Input services ITC in the books, bills found in the year's GSTR-2B and not claimed next year (filled with the books from Tally); kept within the 3B ITC" },
       { code: "6C", label: "Inward supplies received from unregistered persons liable to reverse charge on which tax is paid & ITC availed", cols: TAX, kind: "typed" },
       { code: "6D", label: "Inward supplies received from registered persons liable to reverse charge on which tax is paid & ITC availed", cols: TAX, kind: "auto", calc: (c) => minus(TAX, toValues(c.y.b3.rcm, false), c.get("6C")), hint: "GSTR-3B 4A(3) less 6C" },
       { code: "6E-IP", label: "6E Import of goods (including supplies from SEZs): Inputs", cols: TAX, kind: "auto", calc: (c) => minus(TAX, toValues(c.y.b3.importGoods, false), c.get("6E-CG")), hint: "GSTR-3B 4A(1) less 6E capital goods" },
       { code: "6E-CG", label: "6E Import of goods: Capital Goods", cols: TAX, kind: "typed" },
       { code: "6F", label: "Import of services (excluding inward supplies from SEZs)", cols: TAX, kind: "auto", calc: (c) => toValues(c.y.b3.importServices, false), hint: "GSTR-3B 4A(2)" },
       { code: "6G", label: "Input Tax credit received from ISD", cols: TAX, kind: "auto", calc: (c) => toValues(c.y.b3.isd, false), hint: "GSTR-3B 4A(4)" },
-      { code: "6H", label: "Amount of ITC reclaimed under the provisions of the Act", cols: TAX, kind: "typed" },
+      { code: "6H", label: "Amount of ITC reclaimed under the provisions of the Act", cols: TAX, kind: "auto", calc: (c) => toValues(c.y.b3.reclaimed, false), hint: "ITC reversed in an earlier GSTR-3B (4B(2)) and taken back: GSTR-3B 4D(1), or worked out where 4D(1) is nil and 4A is more than the 2B by exactly what was reversed. It is in 4A(5), so it comes out of 6B; the reversal is in table 7" },
       { code: "6I", label: "Sub-total (B to H above)", cols: TAX, kind: "formula", calc: (c) => sumOf(c, TAX, ["6B-IP", "6B-CG", "6B-IS", "6C", "6D", "6E-IP", "6E-CG", "6F", "6G", "6H"]) },
       { code: "6J", label: "Difference (I - A2 above)", cols: TAX, kind: "formula", calc: (c) => minus(TAX, c.get("6I"), c.get("6A2")) },
       { code: "6K", label: "Transition Credit through TRAN-I (including revisions if any)", cols: TAX, kind: "typed" },
@@ -1537,12 +1546,12 @@ export function gstr9Checks(
   if (y.missing2b.length) checks.push({ level: "warn", text: `GSTR-2B not saved for ${y.missing2b.map(label).join(", ")}: 8A is incomplete` });
   const st = more?.state;
   if (st?.itc6b) {
-    const x = itc6bOf(st, minus(TAX, toValues(y.b3.other, false), g("6A1")));
+    const x = itc6bOf(st, minus(TAX, toValues(y.b3.other, false), g("6A1"), g("6H")));
     const amt = (v: Values) => TAX.reduce((n, c) => n + (v[c] ?? 0), 0);
     if (x.over)
       checks.push({
         level: "warn",
-        text: `6B: capital goods and input services in the books (₹${Math.round(amt(x.booked.cg) + amt(x.booked.is)).toLocaleString("en-IN")}) are more than the GSTR-3B ITC less 6A1: scaled down to fit and inputs nil. Check the bills claimed next year (Books from Tally tab → table 6B) or the 3B`,
+        text: `6B: capital goods and input services in the books (₹${Math.round(amt(x.booked.cg) + amt(x.booked.is)).toLocaleString("en-IN")}) are more than the GSTR-3B ITC less 6A1 and 6H: scaled down to fit and inputs nil. Check the bills claimed next year (Books from Tally tab → table 6B) or the 3B`,
       });
     const ticked = new Set(st.claimed?.next ?? []);
     const nextOpen = (st.itc6b.list ?? []).filter((b) => b.in2b === "next" && b.nk && !ticked.has(b.nk));
@@ -1619,6 +1628,21 @@ export function gstr9Checks(
   const reversed = toValues(y.b3.reversed, false);
   const typedRules = ["7A", "7A1", "7A2", "7B", "7C", "7D", "7E", "7F", "7G"].some((x) => Math.abs(taxOf(g(x))) >= 1);
   if (Math.abs(taxOf(reversed)) >= 1 && !typedRules) checks.push({ level: "warn", text: `GSTR-3B 4B reversals of ${rupees(taxOf(reversed))} are all in 7H1: split them by rule` });
+  if (y.reclaims?.length) {
+    const amt = (h: Heads) => (["igst", "cgst", "sgst", "cess"] as const).filter((k) => Math.abs(h[k]) >= 0.01).map((k) => `${k === "cess" ? "Cess" : k.toUpperCase()} ${rupees(h[k])}`).join(", ");
+    for (const r of y.reclaims)
+      checks.push({
+        level: "warn",
+        text: `${label(r.start)}: ITC reversed in an earlier GSTR-3B is taken back (${amt(r.h)}). ${r.workedOut ? "GSTR-3B 4D(1) is nil or not read: worked out, as the ITC is more than the 2B by exactly what was reversed. " : ""}It goes in 6H and not in 6B; the reversal stays in table 7`,
+      });
+    // Reversed as claimed twice and then taken back: claimed twice again
+    const net = subHeads(addHeads(y.b3.importGoods, y.b3.isd, y.b3.other), y.b3.reversed);
+    const over = y.rows.itc_2b && !y.missing2b.length && !y.missing3b.length ? subHeads({ ...net, taxable: 0 }, { ...y.rows.itc_2b, taxable: 0 }) : null;
+    if (over && totalTax(over) >= 1)
+      checks.push({ level: "warn", text: `After the ITC taken back, the year's net ITC in GSTR-3B is more than the GSTR-2Bs of the year by ${amt(over)}: see that the reversal was not of ITC claimed twice. If it was, the reclaim is excess ITC to be reversed or paid` });
+    if (totalTax(y.b3.reclaimed) - totalTax(y.b3.reversed) >= 1)
+      checks.push({ level: "warn", text: "More ITC is taken back than was reversed this year: the part reversed in an earlier year is the previous year's ITC (6A1), unless reversed under rule 37 / 37A (6H)" });
+  }
   if (y.missingPaid.length) checks.push({ level: "warn", text: `GSTR-3B 6.1 (tax paid) not read for ${y.missingPaid.map(label).join(", ")}: table 9 is short. Press "Read everything again"; if it stays, the PDF has no 6.1 the app can read: type table 9` });
   for (const head of ["IGST", "CGST", "SGST", "CESS"] as const) {
     const row = g(`9-${head}`);
@@ -1695,7 +1719,8 @@ export interface BooksYear {
 // for when the books match them: sales from GSTR-1 + 1A (B2B, B2C, exports
 // and this year's amendments; earlier years' amendments left out, as they
 // are not in this year's books), credit less debit notes, exempt; ITC other
-// than RCM as GSTR-3B 4A less 4B (4B as the ITC reversed); RCM output as
+// than RCM as GSTR-3B 4A less 4B (4B less what is reclaimed as the ITC
+// reversed); RCM output as
 // 3.1(d) with its taxable value, RCM input as 4A(2) + 4A(3).
 // earlierNotes: the part of earlier that is notes (debit less credit).
 // A period without its GSTR-1 or GSTR-3B read has none of those figures.
@@ -1717,7 +1742,7 @@ export function booksFromReturns(periods: PeriodResult[], earlier: Record<string
     if (r.itc_net) {
       const tax = (h: Heads | undefined) => (h ? some({ ...h, taxable: 0 }) : undefined);
       const itc = tax(r.itc_net);
-      const reversed = tax(r.itc_rev);
+      const reversed = tax(r.itc_rev && subHeads(r.itc_rev, r.itc_recl ?? ZERO));
       if (itc) b.itc = itc;
       if (reversed) b.itcReversed = reversed;
     }
@@ -1810,6 +1835,10 @@ export function comparisons(periods: PeriodResult[], raw: WorkingState, earlierB
   const itc2b = line("itc2b", "GSTR-2B ITC available", periods.map((p) => p.rows.itc_2b ?? null));
   const itcBooks = line("itcBooks", "Books ITC", periods.map((p) => periodBooks(state, p, (b) => b?.itc ?? null)), false, yearOf((b) => b?.itc ?? null));
   const rev3b = line("rev3b", "GSTR-3B ITC reversed (4B)", periods.map((p) => p.rows.itc_rev ?? null));
+  // ITC reversed earlier and taken back: in 4A, so in the net ITC too
+  const recl = periods.map((p) => (p.rows.itc_recl && !isNil(p.rows.itc_recl, 0.01) ? p.rows.itc_recl : null));
+  const reclaimed = recl.some(Boolean);
+  const revNet3b = line("revNet3b", "GSTR-3B ITC reversed, net of ITC reclaimed", periods.map((p, i) => (p.rows.itc_rev ? subHeads(p.rows.itc_rev, recl[i] ?? ZERO) : null)));
   const revBooks = line("revBooks", "Books: ITC reversed by journal (credit to input tax ledgers)", periods.map((p) => periodBooks(state, p, (b) => b?.itcReversed ?? null)), false, yearOf((b) => b?.itcReversed ?? null));
   const rcm3b = line("rcm3b", "GSTR-3B 3.1(d): RCM liability (taxable value and tax)", periods.map((p) => p.rows.rcm_out ?? null));
   const rcmBooks = line("rcmBooks", "Books: RCM liability", periods.map((p) => periodBooks(state, p, (b) => b?.rcmOut ?? null)), false, yearOf((b) => b?.rcmOut ?? null));
@@ -1853,13 +1882,27 @@ export function comparisons(periods: PeriodResult[], raw: WorkingState, earlierB
     },
     {
       title: "ITC other than RCM: GSTR-3B, GSTR-2B and books",
-      note: "Positive difference: more ITC claimed in GSTR-3B",
-      lines: [itc3b, itc2b, itcBooks, diffLine("itc3b_2b", "GSTR-3B – GSTR-2B", itc3b, itc2b), diffLine("itc3b_books", "GSTR-3B – books", itc3b, itcBooks)],
+      note: `Positive difference: more ITC claimed in GSTR-3B${reclaimed ? ". ITC reversed and later reclaimed is short in the month of the reversal and more in the month it is taken back" : ""}`,
+      lines: [
+        itc3b,
+        ...(reclaimed
+          ? [
+              line("itcRevIn", "of which: ITC reversed (4B), taken off above", rev3b.values.map((x) => (x && !isNil(x, 0.01) ? subHeads(ZERO, x) : null))),
+              line("itcReclIn", "of which: ITC reclaimed, reversed in an earlier GSTR-3B (4D(1)), included above", recl),
+            ]
+          : []),
+        itc2b,
+        itcBooks,
+        diffLine("itc3b_2b", "GSTR-3B – GSTR-2B", itc3b, itc2b),
+        diffLine("itc3b_books", "GSTR-3B – books", itc3b, itcBooks),
+      ],
     },
     {
       title: "ITC reversed: GSTR-3B 4B and books",
       note: "Books ITC above is already net of these reversals. A reversal in the books but not in GSTR-3B goes to GSTR-9 table 7 (or 12 if reversed next year)",
-      lines: [rev3b, revBooks, diffLine("rev_diff", "GSTR-3B – books", rev3b, revBooks)],
+      lines: reclaimed
+        ? [rev3b, line("recl3b", "Less: ITC reclaimed, reversed in an earlier GSTR-3B (4D(1))", recl), revNet3b, revBooks, diffLine("rev_diff", "GSTR-3B (net of reclaimed) – books", revNet3b, revBooks)]
+        : [rev3b, revBooks, diffLine("rev_diff", "GSTR-3B – books", rev3b, revBooks)],
     },
     {
       title: "RCM output (liability): GSTR-3B 3.1(d) and books",
@@ -2058,6 +2101,7 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
   const g3 = src("ret:3bSales", "Sales as per GSTR-3B (3.1 a, b, c, e)", addHeads(y.b3.outward, y.b3.zeroRated, y.b3.nilExempt, y.b3.nonGst), { kind: "returns", key: "3bSales" });
   const g1 = src("ret:g1", "Sales as per GSTR-1 + 1A (net)", y.rows.net_after_1a ?? { ...ZERO }, { kind: "returns", key: "g1" });
   const rev = src("ret:3bReversed", "ITC reversed in GSTR-3B (4B)", y.b3.reversed, { kind: "returns", key: "3bReversed" });
+  const reclaimed = y.reclaims?.length ? src("ret:3bReclaimed", "ITC reclaimed in GSTR-3B, reversed earlier (4D(1), in 4A)", y.b3.reclaimed, { kind: "returns", key: "3bReclaimed" }) : null;
   const rcm3b = src("ret:3bRcm", "RCM liability as per GSTR-3B 3.1(d)", y.b3.rcmInward, { kind: "returns", key: "3bRcm" });
   const rcmIn3b = src("ret:3bRcmItc", "ITC on RCM as per GSTR-3B 4A(2) + 4A(3)", { ...addHeads(y.b3.importServices, y.b3.rcm), taxable: 0 }, { kind: "returns", key: "3bRcmItc" });
   const found = earlierItems(y, detail, state);
@@ -2138,7 +2182,9 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
   const r13 = r9("13", "GSTR-9 table 13");
   const inp = [
     line("i4a", "ITC availed in GSTR-3B (4A, = 6A)", [[r9("6A", "GSTR-9 6A"), 1]]),
+    ...(reclaimed ? [line("iReclaimed", "of which: ITC reversed earlier and reclaimed (GSTR-3B 4D(1), = 6H)", [[reclaimed, 1]])] : []),
     line("i4b", "Less: ITC reversed in GSTR-3B (4B)", [[rev, 1]], { sign: -1 }),
+    ...(reclaimed ? [line("iRevNet", "of which: ITC reversed and not reclaimed (4B – 4D(1))", [[L("i4b"), 1], [L("iReclaimed"), -1]])] : []),
     line("iNet", "Net ITC as per GSTR-3B", [[L("i4a"), 1], [L("i4b"), -1]], { strong: true }),
     line("iRcm", "Less: ITC on RCM in GSTR-3B 4A(2) + 4A(3) (shown under RCM input)", [[rcmIn3b, 1]], { sign: -1 }),
     line("i6a1", "Less: last year's ITC taken this year (6A1)", [[r9("6A1", "GSTR-9 6A1"), 1]], { sign: -1 }),

@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { ComplianceAccess, completeIfReady, computeLocks, frequencyAt, logEvent, partyName } from "@/lib/compliance";
 import { addMonths, dateKey, monthKey, monthsIn, parseDateKey, parseMonthKey, periodEndOf, periodLabel, todayIST, utcDate } from "@/lib/compliance-periods";
 import { GstRead, isNil, totalTax } from "@/lib/gst-read/types";
-import { buildPeriod, DocRead, ItemInfo, PeriodResult, swingIssues, sumRows } from "@/lib/gst-read/working";
+import { buildPeriod, DocRead, ItemInfo, markReclaims, PeriodResult, swingIssues, sumRows } from "@/lib/gst-read/working";
 
 // The GST working (see docs/GST_WORKING.md): every figure comes from the
 // return files uploaded for the period, never typed in. This file loads the
@@ -126,6 +126,7 @@ export async function loadPeriods(
       );
       m = addMonths(m, months.length);
     }
+    markReclaims(periods);
     swingIssues(periods, percent);
     // Files of a period still running aren't missing yet
     const current = monthKey(todayIST());

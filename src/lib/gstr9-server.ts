@@ -124,7 +124,8 @@ export async function jobReturns(job: { id: string; clientId: string | null; fin
 
 // Every return file of the year (and of April – October next year, for 8A,
 // 8C and tables 10 – 13): read in the browser when not read yet, or when its
-// figures lack something read later (GSTR-3B 6.1, tax paid)
+// figures lack something read later (GSTR-3B 6.1, tax paid; 4D(1), ITC
+// reclaimed)
 export interface ReturnFileRow {
   id: string;
   fileName: string;
@@ -138,10 +139,10 @@ export interface ReturnFileRow {
 const RETURN_DOC_KINDS = ["RETURN_PDF", "RETURN_JSON", "GSTR1A_PDF", "GSTR1A_JSON", "GSTR2B_JSON"] as const;
 
 const needsRead = (gst: unknown) => {
-  const g = gst as (Parameters<typeof paymentUsable>[0] & { form?: string; source?: string; unbalanced?: boolean }) | null;
+  const g = gst as (Parameters<typeof paymentUsable>[0] & { form?: string; source?: string; unbalanced?: boolean; itc?: { reclaimed?: unknown } }) | null;
   // A GSTR-1 PDF flagged as not adding up was read before the check took in
   // exempt supplies: read again
-  return !g || (g.form === "GSTR3B" && g.source === "PDF" && !paymentUsable(g)) || (g.form === "GSTR1" && g.source === "PDF" && !!g.unbalanced);
+  return !g || (g.form === "GSTR3B" && g.source === "PDF" && (!paymentUsable(g) || g.itc?.reclaimed === undefined)) || (g.form === "GSTR1" && g.source === "PDF" && !!g.unbalanced);
 };
 
 export async function returnFiles(job: { id: string; clientId: string | null; financialYear: number }): Promise<ReturnFileRow[]> {

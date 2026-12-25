@@ -51,7 +51,7 @@ export type RowKey =
   | "a_b2b" | "a_b2c" | "a_amend" | "a_amend_b2c" | "a_amend_known" | "a_cn" | "a_dn" | "a_free" | "a_exp" | "a_adv" | "a_net"
   | "net_after_1a" | "g3_sales" | "diff_sales"
   | "rcm_out" | "rcm_in" | "rcm_diff"
-  | "itc_in" | "itc_rev" | "itc_net" | "itc_2b" | "itc_diff"
+  | "itc_in" | "itc_recl" | "itc_rev" | "itc_rev_others" | "itc_net" | "itc_2b" | "itc_diff"
   | "inel_3b" | "inel_2b" | "inel_diff" | "rej_2b";
 
 // The rows of the working, in the firm's format. "optional" rows are shown
@@ -87,6 +87,7 @@ export const WORKING_ROWS: ({ key: RowKey; label: string; optional?: boolean; di
   { key: "rcm_diff", label: "DIFFERENCE", difference: true },
   { heading: "INPUT" },
   { key: "itc_in", label: "INPUT AS PER GSTR 3B OTHER THAN RCM" },
+  { key: "itc_recl", label: "OF WHICH ITC RECLAIMED, REVERSED EARLIER (4D(1))", optional: true },
   { key: "itc_rev", label: "REVERSAL" },
   { key: "itc_net", label: "NET ITC OTHER THAN RCM" },
   { key: "itc_2b", label: "ALLOWABLE ITC AS PER GSTR 2B OTHER THAN RCM" },
@@ -150,6 +151,8 @@ export interface PeriodResult {
   // The period's GSTR-1 and GSTR-3B (null: no period in the sheet)
   gstr1: ItemInfo | null;
   gstr3b: ItemInfo | null;
+  // The ITC reclaimed (itc_recl) isn't in 4D(1): worked out (markReclaims)
+  reclaimWorkedOut?: boolean;
   hasDifference: boolean;
   // Figures for the swing check and the reconciliation figures on the items
   netSales: number | null;
@@ -396,6 +399,9 @@ export function buildPeriod(input: PeriodInput): PeriodResult {
     rows.rcm_diff = subHeads({ ...rows.rcm_out, taxable: 0 }, rows.rcm_in);
     rows.itc_in = addHeads(r.itc.importGoods, r.itc.isd, r.itc.other);
     rows.itc_rev = addHeads(r.itc.reversedRules, r.itc.reversedOthers);
+    rows.itc_rev_others = r.itc.reversedOthers;
+    // 4D(1) is part of 4A: shown, never added
+    if (r.itc.reclaimed && !isNil(r.itc.reclaimed, 0.01)) rows.itc_recl = r.itc.reclaimed;
     rows.itc_net = subHeads(rows.itc_in, rows.itc_rev);
     rows.inel_3b = r.itc.ineligible;
   }
@@ -449,6 +455,39 @@ export function buildPeriod(input: PeriodInput): PeriodResult {
     creditNotes: rows.g1_cn ? rows.g1_cn.taxable + (rows.a_cn?.taxable ?? 0) : null,
     nil: !!threeB && isNil(addHeads(rows.g3_sales, rows.itc_net, rows.rcm_out), 0.01),
   };
+}
+
+// ITC reversed in 4B(2) and taken back in a later 3B without 4D(1) being
+// filled (or read): the later 3B's ITC is more than its 2B by exactly what an
+// earlier 3B reversed (or all of it still open). Marked on the later period.
+export function markReclaims(series: PeriodResult[]) {
+  const same = (a: Heads, b: Heads) => (["igst", "cgst", "sgst", "cess"] as const).every((k) => Math.abs(a[k] - b[k]) <= 1);
+  const open: Heads[] = [];
+  for (const p of series) {
+    const { itc_in, itc_2b, itc_recl, itc_rev_others } = p.rows;
+    const has2b = p.files.every((f) => f.kind !== "GSTR2B_JSON" || !!f.docId);
+    let taken = itc_recl ?? null;
+    if (!taken && itc_in && open.length) {
+      // No 2B: only ITC that is nothing but the reversal
+      const extra = subHeads(itc_in, has2b && itc_2b ? itc_2b : ZERO);
+      const all = addHeads(...open);
+      const match = [all, ...open].find((h) => totalTax(h) >= 100 && same(h, extra));
+      if (match) {
+        taken = p.rows.itc_recl = { ...match, taxable: 0 };
+        p.reclaimWorkedOut = true;
+      }
+    }
+    if (taken) {
+      const one = open.findIndex((h) => same(h, taken));
+      if (one >= 0) open.splice(one, 1);
+      else {
+        const left = open.length ? subHeads(addHeads(...open), taken) : ZERO;
+        open.length = 0;
+        if (totalTax(left) >= 100) open.push(left);
+      }
+    }
+    if (itc_rev_others && totalTax(itc_rev_others) >= 100) open.push({ ...itc_rev_others, taxable: 0 });
+  }
 }
 
 // Sales, ITC or credit notes far from the average of the last 3 periods

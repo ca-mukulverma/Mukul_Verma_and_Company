@@ -44,6 +44,7 @@ const RETURN_LINES: [RowKey, string][] = [
   ["rcm_in", "RCM input: ITC on RCM (3B 4A 2 + 4A 3)"],
   ["rcm_diff", "RCM output tax – RCM input"],
   ["itc_in", "ITC availed (3B 4A, other than RCM)"],
+  ["itc_recl", "of which ITC reclaimed, reversed earlier (3B 4D(1))"],
   ["itc_rev", "ITC reversed (3B 4B)"],
   ["itc_net", "Net ITC (3B)"],
   ["itc_2b", "ITC as per GSTR-2B"],
