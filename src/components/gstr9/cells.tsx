@@ -94,7 +94,7 @@ export function HeadsTh({ taxable = true, cess = false, prefix = "", className }
 }
 
 // diff: the difference's key (gstr9-tone.ts), coloured red or green by it
-export function HeadsTd({ h, taxable = true, cess = false, diff, className }: { h: HeadsLike | null | undefined; taxable?: boolean; cess?: boolean; diff?: string; className?: string }) {
+export function HeadsTd({ h, taxable = true, cess = false, diff, className, onClick }: { h: HeadsLike | null | undefined; taxable?: boolean; cess?: boolean; diff?: string; className?: string; onClick?: () => void }) {
   return (
     <>
       {headKeys(taxable, cess).map((k) => {
@@ -102,7 +102,15 @@ export function HeadsTd({ h, taxable = true, cess = false, diff, className }: { 
         const tone = diff ? diffTone(diff, n) : null;
         return (
           <td key={k} title={toneTitle(tone)} className={cn("whitespace-nowrap px-2 py-0.5 text-right tabular-nums", tone && "font-semibold", toneClass(tone), className)}>
-            {n == null ? "—" : money(n)}
+            {n == null ? (
+              "—"
+            ) : onClick ? (
+              <button type="button" title="See the bills behind this figure" className="underline decoration-dotted underline-offset-2 hover:decoration-solid" onClick={onClick}>
+                {money(n)}
+              </button>
+            ) : (
+              money(n)
+            )}
           </td>
         );
       })}

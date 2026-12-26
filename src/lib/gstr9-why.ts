@@ -72,7 +72,11 @@ const MADE: Record<string, { from: string; less: string; earlier?: boolean; taxO
   rcm_gap3b: { from: "rcm3b", less: "rcmIn3b", taxOnly: true },
   rcm_gapBooks: { from: "rcmBooks", less: "rcmInBooks", taxOnly: true },
 };
-export const canExplain = (key: string) => key in MADE || key === "g1" || key === "books" || key === "itc3b" || key === "revNet3b" || key === "g1_prev_late" || key === "g1_prev_amend";
+export const canExplain = (key: string) => key in MADE || key === "g1" || key === "g3" || key === "books" || key === "itc3b" || key === "revNet3b" || key === "g1_prev_late" || key === "g1_prev_amend";
+
+// Figures with GSTR-1 / 1A bills behind them, on the Differences and Summary tabs
+const BILLED = new Set(["g1", "g3", "g1_g3", "g1_books", "g3_books", "o1", "o3b", "o3b1"]);
+export const hasBills = (key: string) => BILLED.has(key);
 
 const taxOnly = (h: Heads | null): Heads | null => (h ? { ...h, taxable: 0 } : null);
 
@@ -126,6 +130,17 @@ export function whyCompare(key: string, index: number | null, comparison: Compar
     // A line that is not a difference: what it adds up from
     if (key === "g1_prev_late" || key === "g1_prev_amend") {
       why.steps.push({ key, label: asked.label, sign: null, h: answer, groups: groups(key === "g1_prev_late" ? "late" : "amend") });
+      return why;
+    }
+    // GSTR-3B has no bills of its own: GSTR-1 + 1A, and what it has besides
+    if (key === "g3") {
+      const g1 = lines.get("g1");
+      if (at.every((i) => g1?.values[i])) {
+        add("g1", 1);
+        const other = subHeads(answer, of(g1) ?? ZERO);
+        if (some(other)) why.steps.push(plain({ key: "g1_g3", label: "In GSTR-3B but not in GSTR-1 / 1A", sign: 1, h: other }));
+      } else why.notes.push("GSTR-1 is not saved for every period of this figure, so it can't be set against it.");
+      why.steps.push({ key: "answer", label: asked.label, sign: null, h: answer });
       return why;
     }
     const parts = partsOf(key);

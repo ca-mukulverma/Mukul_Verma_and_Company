@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Info } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { monthLabel, type EarlierGroup, type EarlierItems, type EarlierRest, type WorkingState } from "@/lib/gstr9-working";
@@ -157,10 +157,10 @@ export function EarlierPanel({ items, edit, periodName }: { items: EarlierItems 
   );
 }
 
-export function WhyDialog({ why, where, onClose, edit, periodName, rest }: { rest?: EarlierRest | null; why: Why | null; where: string; onClose: () => void; edit?: EarlierEdit; periodName: (start: string) => string }) {
+export function WhyDialog({ why, where, onClose, edit, periodName, rest, bills }: { bills?: ReactNode; rest?: EarlierRest | null; why: Why | null; where: string; onClose: () => void; edit?: EarlierEdit; periodName: (start: string) => string }) {
   return (
     <Dialog open={!!why} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-5xl [&>*]:min-w-0">
         {why && (
           <>
             <DialogHeader>
@@ -169,7 +169,7 @@ export function WhyDialog({ why, where, onClose, edit, periodName, rest }: { res
                 {why.title} · {where}
               </DialogDescription>
             </DialogHeader>
-            <p className="rounded-md bg-muted px-3 py-2 text-sm">{whySentence(why)}</p>
+            {whySentence(why) && <p className="rounded-md bg-muted px-3 py-2 text-sm">{whySentence(why)}</p>}
             <div className="overflow-x-auto rounded-md border">
               <table className="w-full text-sm">
                 <thead>
@@ -214,6 +214,7 @@ export function WhyDialog({ why, where, onClose, edit, periodName, rest }: { res
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {n}
               </p>
             ))}
+            {bills}
             {why.steps.flatMap((s) => s.groups ?? []).map((g) => (
               <EarlierGroupBox key={g.id} g={g} edit={edit} periodName={periodName} open={g.lines.length <= 5} />
             ))}

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { ChevronDown, ChevronRight, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,12 +8,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { Heads } from "@/lib/gst-read/types";
 import { activeBookAdds, BOOK_ADD_GROUPS, BOOK_ADD_HEADS, BOOK_ADD_LABELS, bookAddsOf, keyLabel, sumBooks, type BookAdd, type BookAddGroup, type BookMonth, type BooksYear, type Comparison, type EarlierItems, type PeriodRates, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import { YEAR_KEY } from "@/lib/gstr9-detail";
-import { canExplain, whyCompare } from "@/lib/gstr9-why";
+import { canExplain, hasBills, whyCompare } from "@/lib/gstr9-why";
 import type { PeriodResult } from "@/lib/gst-read/working";
 import { NO_TAX_KEYS, rateKey, rateLabel, ROUND_OFF, sortRateKeys, TAX_RATES, type RateCell, type RateTable } from "@/lib/gstr9-rates";
 import { diffTone, TONE_NOTE } from "@/lib/gstr9-tone";
 import { cn } from "@/lib/utils";
 import { AmountInput, money, toneClass, toneTitle } from "./cells";
+import { BillsPanel, type BillsOf } from "./bills";
 import { EarlierPanel, WhyDialog, type EarlierEdit } from "./why";
 
 // Books typed month by month, or once for the year (docs/GSTR9.md §7.3):
@@ -636,7 +637,9 @@ export function DifferencesTab({
   items,
   work,
   edit,
+  billsOf,
 }: {
+  billsOf: BillsOf;
   comparisons: Comparison[];
   periodNames: string[];
   periods: PeriodResult[];
@@ -650,12 +653,13 @@ export function DifferencesTab({
   const [asked, setAsked] = useState<{ title: string; key: string; index: number | null } | null>(null);
   const comparison = asked ? comparisons.find((c) => c.title === asked.title) : undefined;
   const why = asked && comparison ? whyCompare(asked.key, asked.index, comparison, periods, work, items) : null;
+  const billed = useMemo(() => (asked && hasBills(asked.key) ? (asked.index === null ? periods : [periods[asked.index]]) : null), [asked, periods]);
   const periodName = (start: string) => periodNames[periods.findIndex((p) => p.start === start)] ?? start;
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">Click any underlined figure to see how it comes up: what it starts from, what is taken off or added, and the invoices behind it. {TONE_NOTE}</p>
+      <p className="text-sm text-muted-foreground">Click any underlined figure to see how it comes up: what it starts from, what is taken off or added, and the GSTR-1 / 1A bills behind it (sales, debit notes, credit notes, amendments). {TONE_NOTE}</p>
       <EarlierPanel items={items} edit={edit} periodName={periodName} />
-      <WhyDialog why={why} rest={items?.rest} where={asked?.index != null ? periodNames[asked.index] : "The year"} onClose={() => setAsked(null)} edit={edit} periodName={periodName} />
+      <WhyDialog why={why} rest={items?.rest} where={asked?.index != null ? periodNames[asked.index] : "The year"} onClose={() => setAsked(null)} edit={edit} periodName={periodName} bills={billed && <BillsPanel of={billsOf} periods={billed} />} />
       {comparisons.map((c) => (
         <div key={c.title} className="overflow-x-auto rounded-md border">
           <div className="border-b bg-muted/50 px-3 py-2">

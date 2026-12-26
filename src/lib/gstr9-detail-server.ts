@@ -128,7 +128,7 @@ export async function buildJobDetail(job: { id: string; clientId: string | null;
   const twoB = read.filter((r) => r.kind === "2b").flatMap((r) => r.files);
   const g1 = buildGstr1Detail(job.financialYear, sales);
   const g2 = buildGstr2bDetail(job.financialYear, twoB);
-  await putObject(docsKey(job.id), gzipSync(Buffer.from(JSON.stringify({ sales: g1.docs, purchases: g2.docs }))), "application/gzip");
+  await putObject(docsKey(job.id), gzipSync(Buffer.from(JSON.stringify({ sales: g1.docs, purchases: g2.docs, bills: g1.bills }))), "application/gzip");
   const detail: JobDetail = {
     builtAt: new Date().toISOString(),
     builtBy: userName,
@@ -136,6 +136,7 @@ export async function buildJobDetail(job: { id: string; clientId: string | null;
     errors,
     gstinChecked: true,
     no2a: true,
+    bills: true,
     gstr1: g1.detail,
     gstr2b: g2.detail,
     docs: { sales: g1.docs.length, purchases: g2.docs.length },

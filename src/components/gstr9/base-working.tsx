@@ -4,10 +4,12 @@ import { useState } from "react";
 import { FileSpreadsheet, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { BaseLine, BaseSection, BaseSource, EarlierItems, WorkingState } from "@/lib/gstr9-working";
-import { whyBase } from "@/lib/gstr9-why";
+import type { PeriodResult } from "@/lib/gst-read/working";
+import { hasBills, whyBase } from "@/lib/gstr9-why";
 import { TONE_NOTE } from "@/lib/gstr9-tone";
 import { cn } from "@/lib/utils";
 import { HeadsTd, HeadsTh } from "./cells";
+import { BillsPanel, type BillsOf } from "./bills";
 import { WhyDialog, type EarlierEdit } from "./why";
 
 // GSTR 9 SUMMARY (docs/GSTR9.md §7.2): the firm's summary for the final
@@ -31,7 +33,11 @@ export function BaseWorkingTab({
   readOnly,
   onPdf,
   onExcel,
+  billsOf,
+  periods,
 }: {
+  billsOf: BillsOf;
+  periods: PeriodResult[];
   sections: BaseSection[];
   sources: BaseSource[];
   // Earlier years' entries in this year's GSTR-1
@@ -59,7 +65,7 @@ export function BaseWorkingTab({
 
   return (
     <div className="space-y-4">
-      <WhyDialog why={why} rest={items?.rest} where="The year" onClose={() => setAsked(null)} edit={edit} periodName={periodName} />
+      <WhyDialog why={why} rest={items?.rest} where="The year" onClose={() => setAsked(null)} edit={edit} periodName={periodName} bills={asked && hasBills(asked.key) && <BillsPanel of={billsOf} periods={periods} />} />
       <div className="flex flex-wrap items-start justify-between gap-2">
         <p className="max-w-3xl text-sm text-muted-foreground">
           The GSTR 9 summary for the final check: the returns adjusted for last year&apos;s and next year&apos;s items, against the books. Worked out from the other tabs. Write a comment against each difference (why it is there); the comments go in the summary PDF and the Excel. {TONE_NOTE}
@@ -93,9 +99,9 @@ export function BaseWorkingTab({
                 <tr key={l.key} className={cn("border-b", l.strong && "bg-muted/40 font-semibold")}>
                   <td className="px-2 py-1">
                     {l.label}
-                    {l.h && (l.difference || l.terms.length > 1 || EARLIER_LINES.has(l.key)) && (
+                    {l.h && (l.difference || l.terms.length > 1 || EARLIER_LINES.has(l.key) || hasBills(l.key)) && (
                       <button type="button" className="ml-1.5 rounded border border-sky-300 bg-sky-50 px-1.5 text-[11px] font-semibold text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-300" onClick={() => setAsked({ section: s.title, key: l.key })}>
-                        Why?
+                        {hasBills(l.key) && !l.difference ? "Bills" : "Why?"}
                       </button>
                     )}
                   </td>
