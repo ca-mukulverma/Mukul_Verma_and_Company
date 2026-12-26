@@ -1,5 +1,5 @@
 import axios from "axios";
-import { GSTR2A_PROBLEM } from "@/lib/gst-read/sales";
+import { GSTR1_AND_1A_NAME, GSTR1_AND_1A_PROBLEM, GSTR2A_PROBLEM } from "@/lib/gst-read/sales";
 import type { GstRead } from "@/lib/gst-read/types";
 import { canStore, COMPRESSIBLE, CONTENT_TYPES, gzip, sha256Hex } from "@/components/compliance/upload";
 import { apiError } from "@/components/compliance/types";
@@ -27,6 +27,7 @@ export async function uploadGstr9File(
   want?: { kind: Gstr9FileKind; month?: string | null }
 ): Promise<{ kind: Gstr9FileKind; duplicate: boolean; id: string | null }> {
   if (!canStore(file.name)) throw new Error(`${file.name}: upload a PDF, JSON, Excel, CSV, ZIP or image file`);
+  if (GSTR1_AND_1A_NAME.test(file.name)) throw new Error(`${file.name}: ${GSTR1_AND_1A_PROBLEM}`);
   let gst: GstRead | null = null;
   if (!want || isMonthlyKind(want.kind)) {
     const { isGstr2aFile, readGstFile } = await import("@/components/compliance/gst-file");

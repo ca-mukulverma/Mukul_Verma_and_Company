@@ -1,4 +1,4 @@
-import { GSTR2A_PROBLEM } from "@/lib/gst-read/sales";
+import { GSTR1_AND_1A_NAME, GSTR1_AND_1A_PROBLEM, GSTR2A_PROBLEM } from "@/lib/gst-read/sales";
 import type { GstRead } from "@/lib/gst-read/types";
 import { FORM_LABELS } from "@/lib/gst-read/types";
 import { monthLabel } from "@/lib/gst-read/working";
@@ -76,6 +76,7 @@ async function identifyOne(file: File, job: JobRef): Promise<Identified> {
   const bytes = await file.arrayBuffer();
 
   // A month's return (an Excel: the IMS outward file, a GSTR-1A's B2B documents)
+  if (GSTR1_AND_1A_NAME.test(file.name)) return no(GSTR1_AND_1A_PROBLEM, true);
   if (/\.(json|pdf|xlsx)$/i.test(file.name)) {
     const { isGstr2aFile, readGstBytes } = await import("@/components/compliance/gst-file");
     const gst = await readGstBytes(file.name, bytes);

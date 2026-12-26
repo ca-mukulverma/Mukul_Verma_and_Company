@@ -538,6 +538,8 @@ export interface YearReturns {
   // invoices: their JSON is needed for rate-wise, as the quarter's GSTR-1
   // JSON holds only the invoices of its own return
   iff?: { month: string; h: Heads }[];
+  // Months whose GSTR-1A PDF saved is the combined GSTR-1 + 1A one (not used)
+  combined1a?: string[];
   // GSTR-1A as per its PDF, period by period (periods with any 1A): net,
   // amendments (amendB2c: the B2C part, where known), B2B and notes (credit
   // less debit). noPdf: only its zip / JSON is saved, or only marked filed
@@ -586,6 +588,7 @@ export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearRetur
     missing2b: periods.filter((p) => p.files.some((f) => f.kind === "GSTR2B_JSON" && !f.docId)).map((p) => p.start),
     nilGstr1: periods.flatMap((p) => p.files.filter((f) => f.kind === "GSTR1_JSON" && f.nilReturn).map((f) => f.month)),
     iff: iffMonths(periods, docs),
+    combined1a: periods.flatMap((p) => p.combined1a ?? []),
     oneAPdf: periods
       .filter((p) => p.rows.a_net || p.rows.a_b2b || p.files.some((f) => f.kind === "GSTR1A_PDF" && f.state === "missing"))
       .map((p) => ({ start: p.start, months: p.months, net: p.rows.a_net ?? { ...ZERO }, amend: p.rows.a_amend ?? { ...ZERO }, b2b: p.rows.a_b2b ?? { ...ZERO }, notes: subHeads(p.rows.a_cn ?? ZERO, p.rows.a_dn ?? ZERO), ...(p.rows.a_amend_b2c && { amendB2c: p.rows.a_amend_b2c }), ...(p.files.some((f) => f.kind === "GSTR1A_PDF" && (f.state === "missing" || (f.docId && byId.get(f.docId) && byId.get(f.docId)!.source !== "PDF"))) && { noPdf: true }) })),
@@ -1474,6 +1477,11 @@ export function gstr9Checks(
   const checks: Check[] = [];
   const periods = more?.periods ?? [];
   const label = (key: string) => keyLabel(key, periods);
+  if (y.combined1a?.length)
+    checks.push({
+      level: "error",
+      text: `GSTR-1A of ${y.combined1a.map(monthLabel).join(", ")} is not in tables 4 / 5: the PDF saved is the portal's combined GSTR-1 and 1A. Upload the GSTR-1A alone (GSTR-1A → View GSTR-1A → Download PDF), then check any 1A figures typed by rate for the month (Rate-wise tab)`,
+    });
   if (more) {
     const d = more.detail;
     if (!d) checks.push({ level: "warn", text: "The GSTR-1 / 2B JSONs are not read invoice by invoice yet: they are read by themselves once saved, or press \"Read everything again\" (rate-wise, HSN, tables 10, 11, 8C)" });

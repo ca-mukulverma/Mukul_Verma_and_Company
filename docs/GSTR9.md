@@ -642,6 +642,12 @@ into 4A, the rest (9A, 9C) into 4B (`oneAAmend`). 4K / 4L hold only the
 amendments made through GSTR-1. A 1A PDF read before the B2C part was kept
 counts in 4B, with a check to read it again.
 
+**The portal's combined GSTR-1 + 1A PDF (`GSTR1and1A_…`) is not a GSTR-1A**: it
+has the whole GSTR-1 in it, which would count the month twice. It is refused at
+upload; one already saved (known by its name, or by repeating the month's
+GSTR-1 B2B and B2C) is left out, with an error in the checks until the GSTR-1A
+alone (`GSTR1A_…`) is uploaded.
+
 **Tax heads are always shown IGST, CGST, SGST, cess** (screens, Excel and the
 GSTR-9 PDF), though the portal's own PDF is read in its order.
 

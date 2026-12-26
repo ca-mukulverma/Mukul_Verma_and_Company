@@ -1,6 +1,6 @@
 import axios from "axios";
 import type { SheetItem } from "./types";
-import { GSTR2A_PROBLEM } from "@/lib/gst-read/sales";
+import { GSTR1_AND_1A_NAME, GSTR1_AND_1A_PROBLEM, GSTR2A_PROBLEM } from "@/lib/gst-read/sales";
 import type { GstRead } from "@/lib/gst-read";
 
 // Uploads a file straight to Cloudflare R2: the browser works out its SHA-256
@@ -59,6 +59,7 @@ export async function uploadComplianceFile(
     gst?: GstRead | null;
   }
 ): Promise<UploadResult> {
+  if (RETURN_KINDS.includes(target.kind) && GSTR1_AND_1A_NAME.test(file.name)) throw new Error(`${file.name}: ${GSTR1_AND_1A_PROBLEM}`);
   if (target.gst === undefined && target.itemId && RETURN_KINDS.includes(target.kind)) {
     const { readGstFile } = await import("./gst-file");
     target = { ...target, gst: await readGstFile(file) };
