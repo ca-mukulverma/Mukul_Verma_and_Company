@@ -1,4 +1,4 @@
-import { GSTR2A_NAME } from "./sales";
+import { GSTR1_AND_1A_NAME, GSTR2A_NAME } from "./sales";
 import {
   addHeads,
   FORM_LABELS,
@@ -152,6 +152,8 @@ export interface PeriodResult {
   // The period's GSTR-1 and GSTR-3B (null: no period in the sheet)
   gstr1: ItemInfo | null;
   gstr3b: ItemInfo | null;
+  // Months whose only GSTR-1A PDF is the combined GSTR-1 + 1A one: not used
+  combined1a?: string[];
   // The ITC reclaimed (itc_recl) isn't in 4D(1): worked out (markReclaims)
   reclaimWorkedOut?: boolean;
   hasDifference: boolean;
@@ -181,6 +183,16 @@ function salesJsons(docs: DocRead[], month: string): DocRead[] {
   const all = docs.filter((d) => isSales(["GSTR1", "IFF"], "JSON", month)(d.read) && !GSTR2A_NAME.test(d.fileName));
   const iffs = all.filter((d) => d.read.form === "IFF");
   return iffs.length ? iffs : all;
+}
+
+// A GSTR-1A PDF that is really the portal's combined GSTR-1 + 1A: by its name,
+// or (renamed when saved) by repeating the month's GSTR-1 B2B and B2C figures
+function isCombined1a(d: DocRead, docs: DocRead[]): boolean {
+  const r = d.read;
+  if (r.form !== "GSTR1A" || r.source !== "PDF") return false;
+  if (GSTR1_AND_1A_NAME.test(d.fileName)) return true;
+  if (isNil(addHeads(r.rows.b2b, r.rows.b2c))) return false;
+  return docs.some(({ read: g }) => g.form === "GSTR1" && g.month === r.month && isNil(subHeads(g.rows.b2b, r.rows.b2b), 0.01) && isNil(subHeads(g.rows.b2c, r.rows.b2c), 0.01));
 }
 
 // A quarter with a GSTR-3B for its first or second month was filed monthly:
@@ -334,10 +346,17 @@ export function buildPeriod(input: PeriodInput): PeriodResult {
   // The PDF has every row; the portal's IMS outward file (GSTR-1A) only the
   // B2B documents, so it is used when there is no PDF
   let oneA: SalesRows | null = null;
+  const combined1a: string[] = [];
   for (const month of months) {
-    const read =
-      latest(docs, (r): r is SalesRead => r.form === "GSTR1A" && r.month === month && r.source === "PDF") ??
-      latest(docs, (r): r is SalesRead => r.form === "GSTR1A" && r.month === month);
+    const combined = new Set(docs.filter((d) => d.read.month === month && isCombined1a(d, docs)));
+    const own = docs.filter((d) => !combined.has(d));
+    const pdf1a = latest(own, (r): r is SalesRead => r.form === "GSTR1A" && r.month === month && r.source === "PDF");
+    const read = pdf1a ?? latest(own, (r): r is SalesRead => r.form === "GSTR1A" && r.month === month);
+    if (combined.size && !pdf1a) {
+      combined1a.push(month);
+      if (!read) file(`GSTR-1A PDF${months.length > 1 ? ` ${short(month)}` : ""}`, "GSTR1A_PDF", month, null);
+      issues.push({ severity: "missing", text: `The GSTR-1A PDF of ${monthLabel(month)} is the portal's combined GSTR-1 and 1A, so it is not used: upload the GSTR-1A alone` });
+    }
     if (read) {
       oneA = addRows(oneA, read.read.rows);
       const ims = read.read.source === "IMS";
@@ -359,7 +378,7 @@ export function buildPeriod(input: PeriodInput): PeriodResult {
       issues.push({ severity: "check", text: `${ims.rejectedCount} document(s) of ${monthLabel(month)} rejected by the recipient on the IMS: ${list}${ims.rejectedCount > 5 ? "…" : ""}. A credit note or amendment is usually needed` });
     }
   }
-  if (!oneA && input.gstr1?.gstr1aFiled) {
+  if (!oneA && !combined1a.length && input.gstr1?.gstr1aFiled) {
     file("GSTR-1A PDF", "GSTR1A_PDF", last, null);
     issues.push({ severity: "missing", text: "GSTR-1A was filed: upload its PDF" });
   }
@@ -437,7 +456,7 @@ export function buildPeriod(input: PeriodInput): PeriodResult {
   if (rows.g3_sales && rows.net_after_1a && salesComplete) rows.diff_sales = subHeads(rows.g3_sales, rows.net_after_1a);
   // GSTR-3B more than GSTR-1 and no GSTR-1A: a 1A filed but not recorded
   // (its figures go into GSTR-3B) is the usual reason
-  if (rows.diff_sales && !oneA && !input.gstr1?.gstr1aFiled && (rows.diff_sales.taxable >= 1 || totalTax(rows.diff_sales) >= 1)) {
+  if (rows.diff_sales && !oneA && !combined1a.length && !input.gstr1?.gstr1aFiled && (rows.diff_sales.taxable >= 1 || totalTax(rows.diff_sales) >= 1)) {
     issues.push({
       severity: "check",
       text: `GSTR-3B is more than GSTR-1 (${headsText(rows.diff_sales)}): was a GSTR-1A filed for ${monthLabel(last)}? Check the portal and upload its PDF, or the IMS outward file`,
@@ -469,6 +488,7 @@ export function buildPeriod(input: PeriodInput): PeriodResult {
     files,
     gstr1: input.gstr1,
     gstr3b: input.gstr3b,
+    ...(combined1a.length && { combined1a }),
     hasDifference: issues.some((i) => i.severity === "difference"),
     netSales: rows.net_after_1a?.taxable ?? null,
     netSalesTax: rows.net_after_1a ? totalTax(rows.net_after_1a) : null,

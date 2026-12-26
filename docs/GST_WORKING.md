@@ -13,7 +13,7 @@ buttons at the top of the page).
 |---|---|---|
 | GSTR-1 JSON (`returns_…_R1_…_offline_others_0.zip`) | Returns Dashboard → GSTR-1 → **Download** → Generate JSON | B2B (incl. reverse charge), B2C (B2CL + B2CS), credit notes and debit notes **separately**, tax free (nil, exempt, non-GST), exports (EXPWP/EXPWOP, SEZ, deemed exports), advances, by IGST/CGST/SGST/cess |
 | GSTR-1 / IFF PDF | GSTR-1 → **View** → Download PDF | Amendments (the JSON has only the amended values, not the difference), ARN and date; cross-check of the JSON |
-| GSTR-1A PDF | GSTR-1A → **View GSTR-1A** → Download PDF (the portal has no 1A JSON) | Every 1A row; credit and debit notes come netted in the PDF, so they show as one net figure in *Credit notes* |
+| GSTR-1A PDF | GSTR-1A → **View GSTR-1A** → Download PDF (the portal has no 1A JSON) | Every 1A row; credit and debit notes come netted in the PDF, so they show as one net figure in *Credit notes*. The combined `GSTR1and1A_…` PDF is refused (it has the whole GSTR-1 in it) |
 | IMS outward file (`IMS_OS_all_R1A_<GSTIN>_<date>.zip`, an Excel) | IMS → Outward supplies → Download (GSTR-1A) | The 1A's B2B documents one by one (tables 4 / 6B / 6C, 9A, 9B, 9C), with the recipient's action (accepted, rejected, pending); no B2C, exempt or advances, amendments without their difference. Used for GSTR 1A when there is no 1A PDF, and as the 1A's documents in GSTR-9 |
 | GSTR-3B PDF | GSTR-3B → **Download** | 3.1(a)–(e), 4A(1)–(5), 4B(1)–(2), 4C, 4D(2), ARN and date |
 | GSTR-2B JSON (`returns_R2B_…json`, quarterly `R2BQ`) | GSTR-2B → **Download** → Generate JSON | ITC available other than reverse charge (after supplier credit notes), reverse charge, ITC not available, ITC rejected |

@@ -33,6 +33,11 @@ const AMENDMENT_TABLES = ["b2ba", "b2cla", "b2csa", "cdnra", "cdnura", "expa", "
 export const GSTR2A_NAME = /(?<![A-Z0-9])(R2A|GSTR[-_ ]?2A)(?![A-Z0-9])/i;
 export const GSTR2A_PROBLEM = "a GSTR-2A JSON (the party's purchases), not its GSTR-1: download the GSTR-1 / IFF JSON (or the GSTR-2B for ITC)";
 
+// The portal's combined GSTR-1 + 1A PDF (GSTR1and1A_<GSTIN>_<MMYYYY>.pdf): it
+// has the whole GSTR-1 in it, so read as a GSTR-1A it would count the month twice
+export const GSTR1_AND_1A_NAME = /GSTR[-_ ]?1[-_ ]?(and|&)[-_ ]?(GSTR[-_ ]?)?1A/i;
+export const GSTR1_AND_1A_PROBLEM = "the portal's combined GSTR-1 and 1A PDF, which has the whole GSTR-1 in it: download the GSTR-1A alone (GSTR-1A → View GSTR-1A → Download PDF, named GSTR1A_…) and upload that";
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // A GSTR-2A JSON has the same shape as a GSTR-1's (gstin, fp, b2b…), but its
 // invoices are the party's purchases. Told apart by its name, or by what only
