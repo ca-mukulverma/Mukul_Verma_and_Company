@@ -105,7 +105,7 @@ const ROWS: [string, RegExp, Shape][] = [
   ["7J", /Net ITC Available for Utili[sz]ation/i, "tax"],
   ["8A", /ITC as per GSTR-?\s*2[AB]/i, "tax"],
   ["8B", /ITC as per sum total of 6\s*\(B\)/i, "tax"],
-  ["8C", /availed in the next financial year/i, "tax"],
+  ["8C", /ITC on inward supplies|availed in the next financial year/i, "tax"],
   ["8D", /^(D\s+)?Difference \[?A\s*-/i, "tax"],
   ["8E", /ITC available but not availed(?! on import)/i, "tax"],
   ["8F", /ITC available but ineligible/i, "tax"],
@@ -125,9 +125,21 @@ const ROWS: [string, RegExp, Shape][] = [
   ["9-OTH", /^Other\b/i, "pay"],
   ["10", /Supplies \/ tax declared through Amendments \(\+\)|Supplies \/ tax declared through/i, "tv"],
   ["11", /Supplies \/ tax reduced through/i, "tv"],
-  ["12", /Reversal of ITC availed during/i, "tax"],
-  ["13", /ITC (of the financial year )?availed (for|in) the (previous|next) financial year|ITC availed for the previous financial year/i, "tax"],
+  ["12", /Reversal of ITC|ITC of the (previous |preceding )?financial year reversed/i, "tax"],
+  ["13", /ITC of the (previous |preceding )?financial year(?! reversed)|(?<!Reversal of )ITC availed/i, "tax"],
 ];
+
+// A filed form always has 8D = 8A – (8B + 8C), so 8C is known from the others.
+// null: a row is missing, or 8C as read agrees with them
+export function filed8c(rows: Record<string, Values>): Values | null {
+  const [a, b, c, d] = [rows["8A"], rows["8B"], rows["8C"], rows["8D"]];
+  if (!a || !b || !d) return null;
+  const cols = ["central", "state", "integrated", "cess"] as const;
+  const right = Object.fromEntries(cols.map((k) => [k, Math.round(((a[k] ?? 0) - (b[k] ?? 0) - (d[k] ?? 0)) * 100) / 100])) as Values;
+  // Only 8D's own figure read as 8C's is put right: a figure typed stays
+  const copied = !c || cols.every((k) => (c[k] ?? 0) === (d[k] ?? 0));
+  return copied && cols.some((k) => Math.abs((right[k] ?? 0) - (c?.[k] ?? 0)) >= 0.01) ? right : null;
+}
 
 function shapeValues(shape: Shape, a: number[]): Values {
   if (shape === "tv") {
@@ -202,6 +214,12 @@ export function readGstr9Pdf(lines: string[]): Gstr9PdfRead {
     }
     rows[code] = shapeValues(shape, a);
     from = at + 1;
+  }
+  const right = kind === "filed" ? filed8c(rows) : null;
+  if (right) {
+    rows["8C"] = right;
+    const i = unread.indexOf("8C");
+    if (i >= 0) unread.splice(i, 1);
   }
   // 6B and 6E: one label, then Inputs / Capital Goods / Input Services
   const typed = (code: string, label: RegExp, parts: [string, RegExp][]) => {

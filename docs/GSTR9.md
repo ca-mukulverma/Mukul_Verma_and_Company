@@ -375,6 +375,17 @@ input and the final summary.
 Positive / negative meaning is shown on each difference, as in the working
 ("positive difference means sales larger in GSTR-1").
 
+**8A against the year's 2Bs.** The Differences tab adds up the twelve monthly
+GSTR-2Bs; 8A goes by the bill's date (April to October next year's 2Bs). The
+summary goes from one to the other (`bridge2b`): less last year's bills in this
+year's 2B, add this year's bills in next year's 2B, and what is left (imports,
+ISD, amended bills…). "Bills" or "Why?" lists them with their tick on the Next
+year tab, and says what 8D would be with all of them ticked.
+
+**Last year's 8C** is read from the start of its (wrapped) label. Where 8D's
+figure was read in its place it is put right as 8A – 8B – 8D, also in a working
+already saved. Table 13 not read: the check on 6A1 goes by 8C.
+
 **Red or green** (`lib/gstr9-tone.ts`), from the department's eye, on every
 difference of ₹1 or more (screens, *How this figure comes up*, Summary PDF and
 Excel):

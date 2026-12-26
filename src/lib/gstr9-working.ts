@@ -3,6 +3,7 @@ import { buildPeriod, DocRead, filedMonthly, markReclaims, monthLabel, PeriodRes
 import { bookRatesOf, claimedTotal, gstr1Rates, YEAR_KEY, type BookRates, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
 import { docNo, purchaseKey, type AmendLine, type OneAImsPart, type PurchaseDoc } from "@/lib/gst-read/detail";
 import { addRateTables, RateTable, rateTableTotal, ROUND_OFF, subRateTables } from "@/lib/gstr9-rates";
+import { filed8c } from "@/lib/gst-read/gstr9";
 import type { R9cState } from "@/lib/gstr9c";
 
 // The GSTR-9 working (docs/GSTR9.md §7–§8): month-wise returns vs books, and
@@ -418,6 +419,14 @@ function splitRcm(b: BookMonth | undefined): BookMonth | undefined {
   return { ...rest, rcmOut: rest.rcmOut ?? rcm };
 }
 
+// Last year's GSTR-9 read before its 8C was found by the start of its label
+// has 8D's figure there: put right from 8A, 8B and 8D
+function withLast8c(portal: NonNullable<WorkingState["portal"]>): NonNullable<WorkingState["portal"]> {
+  const rows = portal.prev?.rows;
+  const right = rows && filed8c(rows);
+  return right ? { ...portal, prev: { ...portal.prev!, rows: { ...rows, "8C": right } } } : portal;
+}
+
 export function readState(raw: unknown): WorkingState {
   const s = (raw && typeof raw === "object" ? raw : {}) as Partial<WorkingState>;
   return {
@@ -432,7 +441,7 @@ export function readState(raw: unknown): WorkingState {
     claimed: s.claimed ?? {},
     issues: s.issues ?? {},
     review: s.review ?? {},
-    portal: s.portal ?? {},
+    portal: withLast8c(s.portal ?? {}),
     oneARate: s.oneARate ?? null,
     oneAByRate: s.oneAByRate && Object.keys(s.oneAByRate).length ? s.oneAByRate : null,
     oneAMonths: s.oneAMonths ?? {},
@@ -1109,6 +1118,26 @@ export function oneAAmend(y: YearReturns): { b2c: Heads; b2b: Heads; unsplit: He
   return { b2c, b2b: subHeads(all, b2c), unsplit };
 }
 
+// The bills that make 8A (by the bill's date) other than the year's twelve
+// GSTR-2Bs (by month): last year's bills in this year's 2B, and this year's
+// in next year's. Only those 8A counts: ITC available, not RCM, ISD or imports
+export interface Bill2b extends PurchaseDoc {
+  // Ticked as claimed on the Next year tab
+  ticked: boolean;
+}
+export interface Bridge2b {
+  prev: Bill2b[];
+  next: Bill2b[];
+}
+export function bridge2b(detail: JobDetail | null, state: WorkingState): Bridge2b | null {
+  if (!detail) return null;
+  const pick = (list: PurchaseDoc[], ticks: string[] | undefined): Bill2b[] => {
+    const set = new Set(ticks ?? []);
+    return list.filter((p) => p.av && !p.rc && (p.t === "inv" || p.t === "C" || p.t === "D")).map((p) => ({ ...p, ticked: set.has(purchaseKey(p)) }));
+  };
+  return { prev: pick(detail.gstr2b.prevYear ?? [], state.claimed?.prev), next: pick(detail.gstr2b.nextYear ?? [], state.claimed?.next) };
+}
+
 // 2B figures for the year, whatever the periods' completeness (8A)
 export function year2b(periods: PeriodResult[], docs: DocRead[]): Heads {
   const byId = new Map(docs.map((d) => [d.id, d.read]));
@@ -1585,8 +1614,10 @@ export function gstr9Checks(
     const prev = st.portal?.prev;
     if (!prev) checks.push({ level: "warn", text: "Last year's filed GSTR-9 is not read: its tables 10–13 (last year's items in this year's returns) can't be checked" });
     else {
-      const p13 = prev.rows["13"];
-      if (p13 && Math.abs(taxOf(p13) - taxOf(g("6A1"))) >= 1) checks.push({ level: "warn", text: `Last year's GSTR-9 table 13 shows ${rupees(taxOf(p13))} of its ITC taken this year; 6A1 here is ${rupees(taxOf(g("6A1")))}` });
+      // Not read: 8C, the same ITC as last year's form has it in table 8
+      const at = prev.rows["13"] ? "table 13" : "table 8C";
+      const p13 = prev.rows["13"] ?? prev.rows["8C"];
+      if (p13 && Math.abs(taxOf(p13) - taxOf(g("6A1"))) >= 1) checks.push({ level: "warn", text: `Last year's GSTR-9 ${at} shows ${rupees(taxOf(p13))} of its ITC taken this year; 6A1 here is ${rupees(taxOf(g("6A1")))}` });
       const p10 = prev.rows["10"];
       const p11 = prev.rows["11"];
       if (p10 || p11) {
@@ -2208,6 +2239,24 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
   // Input
   const r12 = r9("12", "GSTR-9 table 12");
   const r13 = r9("13", "GSTR-9 table 13");
+  // 8A step by step from the 2B figure of the Differences tab
+  const taxOf2b = (list: Bill2b[]): Heads => ({ ...addHeads(...list.map((b) => b.h)), taxable: 0 });
+  const bridge = bridge2b(detail, state);
+  const g2b = y.rows.itc_2b;
+  const steps2b = (): BaseLine[] => {
+    if (!bridge || !g2b) return [];
+    const a8 = { ...headsOf(values.get("8A")?.value), taxable: 0 };
+    const last = taxOf2b(bridge.prev);
+    const later = taxOf2b(bridge.next);
+    const other = subHeads(a8, addHeads(subHeads({ ...g2b, taxable: 0 }, last), later));
+    if (isNil(last, 0.01) && isNil(later, 0.01) && isNil(other, 0.01)) return [];
+    return [
+      line("i2b", "ITC as per the year's GSTR-2Bs, month by month (as on the Differences tab)", [[src("ret:2b", "ITC as per GSTR-2B", { ...g2b, taxable: 0 }, { kind: "returns", key: "2b" }), 1]]),
+      line("i2bPrev", `Less: last year's bills in this year's GSTR-2B (${bridge.prev.length})`, [[src("2b:prev", "Last year's bills in this year's GSTR-2B", last, { kind: "value" }), 1]], { sign: -1 }),
+      line("i2bNext", `Add: this year's bills in next year's GSTR-2B (${bridge.next.length})`, [[src("2b:next", "This year's bills in next year's GSTR-2B", later, { kind: "value" }), 1]]),
+      ...(isNil(other, 0.01) ? [] : [line("i2bOther", "Add: other differences of 8A (imports, ISD, amended bills, a GSTR-2B not saved, or 8A changed)", [[src("2b:other", "Other differences of 8A", other, { kind: "value" }), 1]])]),
+    ];
+  };
   const inp = [
     line("i4a", "ITC availed in GSTR-3B (4A, = 6A)", [[r9("6A", "GSTR-9 6A"), 1]]),
     ...(reclaimed ? [line("iReclaimed", "of which: ITC reversed earlier and reclaimed (GSTR-3B 4D(1), = 6H)", [[reclaimed, 1]])] : []),
@@ -2232,8 +2281,10 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
     line("i6b13", "Add: this year's ITC taken in next year's GSTR-3B (table 13)", [[r13, 1]]),
     line("i6bAdj", "6B of the year (6B – 12 + 13)", [[L("i6b"), 1], [L("i6b12"), -1], [L("i6b13"), 1]], { strong: true }),
     line("i6bDiff", "Difference 6B of the year – books", [[L("i6bAdj"), 1], [L("iBooks"), -1]], { difference: true, books: true }),
-    line("i8a", "ITC as per GSTR-2B (8A)", [[r9("8A", "GSTR-9 8A"), 1]]),
-    line("i8d", "8D: 2B – (6B + 8C)", [[r9("8D", "GSTR-9 8D"), 1]], { difference: true }),
+    ...steps2b(),
+    line("i8a", "ITC as per GSTR-2B by the bill's date (8A)", [[r9("8A", "GSTR-9 8A"), 1]]),
+    line("i8c", "Less: this year's ITC taken in next year's GSTR-3B (8C)", [[r9("8C", "GSTR-9 8C"), 1]], { sign: -1 }),
+    line("i8d", "8D: 2B – (6B + 8C)", [[L("i8a"), 1], [L("i6b"), -1], [L("i8c"), -1]], { difference: true }),
   ];
 
   const rcmOut = [

@@ -3,8 +3,8 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Info } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { monthLabel, type EarlierGroup, type EarlierItems, type EarlierRest, type WorkingState } from "@/lib/gstr9-working";
-import { isNil, type Heads } from "@/lib/gst-read/types";
+import { monthLabel, type Bridge2b, type EarlierGroup, type EarlierItems, type EarlierRest, type WorkingState } from "@/lib/gstr9-working";
+import { addHeads, isNil, type Heads } from "@/lib/gst-read/types";
 import { whySentence, type Why } from "@/lib/gstr9-why";
 import { cn } from "@/lib/utils";
 import { HeadsTd, HeadsTh, headKeys, money } from "./cells";
@@ -157,6 +157,58 @@ export function EarlierPanel({ items, edit, periodName }: { items: EarlierItems 
   );
 }
 
+// Purchase bills between the year's GSTR-2Bs and 8A, with their tick
+function Bills2b({ title, where, list }: { title: string; where: string; list: Bridge2b["prev"] }) {
+  if (!list.length) return null;
+  return (
+    <div className="rounded-md border text-xs">
+      <div className="bg-muted/50 px-3 py-2 text-sm font-semibold">
+        {title}: {list.length}
+      </div>
+      <div className="max-h-72 overflow-auto">
+        <table className="w-full text-xs">
+          <thead className="sticky top-0 bg-background">
+            <tr className="border-b text-muted-foreground">
+              {["Date", "Supplier", "GSTIN", "Number", "In 2B of", where].map((x) => (
+                <th key={x} className="px-2 py-1 text-left font-medium">
+                  {x}
+                </th>
+              ))}
+              <HeadsTh cess />
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((b, i) => (
+              <tr key={i} className="border-b">
+                <td className="whitespace-nowrap px-2 py-0.5">{day(b.d)}</td>
+                <td className="max-w-[14rem] truncate px-2 py-0.5" title={b.nm}>
+                  {b.nm}
+                </td>
+                <td className="px-2 py-0.5 font-mono">{b.g}</td>
+                <td className="px-2 py-0.5">
+                  {b.n}
+                  {b.t === "C" ? " (credit note)" : b.t === "D" ? " (debit note)" : ""}
+                </td>
+                <td className="whitespace-nowrap px-2 py-0.5">{monthLabel(b.m)}</td>
+                <td className={cn("whitespace-nowrap px-2 py-0.5", !b.ticked && "font-medium text-amber-700 dark:text-amber-400")}>{b.ticked ? "Ticked" : "Not ticked"}</td>
+                <HeadsTd h={b.h} cess />
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="font-semibold">
+              <td colSpan={6} className="px-2 py-1">
+                Total
+              </td>
+              <HeadsTd h={addHeads(...list.map((b) => b.h))} cess />
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 export function WhyDialog({ why, where, onClose, edit, periodName, rest, bills }: { bills?: ReactNode; rest?: EarlierRest | null; why: Why | null; where: string; onClose: () => void; edit?: EarlierEdit; periodName: (start: string) => string }) {
   return (
     <Dialog open={!!why} onOpenChange={(o) => !o && onClose()}>
@@ -214,6 +266,8 @@ export function WhyDialog({ why, where, onClose, edit, periodName, rest, bills }
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {n}
               </p>
             ))}
+            {why.bills2b && <Bills2b title="Last year's bills in this year's GSTR-2B (in the monthly 2Bs, not in 8A)" where="Taken this year (6A1)" list={why.bills2b.prev} />}
+            {why.bills2b && <Bills2b title="This year's bills in next year's GSTR-2B (in 8A, not in the year's 2Bs)" where="Taken next year (8C)" list={why.bills2b.next} />}
             {bills}
             {why.steps.flatMap((s) => s.groups ?? []).map((g) => (
               <EarlierGroupBox key={g.id} g={g} edit={edit} periodName={periodName} open={g.lines.length <= 5} />

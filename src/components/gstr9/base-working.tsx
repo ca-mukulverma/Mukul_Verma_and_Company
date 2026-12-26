@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { FileSpreadsheet, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { BaseLine, BaseSection, BaseSource, EarlierItems, WorkingState } from "@/lib/gstr9-working";
+import type { BaseLine, BaseSection, BaseSource, Bridge2b, EarlierItems, WorkingState } from "@/lib/gstr9-working";
 import type { PeriodResult } from "@/lib/gst-read/working";
 import { hasBills, whyBase } from "@/lib/gstr9-why";
 import { TONE_NOTE } from "@/lib/gstr9-tone";
@@ -18,6 +18,9 @@ import { WhyDialog, type EarlierEdit } from "./why";
 
 // Lines with the invoices behind them
 const EARLIER_LINES = new Set(["o1Amend", "oPrevLate", "oPrevAmend", "oPrevFound", "oPrev", "oPrevRest", "oPrevKept"]);
+
+// Lines with 2B bills behind them
+const LINES_2B = new Set(["i2bPrev", "i2bNext", "i8a"]);
 
 // A difference worth a comment: one rupee or more in any head
 const differs = (l: BaseLine) => !!l.difference && !!l.h && Object.values(l.h).some((n) => Math.abs(n) >= 1);
@@ -35,7 +38,10 @@ export function BaseWorkingTab({
   onExcel,
   billsOf,
   periods,
+  bridge,
 }: {
+  // The bills between the year's GSTR-2Bs and 8A
+  bridge: Bridge2b | null;
   billsOf: BillsOf;
   periods: PeriodResult[];
   sections: BaseSection[];
@@ -54,7 +60,7 @@ export function BaseWorkingTab({
   // The line whose figure is asked about
   const [asked, setAsked] = useState<{ section: string; key: string } | null>(null);
   const section = asked ? sections.find((s) => s.title === asked.section) : undefined;
-  const why = asked && section ? whyBase(asked.key, section, sources, items) : null;
+  const why = asked && section ? whyBase(asked.key, section, sources, items, bridge) : null;
   const setNote = (key: string, text: string) => {
     const next = { ...notes };
     if (text.trim()) next[key] = text.slice(0, 2000);
@@ -99,9 +105,9 @@ export function BaseWorkingTab({
                 <tr key={l.key} className={cn("border-b", l.strong && "bg-muted/40 font-semibold")}>
                   <td className="px-2 py-1">
                     {l.label}
-                    {l.h && (l.difference || l.terms.length > 1 || EARLIER_LINES.has(l.key) || hasBills(l.key)) && (
+                    {l.h && (l.difference || l.terms.length > 1 || EARLIER_LINES.has(l.key) || hasBills(l.key) || (LINES_2B.has(l.key) && !!bridge)) && (
                       <button type="button" className="ml-1.5 rounded border border-sky-300 bg-sky-50 px-1.5 text-[11px] font-semibold text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-300" onClick={() => setAsked({ section: s.title, key: l.key })}>
-                        {hasBills(l.key) && !l.difference ? "Bills" : "Why?"}
+                        {(hasBills(l.key) || LINES_2B.has(l.key)) && !l.difference ? "Bills" : "Why?"}
                       </button>
                     )}
                   </td>
