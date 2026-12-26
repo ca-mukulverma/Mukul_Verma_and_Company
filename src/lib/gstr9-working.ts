@@ -1799,11 +1799,30 @@ export interface Comparison {
 const bookNet = (b: BookMonth | undefined): Heads | null =>
   b && (b.sales || b.notes || b.exempt) ? addHeads(subHeads(b.sales ?? ZERO, b.notes ?? ZERO), { ...ZERO, taxable: b.exempt ?? 0 }) : null;
 
+const hasFigures = (b: BookMonth | undefined) => !!b && !!(b.sales || b.notes || b.exempt || b.itc || b.rcmOut || b.rcmIn || b.itcReversed);
+
+// Whether a period's books are in, so that what they don't have (no ITC, no
+// taxable sales…) is nil, not unknown. Tally's books are the whole year's: a
+// month without a voucher is nil too
+function booksIn(state: WorkingState, p: PeriodResult): boolean {
+  if (p.months.some((m) => hasFigures(state.books[m]))) return true;
+  return state.booksSource?.kind === "tally" && Object.values(state.books).some(hasFigures);
+}
+
+// Tally's books mapped but not put in the working yet ("empty"), or read or
+// mapped again after they were put in ("changed"): the differences, summary
+// and 9C don't have them. null: nothing waiting
+export function booksWaiting(state: WorkingState, sources: { pulledAt: string; mapping: { at: string } | null }[]): "empty" | "changed" | null {
+  if (!sources.length || sources.some((s) => !s.mapping)) return null;
+  if (state.booksSource?.kind === "tally") return sources.some((s) => s.mapping!.at > state.booksSource!.at || s.pulledAt > state.booksSource!.at) ? "changed" : null;
+  return state.booksSource || hasFigures(state.booksYear) || Object.values(state.books).some(hasFigures) ? null : "empty";
+}
+
 // Yearly books have no month: null for every period
 function periodBooks(state: WorkingState, p: PeriodResult, pick: (b: BookMonth | undefined) => Heads | null): Heads | null {
   if (state.booksMode === "yearly") return null;
   const list = p.months.map((m) => pick(state.books[m]));
-  return list.every((x) => x === null) ? null : addHeads(...list);
+  return list.every((x) => x === null) ? (booksIn(state, p) ? { ...ZERO } : null) : addHeads(...list);
 }
 
 // total: the year's figure when it isn't the sum of the periods (yearly books)
@@ -1828,7 +1847,7 @@ export function comparisons(periods: PeriodResult[], raw: WorkingState, earlierB
   const state = withBookAdds(raw);
   const yearly = state.booksMode === "yearly";
   const yb = state.booksYear;
-  const yearOf = (pick: (b: BookMonth | undefined) => Heads | null) => (yearly ? pick(yb) : undefined);
+  const yearOf = (pick: (b: BookMonth | undefined) => Heads | null) => (yearly ? (pick(yb) ?? (hasFigures(yb) ? { ...ZERO } : null)) : undefined);
   const g1 = line("g1", "GSTR-1 + 1A net of credit notes", periods.map((p) => p.rows.net_after_1a ?? null));
   const g3 = line("g3", "GSTR-3B sales (3.1 a, b, c, e)", periods.map((p) => p.rows.g3_sales ?? null));
   const books = line("books", `Books: sales less credit notes, with exempt${yearly ? " (typed for the year)" : ""}`, periods.map((p) => periodBooks(state, p, bookNet)), false, yearOf(bookNet));

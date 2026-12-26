@@ -26,7 +26,7 @@ import { R9C_LABELS, STAGE_LABELS, files9c, fyLabel, fyText, needs9cByLaw } from
 import { REASON_TABLES, r9cChecks, r9cFinal, r9cWorking, reasonsOf, tables9c, type R9cInput } from "@/lib/gstr9c";
 import type { PanTurnover } from "@/lib/gstr9-pan";
 import type { ExcelBooks } from "@/lib/gstr9-books-excel";
-import { ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, earlierItems, earlierRowNotes, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
+import { booksWaiting, ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, earlierItems, earlierRowNotes, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
 import type { MatchLine } from "@/lib/gstr9-books";
@@ -542,6 +542,7 @@ function JobPage() {
 
   if (!job || !values) return <Loader2 className="mx-auto mt-10 h-6 w-6 animate-spin" />;
   const readOnly = !!job.bill;
+  const waiting = readOnly ? null : booksWaiting(state, job.books.sources);
   const earlierEdit = { state, onChange: change, readOnly, userName: session?.user?.name ?? "" };
   const problems = checks.filter((c) => c.level === "error").length;
   const has = (kind: string) => job.files.some((f) => f.kind === kind);
@@ -675,6 +676,15 @@ function JobPage() {
       <FlowBar steps={steps} current={tab} onGo={(t) => setTab(t as Tab)} />
       {readOnly && <p className="rounded-md border border-emerald-300 bg-emerald-50 p-2 text-sm dark:bg-emerald-950/30">Filed and billed: the working can be seen and exported, not changed.</p>}
 
+      {waiting && ["differences", "working", "r9c"].includes(tab) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm dark:bg-amber-950/30">
+          <span>{waiting === "empty" ? "The books from Tally are mapped but not in the working yet: sales and ITC as per the books are blank here." : "The books from Tally were read or mapped again after they were filled: the figures here may be the old ones."}</span>
+          <Button size="sm" variant="outline" onClick={() => setTab("tally")}>
+            Open Books from Tally
+          </Button>
+        </div>
+      )}
+
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
         <TabsList className="flex h-auto flex-wrap justify-start">
           <TabsTrigger value="returns">1. Returns &amp; files</TabsTrigger>
@@ -724,6 +734,10 @@ function JobPage() {
             readOnly={readOnly}
             hasDetail={!!detail}
             userName={session?.user?.name ?? ""}
+            reading={reading}
+            onBooks={(b) => setJob((j) => (j ? { ...j, books: b } : j))}
+            // Saved by itself, unless there was unsaved typing before
+            onAutoFilled={() => !dirty && setAutoSave(true)}
           />
         </TabsContent>
         <TabsContent value="rates">
