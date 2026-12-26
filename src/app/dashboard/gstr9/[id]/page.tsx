@@ -234,7 +234,7 @@ function JobPage() {
         // HSN reader changed with it), and one read before the 1A zip's
         // amended documents were counted
         const oldOneA = Object.values(fresh.detail?.gstr1.oneAImsParts ?? {}).some((x) => !x.amend);
-        const stale = !fresh.detail || !fresh.detail.gstr1.hsnMonths || oldOneA || !fresh.detail.gstinChecked || (!!fresh.jsons.latestAt && fresh.jsons.latestAt > fresh.detail.builtAt);
+        const stale = !fresh.detail || !fresh.detail.gstr1.hsnMonths || oldOneA || !fresh.detail.gstinChecked || !fresh.detail.no2a || (!!fresh.jsons.latestAt && fresh.jsons.latestAt > fresh.detail.builtAt);
         if (fresh.jsons.count && (all || (stale && !tried.current.has(jsonKey)))) {
           tried.current.add(jsonKey);
           setReadingText("Reading the GSTR-1 / 2B JSONs invoice by invoice…");

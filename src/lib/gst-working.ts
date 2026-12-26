@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { ComplianceAccess, completeIfReady, computeLocks, frequencyAt, logEvent, partyName } from "@/lib/compliance";
 import { addMonths, dateKey, monthKey, monthsIn, parseDateKey, parseMonthKey, periodEndOf, periodLabel, todayIST, utcDate } from "@/lib/compliance-periods";
 import { GstRead, isNil, totalTax } from "@/lib/gst-read/types";
-import { buildPeriod, DocRead, ItemInfo, markReclaims, PeriodResult, swingIssues, sumRows } from "@/lib/gst-read/working";
+import { buildPeriod, DocRead, filedMonthly, ItemInfo, markReclaims, PeriodResult, swingIssues, sumRows } from "@/lib/gst-read/working";
 
 // The GST working (see docs/GST_WORKING.md): every figure comes from the
 // return files uploaded for the period, never typed in. This file loads the
@@ -106,7 +106,9 @@ export async function loadPeriods(
       const startsHere = mine.filter((i) => i.periodStart.getTime() === m.getTime());
       const quarterStart = [4, 7, 10, 1].includes(m.getUTCMonth() + 1);
       let frequency: ComplianceFrequency = "MONTHLY";
-      const byHand = set?.(key) ?? null;
+      let byHand = set?.(key) ?? null;
+      // Set as quarterly, but its monthly GSTR-3Bs are saved: monthly
+      if (byHand === "QUARTERLY" && filedMonthly(myDocs, monthsOf(m, 3))) byHand = "MONTHLY";
       if (byHand) frequency = byHand;
       else if (startsHere.length) frequency = startsHere.some((i) => i.frequency === "QUARTERLY") ? "QUARTERLY" : "MONTHLY";
       else if (mySub) frequency = frequencyAt(mySub, m);

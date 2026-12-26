@@ -1,4 +1,5 @@
 import { addHeads, Heads, isNil, round2, subHeads, ZERO } from "./types";
+import { isGstr2aJson, isIffJson } from "./sales";
 import { addRateTables, rateKey, RateTable, subRateTables } from "@/lib/gstr9-rates";
 
 // The GSTR-1 and GSTR-2B JSONs of a year read document by document, for the
@@ -436,7 +437,12 @@ export function mergeHsn(lists: HsnLine[][]): HsnLine[] {
 
 export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gstr1Detail; docs: SalesDoc[] } {
   const yearEnd = `${fy + 1}-03`;
-  const usable = files.filter((f) => isGstr1Data(f.data));
+  // A GSTR-2A (purchases) saved as a GSTR-1 is left out. A client's files are
+  // renamed when saved, so one not known by its contents is left out where the
+  // month has its IFF: that month has no other GSTR-1
+  const returns = files.filter((f) => isGstr1Data(f.data) && !isGstr2aJson(f.data, f.fileName));
+  const iffs = new Set(returns.filter((f) => isIffJson(f.data)).map((f) => String(f.data.fp)));
+  const usable = returns.filter((f) => isGstr1A(f) || isIffJson(f.data) || !iffs.has(String(f.data.fp)));
   // Oldest return first; GSTR-1 before its month's GSTR-1A; re-downloads in order
   const ordered = usable
     .map((f) => ({ f, month: monthOfFp(String(f.data.fp)) }))

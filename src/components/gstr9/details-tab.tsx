@@ -302,6 +302,8 @@ function FilingFrequency({ job, busy, onSave }: { job: Gstr9JobDetail; busy: boo
   const set = job.filingQuarters;
   // What the working uses now: a quarter is quarterly when its period is
   const inUse = quarters.filter((q) => job.periods.some((p) => p.start === q && p.quarterly));
+  // Ticked, but the monthly GSTR-3Bs saved say otherwise (lib/gst-read/working.ts filedMonthly)
+  const notUsed = (set ?? []).filter((q) => !inUse.includes(q));
   const toggle = (q: string, on: boolean) => {
     const now = set ?? inUse;
     onSave(quarters.filter((x) => (x === q ? on : now.includes(x))));
@@ -331,9 +333,14 @@ function FilingFrequency({ job, busy, onSave }: { job: Gstr9JobDetail; busy: boo
               </label>
             ))}
           </div>
+          {notUsed.length > 0 && (
+            <p className="text-xs text-amber-700">
+              {notUsed.map(quarterLabel).join(", ")}: taken as monthly, as monthly GSTR-3Bs are saved for it. As a quarter, the first two months&apos; GSTR-3Bs would be left out. Untick it.
+            </p>
+          )}
           <p className="text-xs text-muted-foreground">
-            {set.length
-              ? `Quarterly: ${set.map(quarterLabel).join(", ")}. Every other month is monthly. In a quarter, GSTR-3B (and 2B) is for the quarter, GSTR-1 is in its last month, and the first two months' IFF is optional.`
+            {inUse.length
+              ? `Quarterly: ${inUse.map(quarterLabel).join(", ")}. Every other month is monthly. In a quarter, GSTR-3B (and 2B) is for the quarter, GSTR-1 is in its last month, and the first two months' IFF is optional.`
               : "Monthly all year: no quarter is taken as quarterly, whatever the returns say."}
           </p>
         </>

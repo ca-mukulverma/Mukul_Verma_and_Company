@@ -1000,6 +1000,17 @@ Built: stages 1, 2, 5 and 6, and most of 3 and 4.
 - *To check*: the PDF reader on real portal PDFs; the GSTR 9 WORKING layout
   against the office's Excel.
 
+### Progress (monthly quarters, GSTR-2A files)
+
+- A quarter ticked as quarterly by hand whose first or second month has its own
+  GSTR-3B is taken as monthly, and the page says so: as a quarter, those
+  months' 3Bs were left out of the year (sales, ITC, tax paid).
+- GSTR-2A JSONs (the party's purchases, same shape as a GSTR-1's) are refused
+  on upload. Those saved before are left out by their portal name, or where
+  the month also has its IFF; the bill-wise detail is read again once.
+- A quarter's only GSTR-2B (on its last month) is the quarter's, also when the
+  file was renamed on saving. Tests: `tests/gstr9/monthly-in-quarter.test.mjs`.
+
 ### Progress (GSTR-9C)
 
 - Stage 7: the GSTR-9C tab, reasons, own final mark, PDF, Excel sheet, the

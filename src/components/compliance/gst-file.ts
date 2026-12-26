@@ -1,5 +1,5 @@
 import JSZip from "jszip";
-import { GstRead, pageLines, readGstJson, readGstPdf, TextPiece } from "@/lib/gst-read";
+import { GstRead, isGstr2aJson, pageLines, readGstJson, readGstPdf, TextPiece } from "@/lib/gst-read";
 import { zippedName } from "@/lib/gst-read/ims";
 import type { SheetCells } from "@/lib/gst-read/table8a";
 
@@ -63,4 +63,21 @@ export async function readGstBytes(name: string, data: ArrayBuffer): Promise<Gst
 export async function readGstFile(file: File): Promise<GstRead | null> {
   if (!/\.(json|pdf|zip|xlsx)$/i.test(file.name)) return null;
   return readGstBytes(file.name, await file.arrayBuffer());
+}
+
+// A GSTR-2A JSON (or its ZIP): it looks like a GSTR-1 but holds purchases, so
+// it must not be saved as a return
+export async function isGstr2aFile(file: File): Promise<boolean> {
+  try {
+    if (/\.json$/i.test(file.name)) return isGstr2aJson(JSON.parse(await file.text()), file.name);
+    if (/\.zip$/i.test(file.name)) {
+      const zip = await JSZip.loadAsync(await file.arrayBuffer());
+      const inner = Object.values(zip.files).filter((f) => !f.dir && /\.json$/i.test(f.name));
+      if (inner.length !== 1) return false;
+      return isGstr2aJson(JSON.parse(await inner[0].async("string")), `${file.name} ${inner[0].name}`);
+    }
+  } catch {
+    // Not a JSON or ZIP that opens
+  }
+  return false;
 }

@@ -1,4 +1,5 @@
 import axios from "axios";
+import { GSTR2A_PROBLEM } from "@/lib/gst-read/sales";
 import type { GstRead } from "@/lib/gst-read/types";
 import { canStore, COMPRESSIBLE, CONTENT_TYPES, gzip, sha256Hex } from "@/components/compliance/upload";
 import { apiError } from "@/components/compliance/types";
@@ -28,8 +29,9 @@ export async function uploadGstr9File(
   if (!canStore(file.name)) throw new Error(`${file.name}: upload a PDF, JSON, Excel, CSV, ZIP or image file`);
   let gst: GstRead | null = null;
   if (!want || isMonthlyKind(want.kind)) {
-    const { readGstFile } = await import("@/components/compliance/gst-file");
+    const { isGstr2aFile, readGstFile } = await import("@/components/compliance/gst-file");
     gst = await readGstFile(file).catch(() => null);
+    if (!gst && (await isGstr2aFile(file))) throw new Error(`${file.name}: ${GSTR2A_PROBLEM}`);
     if (!gst && !want) throw new Error(`${file.name}: not a GST return the app can read (GSTR-1, 1A, 3B PDF or 2B JSON)`);
   }
   const kind = want?.kind ?? kindOfRead(gst!);
