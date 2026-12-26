@@ -26,7 +26,7 @@ import { R9C_LABELS, STAGE_LABELS, files9c, fyLabel, fyText, needs9cByLaw } from
 import { REASON_TABLES, r9cChecks, r9cFinal, r9cWorking, reasonsOf, tables9c, type R9cInput } from "@/lib/gstr9c";
 import type { PanTurnover } from "@/lib/gstr9-pan";
 import type { ExcelBooks } from "@/lib/gstr9-books-excel";
-import { booksWaiting, ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, earlierItems, earlierRowNotes, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
+import { booksWaiting, bridge2b, ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, earlierItems, earlierRowNotes, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
 import type { MatchLine } from "@/lib/gstr9-books";
@@ -774,7 +774,7 @@ function JobPage() {
         </TabsContent>
         <TabsContent value="working">
           <div className="space-y-4">
-            <BaseWorkingTab sections={base} sources={full.sources} items={items} edit={earlierEdit} periodName={(start) => periods.find((p) => p.key === start)?.label ?? start} state={state} onChange={change} readOnly={readOnly} onPdf={exportSummaryPdf} onExcel={exportExcel} billsOf={{ jobId: job.id, builtAt: detail?.builtAt ?? null }} periods={job.periods} />
+            <BaseWorkingTab sections={base} sources={full.sources} items={items} edit={earlierEdit} periodName={(start) => periods.find((p) => p.key === start)?.label ?? start} state={state} onChange={change} readOnly={readOnly} onPdf={exportSummaryPdf} onExcel={exportExcel} billsOf={{ jobId: job.id, builtAt: detail?.builtAt ?? null }} periods={job.periods} bridge={bridge2b(detail, state)} />
             <FinalToggle state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} problems={problems} />
             <FinalReview
               state={state}

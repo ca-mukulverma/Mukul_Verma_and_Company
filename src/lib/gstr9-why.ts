@@ -1,6 +1,6 @@
 import { addHeads, type Heads, isNil, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
 import { monthLabel, type PeriodResult, type RowKey } from "@/lib/gst-read/working";
-import { restOut, sumBooks, withBookAdds, type BaseSection, type BaseSource, type BookMonth, type CompareLine, type Comparison, type EarlierGroup, type EarlierItems, type WorkingState } from "@/lib/gstr9-working";
+import { restOut, sumBooks, withBookAdds, type BaseSection, type BaseSource, type BookMonth, type Bridge2b, type CompareLine, type Comparison, type EarlierGroup, type EarlierItems, type WorkingState } from "@/lib/gstr9-working";
 
 // How a figure on the Differences and Summary tabs comes up, step by step
 // (docs/GSTR9.md): what it starts from, what is taken off or added, and the
@@ -27,6 +27,8 @@ export interface Why {
   // false: tax only
   taxable: boolean;
   steps: WhyStep[];
+  // The bills between the year's GSTR-2Bs and 8A
+  bills2b?: Bridge2b;
   // Things worth knowing about the figure
   notes: string[];
 }
@@ -193,7 +195,7 @@ export function whyCompare(key: string, index: number | null, comparison: Compar
 }
 
 // The same for a line of the GSTR 9 summary, from its own terms
-export function whyBase(key: string, section: BaseSection, sources: BaseSource[], items: EarlierItems | null): Why | null {
+export function whyBase(key: string, section: BaseSection, sources: BaseSource[], items: EarlierItems | null, bridge: Bridge2b | null = null): Why | null {
   const lines = new Map(section.lines.map((l) => [l.key, l]));
   const src = new Map(sources.map((s) => [s.id, s]));
   const asked = lines.get(key);
@@ -212,8 +214,36 @@ export function whyBase(key: string, section: BaseSection, sources: BaseSource[]
     const parts = r.terms.length > 1 ? r.terms.map((x) => ({ ...refOf(x.ref), sign: x.sign })).filter((x) => some(x.h)).map((x) => ({ label: x.label, sign: x.sign, h: x.h! })) : undefined;
     return plain({ key: r.key, label: r.label, sign: t.sign, h: r.h, parts: parts?.length ? parts : undefined, groups: groupsOf(r.key), rest: r.key === "oPrev" || r.key === "oPrevRest" || r.key === "rest:earlier" || r.key === "rest:kept" });
   });
+  // 8A comes from the portal's file or the 2Bs: shown from the 2B figure of
+  // the Differences tab, line by line as on the summary
+  if (key === "i8a" && lines.has("i2b")) steps.splice(0, steps.length, ...["i2b", "i2bPrev", "i2bNext", "i2bOther"].flatMap((k) => (lines.has(k) ? [{ key: k, label: refOf(`line:${k}`).label, sign: k === "i2bPrev" ? (-1 as const) : (1 as const), h: lines.get(k)!.h }] : [])));
+  const about2b = !!bridge && ["i2bPrev", "i2bNext", "i8a", "i8d"].includes(key) && bridge.prev.length + bridge.next.length > 0;
   steps.push({ key: "answer", label: asked.difference ? "Difference" : asked.label, sign: null, h: asked.h });
-  return { diff: asked.difference ? key : null, title: asked.label, taxable: section.taxable, steps, notes: [] };
+  return { diff: asked.difference ? key : null, title: asked.label, taxable: section.taxable, steps, notes: about2b ? notes2b(bridge!, lines) : [], ...(about2b && { bills2b: key === "i2bPrev" ? { prev: bridge!.prev, next: [] } : key === "i2bNext" ? { prev: [], next: bridge!.next } : bridge! }) };
+}
+
+// What the bills not ticked on the Next year tab do to 8D
+function notes2b(bridge: Bridge2b, lines: Map<string, { h: Heads | null }>): string[] {
+  const open = (list: Bridge2b["prev"]) => list.filter((b) => !b.ticked);
+  const tax = (list: Bridge2b["prev"]): Heads => ({ ...addHeads(...list.map((b) => b.h)), taxable: 0 });
+  const heads = (h: Heads) => `IGST ${inr(h.igst)}, CGST ${inr(h.cgst)}, SGST ${inr(h.sgst)}${h.cess ? `, cess ${inr(h.cess)}` : ""}`;
+  const prev = open(bridge.prev);
+  const next = open(bridge.next);
+  const notes: string[] = [];
+  // 6A1 more than the bills ticked: from last year's table 13 or typed, so
+  // it can already have these bills
+  const a1 = lines.get("i6a1")?.h ?? ZERO;
+  const byHand = some(subHeads({ ...a1, taxable: 0 }, tax(bridge.prev.filter((b) => b.ticked))));
+  if (prev.length)
+    notes.push(
+      byHand
+        ? `${prev.length} bill(s) of last year in this year's GSTR-2B are not ticked (${heads(tax(prev))}). 6A1 is not from the ticks here: see that it has them if their ITC was taken in this year's GSTR-3B.`
+        : `${prev.length} bill(s) of last year in this year's GSTR-2B are not ticked (${heads(tax(prev))}). If their ITC was taken in this year's GSTR-3B, tick them on the Next year tab: they go to 6A1 and out of 6B. Until then 8D is less by this.`
+    );
+  if (next.length) notes.push(`${next.length} bill(s) of this year in next year's GSTR-2B are not ticked (${heads(tax(next))}). Tick on the Next year tab those claimed in next year's GSTR-3B (8C); the ITC of the rest goes in 8E or 8F. Until then 8D is more by this.`);
+  const d = lines.get("i8d")?.h;
+  if (d && !byHand && prev.length + next.length) notes.push(`With all of these ticked, 8D would be ${heads(subHeads(addHeads(d, tax(prev)), tax(next)))}.`);
+  return notes;
 }
 
 export const inr = (n: number) => `${n < 0 ? "-" : ""}₹${Math.abs(round2(n)).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

@@ -66,6 +66,7 @@ const RETURN_KEYS: Record<string, { label: string; row: RowKey }> = {
   g1: { label: "Sales as per GSTR-1 + 1A (net)", row: "net_after_1a" },
   "3bReversed": { label: "ITC reversed in GSTR-3B (4B)", row: "itc_rev" },
   "3bReclaimed": { label: "ITC reclaimed in GSTR-3B, reversed earlier (4D(1), in 4A)", row: "itc_recl" },
+  "2b": { label: "ITC as per GSTR-2B (other than RCM)", row: "itc_2b" },
   "3bRcm": { label: "RCM output: liability as per GSTR-3B 3.1(d)", row: "rcm_out" },
   "3bRcmItc": { label: "RCM input: ITC on RCM as per GSTR-3B 4A(2) + 4A(3)", row: "rcm_in" },
 };
