@@ -12,7 +12,7 @@ import { addHeads, ZERO, type Heads } from "@/lib/gst-read/types";
 import { monthLabel } from "@/lib/gst-read/working";
 import { rateLabel, sortRateKeys } from "@/lib/gstr9-rates";
 import { acceptSuggestion, isCorrected, itc6bSplit, keepAsEntered, ROLE_LABELS, workOutBooks, type BooksResult, type BooksSource, type JobBooks, type Mapping, type Suggestion, type TallyBooksFile, type VoucherFilter } from "@/lib/gstr9-books";
-import { sumBooks, type BookMonth, type Itc6bBill, type Values, type VoucherReview, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
+import { booksWaiting, sumBooks, type BookMonth, type Itc6bBill, type Values, type VoucherReview, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import { addRateTables } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
 import { AmountInput, HeadsTd, HeadsTh, money } from "./cells";
@@ -47,6 +47,9 @@ export function TallyTab({
   readOnly,
   hasDetail,
   userName,
+  reading,
+  onBooks,
+  onAutoFilled,
 }: {
   job: Job;
   periods: WorkPeriod[];
@@ -57,6 +60,12 @@ export function TallyTab({
   readOnly: boolean;
   hasDetail: boolean;
   userName: string;
+  // The page is reading files into the working: nothing is filled meanwhile
+  reading: boolean;
+  // The companies or a mapping changed (kept when the tab is opened again)
+  onBooks: (books: JobBooks) => void;
+  // The books went into the working by themselves
+  onAutoFilled: () => void;
 }) {
   const [books, setBooks] = useState<JobBooks>(initial);
   const [files, setFiles] = useState<Record<string, TallyBooksFile | "loading" | { error: string }>>({});
@@ -78,6 +87,7 @@ export function TallyTab({
     try {
       const { data } = await axios.put<JobBooks>(`/api/gstr9/jobs/${job.id}/books`, body);
       setBooks(data);
+      onBooks(data);
       return data;
     } catch (e) {
       toast.error(apiError(e, "Couldn't save"));
@@ -95,7 +105,7 @@ export function TallyTab({
 
   const fill = async () => {
     if (!result) return;
-    const typed = Object.values(state.books ?? {}).some((m) => m && Object.keys(m).length) || !!state.booksYear;
+    const typed = Object.values(state.books ?? {}).some((m) => m && Object.keys(m).length) || Object.keys(state.booksYear ?? {}).length > 0;
     if (typed && !confirm("Replace the books typed in the Books tab (and their rates) with these figures from Tally?")) return;
     if (result.bothSides.length && !confirm(`${result.bothSides.map((b) => b.ledger).join(", ")} carry both output tax and ITC but are mapped one way only: the output tax and ITC are wrong. Fill anyway?`)) return;
     if (result.partGst.length && !confirm(`${result.partGst.length} scheme / discount / credit note ledger(s) have GST in some entries only but are mapped one way for all: the taxable value of credit notes is wrong. Fill anyway?`)) return;
@@ -152,6 +162,19 @@ export function TallyTab({
       { duration: 10_000 }
     );
   };
+
+  // Mapped, nothing to decide and no books in the working yet: put in by
+  // itself, once, so the differences and summary have them
+  const waiting = booksWaiting(state, books.sources);
+  const clean = !!result && loaded.length === books.sources.length && !result.bothSides.length && !result.partGst.length && !result.unmapped.length && !result.suggestions.length;
+  const autoFill = waiting === "empty" && clean && hasDetail && !reading && !readOnly && !state.final && !(state.bookAdds ?? []).length && state.booksMode !== "yearly";
+  const autoFilled = useRef(false);
+  useEffect(() => {
+    if (!autoFill || autoFilled.current) return;
+    autoFilled.current = true;
+    fill().then(onAutoFilled);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoFill]);
 
   return (
     <div className="space-y-3">
@@ -332,7 +355,7 @@ export function TallyTab({
       {result && (
         <>
           <ReviewPanel result={result} sources={loaded} state={state} onChange={onChange} readOnly={readOnly} userName={userName} />
-          <Summary result={result} periods={periods} sources={loaded} allMapped={allMapped} readOnly={readOnly} onFill={fill} filledAt={state.booksSource?.kind === "tally" ? state.booksSource.at : null} state={state} onChange={onChange} />
+          <Summary result={result} periods={periods} sources={loaded} allMapped={allMapped} readOnly={readOnly} onFill={fill} waiting={waiting} filledAt={state.booksSource?.kind === "tally" ? state.booksSource.at : null} state={state} onChange={onChange} />
         </>
       )}
 
@@ -553,6 +576,7 @@ function Summary({
   allMapped,
   readOnly,
   onFill,
+  waiting,
   filledAt,
   state,
   onChange,
@@ -563,6 +587,7 @@ function Summary({
   allMapped: boolean;
   readOnly: boolean;
   onFill: () => void;
+  waiting: "empty" | "changed" | null;
   filledAt: string | null;
   state: WorkingState;
   onChange: (next: WorkingState) => void;
@@ -607,6 +632,11 @@ function Summary({
         )}
       </div>
       <div className="space-y-1 px-3">
+        {waiting && !readOnly && (
+          <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+            {waiting === "empty" ? "These figures are not in the working yet: the differences, summary and GSTR-9C don't have them." : "The books were read or mapped again after they were filled: the differences, summary and GSTR-9C may have the old figures."} Press &quot;Fill the Books tab with these&quot;.
+          </p>
+        )}
         {!allMapped && <p className="text-xs font-medium text-amber-700 dark:text-amber-400">Not every company is mapped: these figures are incomplete.</p>}
         {result.unmapped.length > 0 && (
           <details className="text-xs">
