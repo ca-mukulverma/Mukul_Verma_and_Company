@@ -701,6 +701,18 @@ GSTR 9 working), shows the figure it starts from, what is taken off or added,
 the result, and the invoices behind it. It says so when the books seem to hold
 an earlier year's entry already.
 
+**The bills behind a sales figure** (`src/lib/gstr9-bills.ts`,
+`src/components/gstr9/bills.tsx`): the same window lists the GSTR-1 / IFF /
+GSTR-1A bills of the period (or the year) as filed, in four parts: Sales, Debit
+notes, Credit notes and Amendments (the change made), each with its return. The
+Returns tab's GSTR-1 and GSTR-3B sales figures and the GSTR 9 summary's sales
+lines open it too. B2C small and exempt sales are filed as totals, so they are
+shown by state / month. The parts always add up to the figure: what no saved
+file gives bill by bill (a GSTR-1A known only from its PDF, advances, an
+amendment whose original isn't read) is a line "Not bill by bill" with the
+reason. The bills (`FiledBill`) are kept with the matching documents in storage;
+a detail read before that is read again when the GSTR-9 is opened.
+
 Checks on screen (the same idea as the tool's *Validate*): 4N and 5N add up;
 6J and 8D explained; table 7 split equals the 3B reversal; CGST = SGST where
 the form needs it; HSN totals = taxable value of tables 4 and 5 (by rate);

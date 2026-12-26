@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import axios from "axios";
 import { toast } from "sonner";
@@ -14,6 +14,7 @@ import { ANNUAL_KINDS, FILE_KIND_LABELS, isMonthlyKind, type Gstr9FileKind } fro
 import type { ClientRef } from "@/components/compliance/return-save";
 import type { Gstr9JobDetail } from "@/lib/gstr9-server";
 import { cn } from "@/lib/utils";
+import { BillsDialog } from "./bills";
 import { HeadsTd, HeadsTh } from "./cells";
 import { uploadGstr9File } from "./upload";
 import { identifyFiles, looksLikeMonthlyReturn, type Identified } from "./identify";
@@ -27,13 +28,16 @@ import { YearDownloads } from "./year-downloads";
 export const periodName = (p: Pick<PeriodResult, "start" | "months" | "quarterly">, label: (m: string) => string) =>
   p.quarterly ? `${label(p.months[0])} – ${label(p.months[p.months.length - 1])}` : label(p.start);
 
-export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onChanged: () => void; label: (m: string) => string }) {
+export function ReturnsTab({ job, onChanged, label, builtAt }: { builtAt: string | null; job: Gstr9JobDetail; onChanged: () => void; label: (m: string) => string }) {
   const queue = useGstDownloads();
   const fileInput = useRef<HTMLInputElement>(null);
   const annualInput = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState<string | null>(null);
   const [annualKind, setAnnualKind] = useState<Gstr9FileKind>("R9_SYSTEM_PDF");
   const party = !job.regular;
+  // The period whose sales figure is clicked: its bills are shown
+  const [billsOf, setBillsOf] = useState<{ p: PeriodResult; g3: boolean } | null>(null);
+  const billPeriods = useMemo(() => (billsOf ? [billsOf.p] : null), [billsOf]);
 
   // Every missing file, an outside party's too: its GSTR-1 JSON is asked for
   // on the portal and collected later from the download bar, with its login
@@ -165,6 +169,7 @@ export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onC
 
   return (
     <div className="space-y-4">
+      <BillsDialog of={{ jobId: job.id, builtAt }} periods={billPeriods} title={billsOf ? `Sales of ${periodName(billsOf.p, label)}${billsOf.g3 ? ". GSTR-3B is filed in totals, without bills: these are the bills of GSTR-1 and GSTR-1A" : ""}` : ""} onClose={() => setBillsOf(null)} />
       <div className="flex flex-wrap items-center gap-2">
         {queue && (
           <Button onClick={download} variant="default">
@@ -273,7 +278,7 @@ export function ReturnsTab({ job, onChanged, label }: { job: Gstr9JobDetail; onC
                   )}
                 </td>
                 {GROUPS.map((g) => (
-                  <HeadsTd key={g.key} h={p.rows[g.key] ?? null} taxable={g.taxable} />
+                  <HeadsTd key={g.key} h={p.rows[g.key] ?? null} taxable={g.taxable} onClick={g.key === "net_after_1a" || g.key === "g3_sales" ? () => setBillsOf({ p, g3: g.key === "g3_sales" }) : undefined} />
                 ))}
               </tr>
             ))}

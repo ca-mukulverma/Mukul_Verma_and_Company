@@ -56,6 +56,30 @@ export interface SalesDoc {
   r: Record<string, Heads>;
 }
 
+// One bill as filed in the year's GSTR-1, IFF or GSTR-1A, return by return
+// (not as corrected later): what each return's figure is made of
+export interface FiledBill {
+  // The return's month and form
+  m: string;
+  f: "1" | "IFF" | "1A";
+  k: "sale" | "cn" | "dn" | "amend";
+  s: Sec;
+  g?: string;
+  n?: string;
+  // Date (B2CS / nil: the 1st of the month)
+  d: string;
+  typ?: string;
+  rc?: boolean;
+  // B2CS: the state code
+  pos?: string;
+  // As filed, a credit note positive too. An amendment: the change made
+  // (null: its original isn't in a return read), the original's number and
+  // the value now
+  h: Heads | null;
+  o?: string;
+  now?: Heads;
+}
+
 export interface ChangeLine {
   sec: Sec;
   gstin?: string;
@@ -435,7 +459,43 @@ export function mergeHsn(lists: HsnLine[][]): HsnLine[] {
   return [...out.values()].sort((a, b) => a.hsn.localeCompare(b.hsn) || Number(a.rate) - Number(b.rate));
 }
 
-export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gstr1Detail; docs: SalesDoc[] } {
+const AMENDED_TABLES = ["b2ba", "b2cla", "expa", "cdnra", "cdnura", "b2csa"];
+
+function filedBills(fy: number, ordered: { f: ReturnFile; month: string }[], amendments: AmendLine[]): FiledBill[] {
+  // A return's files together: one saved twice counts once
+  const byReturn = new Map<string, { month: string; form: FiledBill["f"]; docs: Map<string, Doc> }>();
+  for (const { f, month } of ordered) {
+    if (month < `${fy}-04` || month > `${fy + 1}-03`) continue;
+    const form = isGstr1A(f) ? "1A" : isIffJson(f.data) ? "IFF" : "1";
+    const at = byReturn.get(`${month}|${form}`) ?? { month, form, docs: new Map<string, Doc>() };
+    byReturn.set(`${month}|${form}`, at);
+    const own = { ...f.data, ...Object.fromEntries(AMENDED_TABLES.map((t) => [t, undefined])) };
+    readReturn({ ...f, data: own }, at.docs, new Map(), new Map(), new Map());
+  }
+  const out: FiledBill[] = [];
+  for (const { month, form, docs } of byReturn.values())
+    for (const d of docs.values())
+      out.push({
+        m: month,
+        f: form,
+        k: d.note === "C" ? "cn" : d.note === "D" ? "dn" : "sale",
+        s: d.sec,
+        ...(d.gstin && { g: d.gstin }),
+        ...(d.num && { n: d.num }),
+        d: d.date,
+        ...(d.type && d.type !== "R" && { typ: d.type }),
+        ...(d.rcm && { rc: true }),
+        ...(d.sec === "b2cs" && { pos: d.key.split("|")[2] }),
+        h: docTotal(d),
+      });
+  for (const a of amendments) {
+    const form = a.oneA ? "1A" : byReturn.has(`${a.filed}|IFF`) ? "IFF" : "1";
+    out.push({ m: a.filed, f: form, k: "amend", s: a.sec, ...(a.gstin && { g: a.gstin }), ...(a.num && { n: a.num }), ...(a.orig && { o: a.orig }), d: a.date, h: a.change, now: a.now });
+  }
+  return out;
+}
+
+export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gstr1Detail; docs: SalesDoc[]; bills: FiledBill[] } {
   const yearEnd = `${fy + 1}-03`;
   // A GSTR-2A (purchases) saved as a GSTR-1 is left out. A client's files are
   // renamed when saved, so one not known by its contents is left out where the
@@ -553,6 +613,7 @@ export function buildGstr1Detail(fy: number, files: ReturnFile[]): { detail: Gst
       amendments,
     },
     docs: salesDocs,
+    bills: filedBills(fy, ordered, amendments),
   };
 }
 

@@ -234,7 +234,7 @@ function JobPage() {
         // HSN reader changed with it), and one read before the 1A zip's
         // amended documents were counted
         const oldOneA = Object.values(fresh.detail?.gstr1.oneAImsParts ?? {}).some((x) => !x.amend);
-        const stale = !fresh.detail || !fresh.detail.gstr1.hsnMonths || oldOneA || !fresh.detail.gstinChecked || !fresh.detail.no2a || (!!fresh.jsons.latestAt && fresh.jsons.latestAt > fresh.detail.builtAt);
+        const stale = !fresh.detail || !fresh.detail.gstr1.hsnMonths || oldOneA || !fresh.detail.gstinChecked || !fresh.detail.no2a || !fresh.detail.bills || (!!fresh.jsons.latestAt && fresh.jsons.latestAt > fresh.detail.builtAt);
         if (fresh.jsons.count && (all || (stale && !tried.current.has(jsonKey)))) {
           tried.current.add(jsonKey);
           setReadingText("Reading the GSTR-1 / 2B JSONs invoice by invoice…");
@@ -708,7 +708,7 @@ function JobPage() {
           <div className="rounded-md border p-3">
             <ChecksList checks={checks.filter((c) => /not saved|differ/.test(c.text)).length ? checks.filter((c) => /not saved|differ/.test(c.text)) : [{ level: "ok", text: "Every return of the year is saved" }]} />
           </div>
-          <ReturnsTab job={job} onChanged={() => load(true)} label={monthLabel} />
+          <ReturnsTab job={job} onChanged={() => load(true)} label={monthLabel} builtAt={detail?.builtAt ?? null} />
         </TabsContent>
         <TabsContent value="books">
           <BooksTab
@@ -764,7 +764,7 @@ function JobPage() {
           <NextYearTab job={job} detail={detail} state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} />
         </TabsContent>
         <TabsContent value="differences">
-          <DifferencesTab comparisons={cmp} periodNames={periods.map((p) => p.label)} periods={job.periods} items={items} work={work} edit={earlierEdit} />
+          <DifferencesTab comparisons={cmp} periodNames={periods.map((p) => p.label)} periods={job.periods} items={items} work={work} edit={earlierEdit} billsOf={{ jobId: job.id, builtAt: detail?.builtAt ?? null }} />
         </TabsContent>
         <TabsContent value="gstr9">
           <div className="space-y-4">
@@ -774,7 +774,7 @@ function JobPage() {
         </TabsContent>
         <TabsContent value="working">
           <div className="space-y-4">
-            <BaseWorkingTab sections={base} sources={full.sources} items={items} edit={earlierEdit} periodName={(start) => periods.find((p) => p.key === start)?.label ?? start} state={state} onChange={change} readOnly={readOnly} onPdf={exportSummaryPdf} onExcel={exportExcel} />
+            <BaseWorkingTab sections={base} sources={full.sources} items={items} edit={earlierEdit} periodName={(start) => periods.find((p) => p.key === start)?.label ?? start} state={state} onChange={change} readOnly={readOnly} onPdf={exportSummaryPdf} onExcel={exportExcel} billsOf={{ jobId: job.id, builtAt: detail?.builtAt ?? null }} periods={job.periods} />
             <FinalToggle state={state} onChange={change} readOnly={readOnly} userName={session?.user?.name ?? ""} problems={problems} />
             <FinalReview
               state={state}

@@ -17,6 +17,9 @@ export interface JobDetail {
   gstinChecked?: boolean;
   // Read with GSTR-2A files left out; missing in an older one, read again
   no2a?: boolean;
+  // The bills as filed are kept with the documents; missing in an older one,
+  // read again
+  bills?: boolean;
   gstr1: Gstr1Detail;
   gstr2b: Gstr2bDetail;
   docs: { sales: number; purchases: number };

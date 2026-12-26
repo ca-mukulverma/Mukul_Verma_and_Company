@@ -2,7 +2,7 @@ import { askTallyExtension, tallyStatus } from "@/components/billing/tally-exten
 import { baseFromName, parseGroups, parseLedgers, parseStockItems, parseVouchers, parseVoucherTypes, type TallyBooksFile, type TallyVoucher } from "@/lib/gstr9-books";
 import { tallyError } from "@/lib/tally-xml";
 import { uploadGstr9File } from "./upload";
-import type { PurchaseDoc, SalesDoc } from "@/lib/gst-read/detail";
+import type { PurchaseDoc, FiledBill, SalesDoc } from "@/lib/gst-read/detail";
 
 // Getting a client's books out of Tally for GSTR-9 (docs/GSTR9.md §7.5): the
 // Tally extension (1.4.0 on) on the PC where TallyPrime has the company
@@ -113,7 +113,7 @@ export async function loadBooksFile(fileId: string): Promise<TallyBooksFile> {
 }
 
 // The returns' documents read on the server (gzipped JSON in storage)
-export async function loadDetailDocs(jobId: string): Promise<{ sales: SalesDoc[]; purchases: PurchaseDoc[] }> {
+export async function loadDetailDocs(jobId: string): Promise<{ sales: SalesDoc[]; purchases: PurchaseDoc[]; bills?: FiledBill[] }> {
   const res = await fetch(`/api/gstr9/jobs/${jobId}/detail`);
   const body = await res.json();
   if (!res.ok) throw new Error(body?.error ?? "The JSONs are not read yet");
