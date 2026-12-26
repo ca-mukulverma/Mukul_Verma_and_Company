@@ -1,5 +1,5 @@
 import { addHeads, addPayments, Gstr2bRead, Gstr3bRead, Heads, isNil, netSales, Payment3b, paymentUsable, round2, subHeads, totalTax, ZERO } from "@/lib/gst-read/types";
-import { buildPeriod, DocRead, markReclaims, monthLabel, PeriodResult, RowKey, sumRows } from "@/lib/gst-read/working";
+import { buildPeriod, DocRead, filedMonthly, markReclaims, monthLabel, PeriodResult, RowKey, sumRows } from "@/lib/gst-read/working";
 import { bookRatesOf, claimedTotal, gstr1Rates, YEAR_KEY, type BookRates, type Hsn17Line, type JobDetail } from "@/lib/gstr9-detail";
 import { docNo, purchaseKey, type AmendLine, type OneAImsPart, type PurchaseDoc } from "@/lib/gst-read/detail";
 import { addRateTables, RateTable, rateTableTotal, ROUND_OFF, subRateTables } from "@/lib/gstr9-rates";
@@ -22,14 +22,15 @@ function addMonth(month: string, n: number) {
 }
 
 // quarters: the quarters filed quarterly, set by hand on the job (null: from
-// the returns)
+// the returns). One whose monthly GSTR-3Bs are saved stays monthly: as a
+// quarter, its first two months' 3Bs would be left out of the year
 export function buildPartyPeriods(docs: DocRead[], first: string, last: string, quarters: string[] | null = null): PeriodResult[] {
   const periods: PeriodResult[] = [];
   for (let m = first; m <= last; ) {
     const quarterStart = ["04", "07", "10", "01"].includes(m.slice(5, 7));
     const end = addMonth(m, 2);
     const quarterly =
-      quarterStart && end <= last && (quarters ? quarters.includes(m) : docs.some((d) => d.read.form === "GSTR3B" && d.read.quarterly && d.read.month === end));
+      quarterStart && end <= last && (quarters ? quarters.includes(m) && !filedMonthly(docs, [m, addMonth(m, 1), end]) : docs.some((d) => d.read.form === "GSTR3B" && d.read.quarterly && d.read.month === end));
     const months = quarterly ? [m, addMonth(m, 1), end] : [m];
     periods.push(buildPeriod({ start: m, months, quarterly, docs: docs.filter((d) => months.includes(d.read.month)), gstr1: null, gstr3b: null }));
     m = addMonth(m, months.length);

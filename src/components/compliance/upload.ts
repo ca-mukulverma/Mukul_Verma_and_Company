@@ -1,5 +1,6 @@
 import axios from "axios";
 import type { SheetItem } from "./types";
+import { GSTR2A_PROBLEM } from "@/lib/gst-read/sales";
 import type { GstRead } from "@/lib/gst-read";
 
 // Uploads a file straight to Cloudflare R2: the browser works out its SHA-256
@@ -61,6 +62,10 @@ export async function uploadComplianceFile(
   if (target.gst === undefined && target.itemId && RETURN_KINDS.includes(target.kind)) {
     const { readGstFile } = await import("./gst-file");
     target = { ...target, gst: await readGstFile(file) };
+  }
+  if (RETURN_KINDS.includes(target.kind) && !target.gst) {
+    const { isGstr2aFile } = await import("./gst-file");
+    if (await isGstr2aFile(file)) throw new Error(`${file.name}: ${GSTR2A_PROBLEM}`);
   }
   // Which GSTINs it shows: the server refuses another party's file
   const { fileGstins } = await import("./file-gstins");

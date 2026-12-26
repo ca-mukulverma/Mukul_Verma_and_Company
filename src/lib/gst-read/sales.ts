@@ -29,9 +29,28 @@ const itemsTotal = (items: { itm_det?: ItemValues }[] | undefined) =>
 const EXPORT_TYPES = new Set(["SEWP", "SEWOP", "DE"]);
 const AMENDMENT_TABLES = ["b2ba", "b2cla", "b2csa", "cdnra", "cdnura", "expa", "ata", "txpda"];
 
+// The portal's name for a GSTR-2A file (returns_<date>_R2A_<GSTIN>_R2A_others_0.json)
+export const GSTR2A_NAME = /(?<![A-Z0-9])(R2A|GSTR[-_ ]?2A)(?![A-Z0-9])/i;
+export const GSTR2A_PROBLEM = "a GSTR-2A JSON (the party's purchases), not its GSTR-1: download the GSTR-1 / IFF JSON (or the GSTR-2B for ITC)";
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
-export function isGstr1Json(data: any): boolean {
-  return !!data && typeof data === "object" && /^(0[1-9]|1[0-2])20\d{2}$/.test(data.fp ?? "") && typeof data.gstin === "string";
+// A GSTR-2A JSON has the same shape as a GSTR-1's (gstin, fp, b2b…), but its
+// invoices are the party's purchases. Told apart by its name, or by what only
+// the buyer's side has: the supplier's GSTR-1 date and period, and whether
+// their GSTR-3B is filed or registration cancelled
+export function isGstr2aJson(data: any, fileName = ""): boolean {
+  if (!data || typeof data !== "object" || !/^(0[1-9]|1[0-2])20\d{2}$/.test(data.fp ?? "")) return false;
+  if (GSTR2A_NAME.test(fileName)) return true;
+  return ["b2b", "b2ba", "cdn", "cdna", "cdnr", "cdnra"].some(
+    (t) => Array.isArray(data[t]) && data[t].some((p: any) => !!p && typeof p === "object" && ["cfs3b", "fldtr1", "flprdr1", "dtcancel"].some((k) => k in p))
+  );
+}
+
+// A month whose return is an IFF: a quarterly filer's month, not the quarter's last
+export const isIffJson = (data: any): boolean => data?.filing_typ === "Q" && ![3, 6, 9, 12].includes(Number(String(data.fp).slice(0, 2)));
+
+export function isGstr1Json(data: any, fileName = ""): boolean {
+  return !!data && typeof data === "object" && /^(0[1-9]|1[0-2])20\d{2}$/.test(data.fp ?? "") && typeof data.gstin === "string" && !isGstr2aJson(data, fileName);
 }
 
 export function readGstr1Json(data: any, fileName: string): SalesRead {
@@ -58,9 +77,7 @@ export function readGstr1Json(data: any, fileName: string): SalesRead {
   rows.advances = subHeads(itemsTotal((data.at ?? []).flatMap((a: any) => a.itms ?? [])), itemsTotal((data.txpd ?? []).flatMap((a: any) => a.itms ?? [])));
 
   const fp: string = data.fp;
-  const monthNo = Number(fp.slice(0, 2));
-  const quarterly = data.filing_typ === "Q";
-  const form = /r1a|gstr-?1a/i.test(fileName) ? "GSTR1A" : quarterly && ![3, 6, 9, 12].includes(monthNo) ? "IFF" : "GSTR1";
+  const form = /r1a|gstr-?1a/i.test(fileName) ? "GSTR1A" : isIffJson(data) ? "IFF" : "GSTR1";
   return {
     form,
     source: "JSON",

@@ -1,3 +1,4 @@
+import { GSTR2A_NAME } from "./sales";
 import {
   addHeads,
   FORM_LABELS,
@@ -173,6 +174,19 @@ function latest<T extends GstRead>(docs: DocRead[], match: (r: GstRead) => r is 
   return found ? { doc: found, read: found.read as T } : null;
 }
 
+// The month's GSTR-1 / IFF JSONs. One read before GSTR-2A files (the party's
+// purchases) were told apart is left out: by its name, or where the month has
+// its IFF, as that month has no other GSTR-1
+function salesJsons(docs: DocRead[], month: string): DocRead[] {
+  const all = docs.filter((d) => isSales(["GSTR1", "IFF"], "JSON", month)(d.read) && !GSTR2A_NAME.test(d.fileName));
+  const iffs = all.filter((d) => d.read.form === "IFF");
+  return iffs.length ? iffs : all;
+}
+
+// A quarter with a GSTR-3B for its first or second month was filed monthly:
+// a quarterly filer has only the quarter's, saved on its last month
+export const filedMonthly = (docs: DocRead[], quarterMonths: string[]) => docs.some((d) => d.read.form === "GSTR3B" && quarterMonths.slice(0, -1).includes(d.read.month));
+
 const isSales = (forms: string[], source: string, month: string) => (r: GstRead): r is SalesRead =>
   forms.includes(r.form) && r.source === source && r.month === month;
 
@@ -264,7 +278,8 @@ export function buildPeriod(input: PeriodInput): PeriodResult {
   for (const month of months) {
     const iff = quarterly && month !== last;
     const name = iff ? "IFF" : "GSTR-1";
-    const json = latest(docs, isSales(["GSTR1", "IFF"], "JSON", month));
+    const jsons = salesJsons(docs, month);
+    const json = latest(jsons, isSales(["GSTR1", "IFF"], "JSON", month));
     const pdf = latest(docs, isSales(["GSTR1", "IFF"], "PDF", month));
     // A nil GSTR-1 has no JSON on the portal: only its PDF is needed (nil as
     // marked in the sheet, or as its filed PDF shows)
@@ -276,7 +291,7 @@ export function buildPeriod(input: PeriodInput): PeriodResult {
       month,
       json,
       iff || nilReturn,
-      docs.filter((d) => isSales(["GSTR1", "IFF"], "JSON", month)(d.read)),
+      jsons,
       nilReturn
     );
     file(`${name} PDF${quarterly || months.length > 1 ? ` ${short(month)}` : ""}`, "GSTR1_PDF", month, pdf, iff);
@@ -362,7 +377,13 @@ export function buildPeriod(input: PeriodInput): PeriodResult {
   // ── GSTR-2B: a QRMP filer's quarterly 2B, else each month's ──
   const twoBs: Gstr2bRead[] = [];
   let twoBMissing = false;
-  const quarter2b = quarterly ? latest(docs, (r): r is Gstr2bRead => r.form === "GSTR2B" && r.quarterly && r.month === last && r.part !== "part") : null;
+  // The quarter's 2B is known by its portal name; one renamed when saved, by
+  // being the quarter's only one (on its last month)
+  const only2b = docs.every((d) => d.read.form !== "GSTR2B" || d.read.month === last);
+  const quarter2b = quarterly
+    ? (latest(docs, (r): r is Gstr2bRead => r.form === "GSTR2B" && r.quarterly && r.month === last && r.part !== "part") ??
+      (only2b ? latest(docs, (r): r is Gstr2bRead => r.form === "GSTR2B" && r.month === last && r.part !== "part") : null))
+    : null;
   for (const month of quarter2b ? [last] : months) {
     const summary = quarter2b ?? latest(docs, (r): r is Gstr2bRead => r.form === "GSTR2B" && r.month === month && r.part !== "part" && r.quarterly === false);
     // The summary with its part files (a big 2B), or the one file

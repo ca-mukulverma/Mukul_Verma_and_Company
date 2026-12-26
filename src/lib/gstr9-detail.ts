@@ -15,6 +15,8 @@ export interface JobDetail {
   errors: string[];
   // Read with each file's GSTIN checked; missing in an older one, read again
   gstinChecked?: boolean;
+  // Read with GSTR-2A files left out; missing in an older one, read again
+  no2a?: boolean;
   gstr1: Gstr1Detail;
   gstr2b: Gstr2bDetail;
   docs: { sales: number; purchases: number };

@@ -135,6 +135,7 @@ export async function buildJobDetail(job: { id: string; clientId: string | null;
     files: { sales: sales.length, twoB: twoB.length },
     errors,
     gstinChecked: true,
+    no2a: true,
     gstr1: g1.detail,
     gstr2b: g2.detail,
     docs: { sales: g1.docs.length, purchases: g2.docs.length },

@@ -2,6 +2,7 @@ import { zippedName } from "@/lib/gst-read/ims";
 import JSZip from "jszip";
 import { monthFromFileName } from "./old-period-files";
 import { pdfLines, readGstBytes } from "./gst-file";
+import { isGstr2aJson } from "@/lib/gst-read/sales";
 import type { GstRead } from "@/lib/gst-read";
 
 // Works out what an uploaded return is from its contents, so staff only
@@ -90,7 +91,7 @@ function fromJson(text: string, name: string): Partial<Detected> {
   if (mmyyyy(data.ret_period) && ("sup_details" in data || "itc_elg" in data || "inward_sup" in data || "intr_ltfee" in data)) {
     return { found: "GSTR3B", gstin, month: mmyyyy(data.ret_period) };
   }
-  if (mmyyyy(data.fp)) {
+  if (mmyyyy(data.fp) && !isGstr2aJson(data, name)) {
     return { found: fromName(name).found === "GSTR1A" ? "GSTR1A" : "GSTR1", gstin, month: mmyyyy(data.fp) };
   }
   return { gstin };
