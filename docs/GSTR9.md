@@ -573,7 +573,10 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    only accepted corrections go into the books working. On a purchase only the
    supplier's GSTIN tells the state (Tally's place of supply there is the
    buyer's own), so IGST on a bank's charges is left alone. The sale and the
-   ITC of one voucher are corrected apart (`VoucherReview.sides`). **Tax posted
+   ITC of one voucher are corrected apart (`VoucherReview.sides`). **ITC
+   reversed or reduced** (a journal or note crediting input tax) is asked about
+   only when CGST and SGST are not equal, as when it is posted to CGST alone:
+   half goes to each, the total stays. **Tax posted
    to the wrong side's ledger** (SGST of a purchase in Output SGST, CGST of a
    sale in Input CGST) is one suggestion that takes all the voucher's tax to
    its own side (`VoucherReview.move`). A correction accepted before these
