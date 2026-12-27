@@ -98,6 +98,29 @@ export function statesInTaxLedgers(file: TallyBooksFile, own: string): string[] 
   return [...found].sort();
 }
 
+// Whose the ledgers with no state in their name are: Madhya Pradesh's when the
+// firm is registered there (its ledgers came first, those of the other states
+// were added later with GJ, (U.P)). Else the state of the GSTIN on most
+// vouchers, else this GSTIN's. Never this GSTIN's first: the split would then
+// change with the GSTR-9 it is opened from.
+export function homeState(file: Pick<TallyBooksFile, "vouchers">, codes: string[], own: string): string {
+  if (codes.includes("23")) return "23";
+  const count = new Map<string, number>();
+  for (const v of file.vouchers) {
+    const code = v.cg?.slice(0, 2);
+    if (code && codes.includes(code)) count.set(code, (count.get(code) ?? 0) + 1);
+  }
+  return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? own;
+}
+
+// Another state for the ledgers with none in their name: the ledgers that
+// were as suggested follow, those staff changed by hand stay
+export function changeHome(split: StateSplit, was: StateSplit, next: StateSplit): StateSplit {
+  const ledgers = { ...split.ledgers };
+  for (const [name, code] of Object.entries(next.ledgers)) if (!ledgers[name] || ledgers[name] === was.ledgers[name]) ledgers[name] = code;
+  return { ...split, home: next.home, ledgers };
+}
+
 // The split as it looks from the books, for staff to check
 export function suggestSplit(file: TallyBooksFile, codes: string[], home: string, mapping: { ledgers: Record<string, LedgerMap> } | null): StateSplit {
   const list = telling(file, roleMap(mapping));

@@ -74,6 +74,28 @@ test("states are read from ledger names; a ledger of several states is shared", 
   assert.deepEqual(split.branches, ["Acme Lifts Gujarat", "Acme Lifts (UP)"]);
 });
 
+test("ledgers with no state are Madhya Pradesh's, whichever GSTIN is open", () => {
+  for (const own of codes) assert.equal(S.homeState(file, codes, own), "23");
+  // Not registered there: the GSTIN on the vouchers, else the one open
+  const gj = { vouchers: [{ cg: GJ }, { cg: GJ }, { cg: UP }] };
+  assert.equal(S.homeState(gj, ["09", "24"], "09"), "24");
+  assert.equal(S.homeState({ vouchers: [{}] }, ["09", "24"], "09"), "09");
+});
+
+test("a split saved with the wrong state is put right by changing it", () => {
+  const wrong = S.suggestSplit(file, codes, "09", mapping);
+  assert.equal(month(books(UP, wrong)).sales.taxable, 3000);
+  const byHand = { ...wrong, ledgers: { ...wrong.ledgers, "INPUT IGST@18%": "24" }, vouchers: { P3: "24" } };
+  const right = S.changeHome(byHand, wrong, split);
+  assert.equal(right.home, "23");
+  assert.equal(right.ledgers["OUTPUT CGST@9%"], "23");
+  assert.equal(right.ledgers["OUTPUT CGST@9% (U.P)"], "09");
+  assert.equal(right.ledgers["INPUT IGST@18%"], "24");
+  assert.deepEqual(right.vouchers, { P3: "24" });
+  assert.equal(month(books(UP, right)).sales.taxable, 2000);
+  assert.equal(month(books(MP, right)).sales.taxable, 1000);
+});
+
 test("each GSTIN has its own state's vouchers, and together they are the whole", () => {
   const [mp, up, gj] = [MP, UP, GJ].map((g) => books(g, split));
   assert.equal(month(mp).sales.taxable, 1000);
