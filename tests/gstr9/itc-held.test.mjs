@@ -71,6 +71,29 @@ test("against a supplier, a purchase or an expense it is still a reversal", () =
 
 test("set-offs, ITC taken by journal and debit notes are as before", () => {
   assert.equal(work([["Output IGST", -1000], ["Input IGST", 1000]]).v.kind, "setoff");
-  assert.equal(work([["Input IGST", -1000], ["Goods Service Tax", 1000]]).m.itc.igst, 1000);
+  assert.equal(work([["Input IGST", -1000], ["Supplier", 1000]]).m.itc.igst, 1000);
   assert.equal(work(closing, undefined, "Debit Note").m.itc.igst, -1000);
+});
+
+test("output tax without a sale, or ITC without a purchase or party, is held too", () => {
+  const out = work([["GST Matching to Portal", -1000], ["Output IGST", 1000]]);
+  assert.equal(out.v.kind, "held");
+  assert.equal(out.v.heldAs, "output");
+  assert.equal(out.v.held.igst, 1000);
+  assert.equal(out.m?.sales, undefined);
+  const itc = work([["Input IGST", -1000], ["Goods Service Tax", 1000]]);
+  assert.equal(itc.v.heldAs, "itc");
+  assert.equal(itc.m?.itc, undefined);
+  // Between the tax ledgers alone: RCM, or a wrong entry
+  const both = [["Input IGST", -1000], ["Output IGST", 1000]];
+  assert.equal(work(both).v.kind, "held");
+  assert.equal(work(both, "rcm").m.rcmOut.igst, 1000);
+  assert.equal(work(both, "rcm").m.rcmIn.igst, 1000);
+  assert.equal(work(both, "rcm").m.sales, undefined);
+  assert.equal(work([["Goods Service Tax", -1000], ["Output IGST", 1000]], "include").m.sales.igst, 1000);
+});
+
+test("ITC with its expense, asset or supplier in the journal is taken", () => {
+  assert.equal(work([["Sundry Balances W/off", -500], ["Input IGST", -90], ["Bank", 590]]).m.itc.igst, 90);
+  assert.equal(work([["Cement", -500], ["Input IGST", -90], ["Bank", 590]]).m.itc.igst, 90);
 });

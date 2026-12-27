@@ -529,13 +529,14 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    only sales, purchases and notes. A credit to input tax outside a purchase
    or debit note (for example the journal reversing ITC) reduces the books'
    ITC and is shown as *ITC reversed by journal*, compared with GSTR-3B 4B
-   and table 7. It is taken so only where the journal shows why: at least half
-   of it against a supplier or customer, a purchase or expense ledger, or a
-   ledger under the expense groups (`reversalExplained`). Against anything else
-   (*GST Matching to Portal*, duties and taxes, suspense) it is often an old
-   balance or set-off being closed: it is **held**, in no figure, listed under
-   *ITC reversed or not: journals to confirm*, until staff take it as ITC
-   reversed or leave it out; filling the Books tab asks first.
+   and table 7. **A journal with GST is taken
+   only where it shows what the tax is on**: at least half of it against a
+   supplier or customer, a sales, purchase or expense ledger, or a ledger under
+   the income, expense or fixed asset groups (`taxExplained`). Against anything
+   else (*GST Matching to Portal*, duties and taxes, suspense), output tax, ITC
+   or a reversal is often an old balance or set-off being closed: it is
+   **held**, in no figure, listed under *GST journals to confirm (not taken)*,
+   until staff take it or leave it out; filling the Books tab asks first.
    **RCM through a clearing ledger** (*GST Payable on RCM* debited to the
    ordinary output tax ledgers, then credited to the input tax ledgers): never
    output tax on sales or ITC on purchases. Where the RCM ledgers have the RCM
