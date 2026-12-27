@@ -30,7 +30,7 @@ const hsnLine = z.object({
 const by = z.string().max(100);
 const at = z.string().max(40);
 const portalRead = z
-  .object({ rows: z.record(z.string().max(10), values), fileName: z.string().max(300), at, by, unread: z.array(z.string().max(10)).max(200) })
+  .object({ rows: z.record(z.string().max(10), values), fileName: z.string().max(300), at, by, unread: z.array(z.string().max(10)).max(200), fy: z.number().int().nullable().optional() })
   .nullable()
   .optional();
 const reviewPoint = z.object({

@@ -325,7 +325,11 @@ upload), the page reads in the browser (`readEverything` in the job page,
 2. the **JSONs invoice by invoice** (§7.5) when none is read or a JSON was
    saved after the last read;
 3. the portal's **GSTR-9 PDFs and Table 8A file** (§6.6), then the working is
-   saved.
+   saved. A GSTR-9 PDF of another year (by the year in it, else by the portal's
+   file name) is never used: last year's PDF read as this year's
+   system-computed one gave last year's 6A. One read before this check is left
+   out when the working opens, and the right file is read in its place; without
+   one, 6A is the GSTR-3Bs' 4A.
 
 **Read everything again** (top of the page) does all three for every file,
 whether read before or not. There is no read button per return or per tab.

@@ -157,6 +157,14 @@ function shapeValues(shape: Shape, a: number[]): Values {
   return { payable: a[0], cash: a[1] ?? 0, itcCentral, itcState, itcIntegrated, itcCess, itc: Math.round(a.slice(2).reduce((s, n) => s + n, 0) * 100) / 100 };
 }
 
+// "2025-26" or "2025-2026" as the year it starts in; anything else is no year
+export const fyStart = (text: string | null | undefined): number | null => {
+  for (const m of (text ?? "").matchAll(/\b(20\d{2})\s*-\s*(?:20)?(\d{2})\b/g)) {
+    if ((Number(m[1]) + 1) % 100 === Number(m[2])) return Number(m[1]);
+  }
+  return null;
+};
+
 export function readGstr9Pdf(lines: string[]): Gstr9PdfRead {
   const head = lines.slice(0, 25).join("\n");
   const gstin = head.match(/\b(\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9])\b/)?.[1] ?? null;

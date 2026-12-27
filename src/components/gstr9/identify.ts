@@ -2,6 +2,7 @@ import { GSTR1_AND_1A_NAME, GSTR1_AND_1A_PROBLEM, GSTR2A_PROBLEM } from "@/lib/g
 import type { GstRead } from "@/lib/gst-read/types";
 import { FORM_LABELS } from "@/lib/gst-read/types";
 import { monthLabel } from "@/lib/gst-read/working";
+import { fyStart } from "@/lib/gst-read/gstr9";
 import { allMonths, FILE_KIND_LABELS, fyLabel, type Gstr9FileKind } from "@/lib/gstr9";
 import { isImsOutward, readImsOutward, zippedName } from "@/lib/gst-read/ims";
 import type { SheetCells } from "@/lib/gst-read/table8a";
@@ -41,12 +42,6 @@ export const looksLikeMonthlyReturn = (name: string) =>
   /IMS_OS_/i.test(name) || (/\.(pdf|json|zip)$/i.test(name) && /GSTR\s*-?\s*(1A?|3B|2B)(?![0-9])|_R1A?_|_R3B_|_R2B_|\bIFF\b/i.test(name));
 
 const RETURN_FILE = /\.(json|pdf|xlsx)$/i;
-
-// "2025-26" / "2025-2026" → 2025
-const fyStart = (text: string | null | undefined) => {
-  const m = /(20\d{2})\s*-\s*\d{2,4}/.exec(text ?? "");
-  return m ? Number(m[1]) : null;
-};
 
 // The files in a ZIP (a portal ZIP may hold several JSON parts); other files as they are
 async function expand(file: File): Promise<File[]> {
