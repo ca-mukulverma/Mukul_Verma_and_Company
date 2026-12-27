@@ -611,7 +611,9 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    - **One read for the firm**: *Use it here too* takes the file, mapping and
      split already on another GSTIN of the PAN (books route, `take`). A change
      of the split goes to every GSTIN of the firm that splits that company
-     (not those billed), so a voucher is in one GSTIN only.
+     (not those billed), so a voucher is in one GSTIN only. A company read from
+     Tally again (or removed and read) takes the split the firm's other
+     GSTR-9s have for it (`firmSplit`), never all the vouchers.
    - **Branches**: supplies to parties of the firm's own PAN, or listed as
      branches in the split, are supplies of the GSTIN (GSTR-1, GSTR-9) but not
      turnover of the firm. Their total goes with the books when filled

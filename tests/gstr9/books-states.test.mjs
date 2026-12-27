@@ -179,3 +179,11 @@ test("an answer of Claude for another GSTIN is warned of", () => {
   assert.match(B.readClaudeAnswer(answer(UP), file, "", GJ).warnings.join(), /made for 09/);
   assert.doesNotMatch(B.readClaudeAnswer(answer(GJ), file, "", GJ).warnings.join(), /made for/);
 });
+
+test("a company read again takes the split of the firm's other GSTR-9s", () => {
+  const src = (company, filter, filterAt) => ({ company, filter, filterAt });
+  const later = { ...split, home: "09" };
+  const others = [src(file.company, split, "2026-01-01"), src(file.company.toUpperCase(), later, "2026-01-02"), src("Other", { ...split, home: "24" }, "2026-01-03"), src(file.company, { kind: "all" }, "2026-01-04")];
+  assert.equal(B.firmSplit(others, file.company), later);
+  assert.equal(B.firmSplit([src(file.company, { kind: "gstin" })], file.company), null);
+});
