@@ -600,6 +600,12 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
      when the firm is registered there, whichever GSTIN's GSTR-9 is open; else
      as those of the GSTIN on most vouchers. Changing that state in the split
      moves them at once, except ledgers staff changed by hand.
+   - **One mapping for all the states**: the ledgers of every state are mapped by
+     what they are (the prompt says so); the split keeps them apart. A mapping
+     made for one GSTIN with the others' ledgers *not for GST* leaves the others'
+     books empty: such tax and sales ledgers of this GSTIN are shown in red
+     (`ignoredLedgers`), with a one-click mapping as the same ledger of another
+     state, else by name. An answer of Claude made for another GSTIN is warned of.
    - A company with other states' tax ledgers taken whole is shown in red,
      asked about before filling, and never filled by itself.
    - **One read for the firm**: *Use it here too* takes the file, mapping and

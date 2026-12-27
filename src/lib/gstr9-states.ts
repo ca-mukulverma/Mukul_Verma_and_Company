@@ -213,4 +213,61 @@ export function notPlaced(file: TallyBooksFile, split: StateSplit, map: RoleMap)
   return [...out.values()].sort();
 }
 
+// GST and sales ledgers mapped "not for GST" in a company split by state: a
+// mapping made for one GSTIN leaves out the other states' ledgers, and used in
+// another GSTIN its books are empty. The split already keeps the states apart,
+// so every state's ledgers are mapped alike. Suggested: as the same ledger of
+// another state is mapped (OUTPUT CGST@9% (U.P) for OUTPUT CGST @9% GJ), else
+// by its name
+export function ignoredLedgers(file: TallyBooksFile, split: StateSplit, map: RoleMap): { ledger: string; code: string; suggested: LedgerMap }[] {
+  const path = groupPaths(file);
+  const placed = placedLedgers(split);
+  const codes = [...new Set([split.home, ...Object.values(split.ledgers)])].filter((c) => c !== SHARED);
+  const used = new Set(file.vouchers.flatMap((v) => v.l.map(([n]) => n.toLowerCase())));
+  const twins = new Map<string, LedgerMap | null>();
+  for (const l of file.ledgers) {
+    const m = map.get(l.name.toLowerCase());
+    if (!isTax(m) && !isValue(m)) continue;
+    const k = noState(l.name, codes);
+    const was = twins.get(k);
+    twins.set(k, was === undefined || was?.role === m!.role ? m! : null);
+  }
+  const out: { ledger: string; code: string; suggested: LedgerMap }[] = [];
+  for (const l of file.ledgers) {
+    const k = l.name.toLowerCase();
+    if (map.get(k)?.role !== "ignore" || !used.has(k)) continue;
+    const p = path(l.group);
+    const tax = p.some((g) => /^duties & taxes$/i.test(g));
+    const sales = p.some((g) => /^sales accounts$/i.test(g));
+    if (!tax && !sales) continue;
+    const code = placed.get(k) ?? stateIn(l.name, codes) ?? split.home;
+    const twin = twins.get(noState(l.name, codes));
+    const suggested = twin && (tax ? isTax(twin) : isSales(twin)) ? twin : byName(l.name, tax);
+    if (suggested) out.push({ ledger: l.name, code, suggested: { role: suggested.role, ...(suggested.rate && { rate: suggested.rate }) } });
+  }
+  return out;
+}
+
+// A ledger's name without its state, spaces and signs
+function noState(name: string, codes: string[]): string {
+  let s = name;
+  for (const c of codes) s = s.replace(PATTERNS.get(c)?.all ?? /$^/, "$1");
+  return s.toLowerCase().replace(/[^a-z0-9.%]+/g, "").replace(/\.(?!\d)/g, "");
+}
+
+// Only names that say it plainly: a GST payment or set-off ledger stays out
+function byName(name: string, tax: boolean): LedgerMap | null {
+  const pct = Number(name.match(/(\d+(?:\.\d+)?)\s*%/)?.[1] ?? 0);
+  if (!tax) {
+    if (/exempt|nil|export|sez|non.?gst/i.test(name) || !/gst|tax/i.test(name)) return null;
+    return { role: "sales", ...(pct && { rate: pct }) };
+  }
+  const head = name.match(/\b(igst|cgst|sgst)\b/i)?.[1].toLowerCase() as "igst" | "cgst" | "sgst" | undefined;
+  if (!head || /paid|payment|late|interest|penalty/i.test(name)) return null;
+  const rate = pct ? { rate: head === "igst" ? pct : pct * 2 } : {};
+  if (/\binput\b/i.test(name)) return { role: `in_${head}` };
+  if (/\brcm\b/i.test(name)) return /payable|output/i.test(name) ? { role: `rcm_${head}`, ...rate } : null;
+  return /\boutput\b/i.test(name) ? { role: `out_${head}`, ...rate } : null;
+}
+
 export { stateName };

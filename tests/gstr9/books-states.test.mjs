@@ -148,3 +148,34 @@ test("the firm's statement adds the GSTINs up and leaves out branch supplies", (
   assert.deepEqual(F.firmReasons(s).reasons["6"], ["Madhya Pradesh: Rent"]);
   assert.equal(F.firmStatement({ list: [...list, { gstin: "27AAAAA0000A1Z0", jobId: null }] }).problems.length, 1);
 });
+
+test("a mapping made for another GSTIN: its ignored ledgers are found and mapped", () => {
+  const upOnly = { ...mapping, ledgers: Object.fromEntries(Object.entries(roles).map(([k, m]) => [k, /U\.P|PURCH/.test(k) ? m : { role: "ignore" }])) };
+  const work = (m) => B.workOutBooks([{ id: "s", file, mapping: m, filter: split }], { gstin: GJ, fy: 2025 });
+  const empty = work(upOnly);
+  assert.equal(month(empty).sales, undefined);
+  const { list } = empty.ignored[0];
+  const get = (n) => list.find((l) => l.ledger === n);
+  assert.deepEqual(get("OUTPUT IGST@18% GJ"), { ledger: "OUTPUT IGST@18% GJ", code: "24", suggested: { role: "out_igst", rate: 18 } });
+  assert.deepEqual(get("INPUT IGST@18% GJ").suggested, { role: "in_igst" });
+  // As the same ledger of UP is mapped
+  assert.deepEqual(get("SALE GST@18%"), { ledger: "SALE GST@18%", code: "23", suggested: { role: "sales", rate: 18 } });
+  assert.equal(get("Cust"), undefined);
+  const fixed = work({ ...upOnly, ledgers: { ...upOnly.ledgers, ...Object.fromEntries(list.map((l) => [l.ledger, l.suggested])) } });
+  assert.deepEqual(fixed.months, books(GJ, split).months);
+  assert.equal(fixed.ignored.length, 0);
+  assert.equal(books(GJ, split).ignored.length, 0);
+});
+
+test("Tally names of GST ledgers are told by name; payment ledgers stay out", () => {
+  const names = { "INPUT CGST (RCM) GJ": { role: "in_cgst" }, "IGST (RCM) PAYABLE GJ": { role: "rcm_igst" }, "OUTPUT CGST @2.5% GJ": { role: "out_cgst", rate: 5 }, "Other Input SGST @9% GJ": { role: "in_sgst" }, "GST Payable GJ": null, "CGST RCM PAYMENT (GJ)": null, "TDS ON SALES  @ 2%": null };
+  const f = { ...file, ledgers: Object.keys(names).map((name) => ({ name, group: "Duties & Taxes" })), vouchers: [v("1", "Journal", Object.keys(names).map((n) => [n, 1]))] };
+  const got = S.ignoredLedgers(f, split, new Map(Object.keys(names).map((n) => [n.toLowerCase(), { role: "ignore" }])));
+  for (const [n, want] of Object.entries(names)) assert.deepEqual(got.find((l) => l.ledger === n)?.suggested ?? null, want, n);
+});
+
+test("an answer of Claude for another GSTIN is warned of", () => {
+  const answer = (gstin) => JSON.stringify({ gstin, ledgers: roles });
+  assert.match(B.readClaudeAnswer(answer(UP), file, "", GJ).warnings.join(), /made for 09/);
+  assert.doesNotMatch(B.readClaudeAnswer(answer(GJ), file, "", GJ).warnings.join(), /made for/);
+});

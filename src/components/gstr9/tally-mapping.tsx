@@ -96,7 +96,7 @@ export function MappingPanel({
   };
   const takeAnswer = (text: string) => {
     try {
-      const { mapping, warnings: w } = readClaudeAnswer(text, file, "");
+      const { mapping, warnings: w } = readClaudeAnswer(text, file, "", job.gstin);
       setDraft(mapping.ledgers);
       setFrom("claude");
       setNotes(mapping.notes ?? "");
