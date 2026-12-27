@@ -313,15 +313,30 @@ export function partySides(file: Pick<TallyBooksFile, "groups" | "ledgers">): Ma
   return out;
 }
 
-// Whether a journal that credits input tax shows what the ITC was reversed
-// for: at least half of it is against a supplier or customer, a purchase or
-// expense ledger, or a ledger under the expense groups. Against anything else
+// A journal that passes RCM through a clearing ledger ("GST Payable on RCM",
+// not mapped for GST) and the ordinary output or input tax ledgers: its output
+// tax is no sale's and its input tax no purchase's
+const RCM_NAME = /\brcm\b|reverse\s*charge/i;
+function throughRcmClearing(lines: [string, number][], tax: number, map: Map<string, LedgerMap>): boolean {
+  let against = 0;
+  for (const [name, amt] of lines) {
+    const role = map.get(name.toLowerCase())?.role;
+    if ((!role || role === "ignore") && RCM_NAME.test(name)) against += Math.abs(amt);
+  }
+  return against > 0 && against >= Math.abs(tax) / 2;
+}
+
+// Whether a journal with GST shows what the tax is on: at least half of it is
+// against a supplier or customer, a sales, purchase or expense ledger, or a
+// ledger under the income, expense or fixed asset groups. For ITC reversed
+// (tax negative) only the debits count; output tax or ITC added can have its
+// value on either side (a payment debits the expense with its ITC). Against anything else
 // (a GST matching ledger, duties and taxes, suspense) it is more likely an old
 // balance or a set-off being closed. An expense ledger not mapped for GST and
 // named after GST ("GST Matching to Portal") tells nothing either
-const EXPENSE_GROUP = /^(purchase accounts|(direct|indirect) expenses|expenses \((direct|indirect)\))$/i;
+const EXPENSE_GROUP = /^(sales accounts|purchase accounts|fixed assets|(direct|indirect) (expenses|incomes?)|(expenses|income) \((direct|indirect)\))$/i;
 const GST_NAME = /\b(gst|[cisu]gst|utgst|itc)\b|goods\s*(and|&)?\s*services?\s*tax/i;
-export function reversalExplained(lines: [string, number][], itc: number, map: Map<string, LedgerMap>, parties: Map<string, "sales" | "purchase">, file: Pick<TallyBooksFile, "groups" | "ledgers">): boolean {
+export function taxExplained(lines: [string, number][], tax: number, map: Map<string, LedgerMap>, parties: Map<string, "sales" | "purchase">, file: Pick<TallyBooksFile, "groups" | "ledgers">): boolean {
   const parent = new Map(file.groups.map((g) => [g.name.toLowerCase(), g.parent]));
   const isExpense = (name: string) => {
     let g = file.ledgers.find((l) => l.name.toLowerCase() === name.toLowerCase())?.group ?? "";
@@ -336,10 +351,9 @@ export function reversalExplained(lines: [string, number][], itc: number, map: M
     const role = map.get(name.toLowerCase())?.role;
     if (role && (TAX_ROLE.test(role) || role.startsWith("rcm_"))) continue;
     const told = (role && role !== "ignore") || parties.has(name.toLowerCase()) || (!GST_NAME.test(name) && isExpense(name));
-    // Debits only: the other side of the credit to input tax
-    if (told && amt < 0) against -= amt;
+    if (told && (amt < 0 || tax > 0)) against += Math.abs(amt);
   }
-  return against >= Math.abs(itc) / 2;
+  return against >= Math.abs(tax) / 2;
 }
 
 // Which side a voucher is on: from its lines' mapping (a sales ledger, a
@@ -824,7 +838,7 @@ export function readClaudeAnswer(text: string, file: TallyBooksFile, by: string)
 
 // ── Working out the books ──
 
-export type VoucherKind = "sales" | "note" | "purchase" | "rcm" | "transfer" | "setoff" | "notposted" | "nogst" | "held" | "left" | "other";
+export type VoucherKind = "sales" | "note" | "purchase" | "rcm" | "transfer" | "setoff" | "notposted" | "nogst" | "held" | "rcmtwice" | "left" | "other";
 
 export interface ClassifiedVoucher {
   // Which source (company) and which voucher in its file
@@ -845,9 +859,15 @@ export interface ClassifiedVoucher {
   itcType?: "ip" | "is" | "cg" | "blocked";
   // ITC reversed by this voucher (a journal crediting input tax ledgers)
   reversal?: Heads;
-  // Input tax credited by a journal that doesn't show why (kind "held"): in no
-  // figure until staff say whether ITC was reversed (negative, as ITC)
+  // Output tax or ITC of a journal that doesn't show what it is on (kind
+  // "held"): in no figure until staff decide. ITC credited is negative
   held?: Heads;
+  heldAs?: "output" | "itc" | "reversal";
+  // RCM passed through a clearing ledger and the ordinary tax ledgers: taken as
+  // RCM, or left out (kind "rcmtwice", the tax here) where the RCM ledgers have
+  // it already
+  viaRcm?: boolean;
+  twice?: Heads;
   // RCM output: the tax payable on reverse charge, with the taxable value
   // (the voucher's purchase / expense lines, else worked out from the RCM
   // ledgers' rate)
@@ -913,9 +933,10 @@ export interface BooksResult {
   unmapped: { ledger: string; vouchers: number; amount: number }[];
   // Vouchers left out: another GSTIN, outside the year, transfers, GST
   // set-off / tax payment entries, vouchers Tally does not post to the ledgers
-  // (delivery notes, orders), journals crediting input tax held for staff, and
-  // those staff left out
-  leftOut: { otherGstin: number; outsideYear: number; transfers: number; setoffs: number; notPosted: number; byStaff: number; noGst: number; held: number };
+  // (delivery notes, orders), journals held for staff,
+  // RCM booked a second time through the ordinary tax ledgers, and those staff
+  // left out
+  leftOut: { otherGstin: number; outsideYear: number; transfers: number; setoffs: number; notPosted: number; byStaff: number; noGst: number; held: number; rcmTwice: number };
   // CGST / SGST / IGST corrections to accept (open: not decided yet)
   suggestions: Suggestion[];
   // HSN from the stock items sold (when the books keep stock)
@@ -1043,7 +1064,7 @@ export function workOutBooks(
   const rates: Record<string, RateTable> = {};
   const itcByType = { ip: { ...ZERO }, is: { ...ZERO }, cg: { ...ZERO }, blocked: { ...ZERO } };
   const unmapped = new Map<string, { ledger: string; vouchers: number; amount: number }>();
-  const leftOut = { otherGstin: 0, outsideYear: 0, transfers: 0, setoffs: 0, notPosted: 0, byStaff: 0, noGst: 0, held: 0 };
+  const leftOut = { otherGstin: 0, outsideYear: 0, transfers: 0, setoffs: 0, notPosted: 0, byStaff: 0, noGst: 0, held: 0, rcmTwice: 0 };
   const suggestions: Suggestion[] = [];
   const ownState = job.gstin.slice(0, 2);
   const hsnMap = new Map<string, { hsn: string; rate: string; taxable: number; qty: number }>();
@@ -1069,6 +1090,18 @@ export function workOutBooks(
     if (split) {
       const ledgers = notPlaced(file, split, map);
       if (ledgers.length) unplaced.push({ src, ledgers });
+    }
+    // Whether the RCM ledgers have this year's RCM: the liability, and the ITC
+    // on it in the same vouchers
+    let rcmBooked = false;
+    let rcmItcBooked = false;
+    for (const v of file.vouchers) {
+      if (v.d < from || v.d > to || !inFilter(v, filter, job.gstin) || NOT_POSTED.has(baseOf.get(v.vt.toLowerCase()) ?? "") || review[`${sourceId ?? src}|${v.id}`]?.treat === "leave") continue;
+      const roleOf = (n: string) => map.get(n.toLowerCase())?.role ?? "";
+      if (!v.l.some(([n, a]) => a > 0 && roleOf(n).startsWith("rcm_"))) continue;
+      if (split && stateOfVoucher(v, split, map, placed!)?.code !== ownState) continue;
+      rcmBooked = true;
+      if (v.l.some(([n, a]) => a < 0 && roleOf(n).startsWith("in_"))) rcmItcBooked = true;
     }
     file.vouchers.forEach((v, idx) => {
       if (v.d < from || v.d > to) {
@@ -1214,13 +1247,46 @@ export function workOutBooks(
         vouchers.push(out);
         return;
       }
-      // Input tax credited against ledgers that don't show a reversal: an old
-      // balance or set-off closed at the year end would cut the year's ITC.
-      // Held until staff take it or leave it out
-      if (!decided?.treat && !INVOICE_BASES.has(base) && !salesLines.length && !hasTax(tax) && !hasTax(rcm) && totalTax(itc) <= -0.01 && !reversalExplained(v.l, totalTax(itc), map, parties, file)) {
+      // RCM through a clearing ledger and the ordinary tax ledgers. Where the
+      // RCM ledgers have it too, it would be counted twice (once in the output
+      // tax and ITC, once as RCM): left out. Else it is the RCM itself
+      const outTax = totalTax(tax);
+      const inTax = totalTax(itc);
+      if (!INVOICE_BASES.has(base) && !salesLines.length && businessLines === 0 && !hasTax(rcm) && outTax >= 0 && inTax >= 0 && outTax + inTax >= 0.01 && (decided?.treat === "rcm" || throughRcmClearing(v.l, outTax + inTax, map))) {
+        out.viaRcm = true;
+        if (!decided?.treat || decided.treat === "rcm") {
+          const takeOut = outTax >= 0.01 && (decided?.treat === "rcm" || !rcmBooked);
+          const takeIn = inTax >= 0.01 && (decided?.treat === "rcm" || !rcmItcBooked);
+          const month = takeOut || takeIn ? (months[out.m] ??= {}) : {};
+          if (takeOut) {
+            out.rcm = { ...tax };
+            month.rcmOut = addHeads(month.rcmOut, out.rcm);
+            flags.push("RCM in the ordinary output tax ledgers: taken as RCM. Taxable value not found");
+          }
+          if (takeIn) {
+            out.rcmIn = { ...itc };
+            month.rcmIn = addHeads(month.rcmIn, out.rcmIn);
+          }
+          if (Math.abs(tax.cgst - tax.sgst) >= 1 || Math.abs(itc.cgst - itc.sgst) >= 1) flags.push("CGST and SGST are not equal: check the entry");
+          if (takeOut || takeIn) out.kind = "rcm";
+          else {
+            out.kind = "rcmtwice";
+            out.twice = outTax >= 0.01 ? { ...tax } : { ...itc };
+            leftOut.rcmTwice++;
+          }
+          vouchers.push(out);
+          return;
+        }
+      }
+      // A journal with output tax but no sale, or input tax with no purchase,
+      // expense or party: an old balance or set-off being closed, a matching
+      // entry, RCM between the tax ledgers. Held until staff take it or leave
+      // it out
+      if (!decided?.treat && !INVOICE_BASES.has(base) && !salesLines.length && !hasTax(rcm) && gstLines && !taxExplained(v.l, inTax < 0 ? inTax : Math.max(outTax, inTax), map, parties, file)) {
         leftOut.held++;
         out.kind = "held";
-        out.held = { ...itc };
+        out.held = Math.abs(outTax) >= 0.01 ? { ...tax } : { ...itc };
+        out.heldAs = Math.abs(outTax) >= 0.01 ? "output" : inTax < 0 ? "reversal" : "itc";
         vouchers.push(out);
         return;
       }

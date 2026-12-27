@@ -128,7 +128,7 @@ export function TallyTab({
     const adds = state.bookAdds ?? [];
     const keepAdds = !adds.length || confirm(`${adds.length} figure(s) were added to the books separately, with reasons (Books tab). Keep them on top of the books from Tally?\n\nOK: keep them · Cancel: take them out`);
     if (result.suggestions.length && !confirm(`${result.suggestions.length} CGST / SGST / IGST correction(s) are not decided yet: the books go in as entered in Tally for those. Fill anyway?`)) return;
-    if (result.leftOut.held && !confirm(`${result.leftOut.held} journal(s) credit input tax without showing why, and are left out until you say whether ITC was reversed ("Entries to check"). Fill anyway, without them?`)) return;
+    if (result.leftOut.held && !confirm(`${result.leftOut.held} journal(s) have output tax or ITC without a sale, purchase, expense or party, and are left out until you decide them ("Entries to check"). Fill anyway, without them?`)) return;
     // A quarter's figures go on its first month (the return period)
     const nextBooks: WorkingState["books"] = {};
     const nextRates: NonNullable<WorkingState["bookRates"]> = {};
@@ -695,7 +695,7 @@ function Summary({
           <div className="text-sm font-semibold">The books worked out</div>
           <div className="text-xs text-muted-foreground">
             Every voucher that touches a GST ledger is taken, whatever its type (journals too). {result.vouchers.length} vouchers for GST · left out: {result.leftOut.otherGstin} of other GSTINs / types, {result.leftOut.outsideYear} outside the year,{" "}
-            {result.leftOut.transfers} branch transfers, {result.leftOut.setoffs} GST set-off / tax payment entries, {result.leftOut.notPosted} not posted to the ledgers in Tally (delivery notes, orders), {result.leftOut.noGst} with a scheme / discount without GST, {result.leftOut.held} journals crediting input tax held to confirm, {result.leftOut.byStaff} left out by staff. Click a period, or the year, for its bills: sales and purchases apart, with a search.
+            {result.leftOut.transfers} branch transfers, {result.leftOut.setoffs} GST set-off / tax payment entries, {result.leftOut.notPosted} not posted to the ledgers in Tally (delivery notes, orders), {result.leftOut.noGst} with a scheme / discount without GST, {result.leftOut.held} journals with GST held to confirm, {result.leftOut.rcmTwice} RCM entries booked twice, {result.leftOut.byStaff} left out by staff. Click a period, or the year, for its bills: sales and purchases apart, with a search.
           </div>
         </div>
         {!readOnly && (
@@ -899,7 +899,7 @@ function ReviewPanel({
   readOnly: boolean;
   userName: string;
 }) {
-  const [show, setShow] = useState<"fix" | "returns" | "held" | "journal" | "setoff" | "nogst" | "done">("fix");
+  const [show, setShow] = useState<"fix" | "returns" | "held" | "rcm" | "journal" | "setoff" | "nogst" | "done">("fix");
   const review = state.review ?? {};
   const decide = (key: string, d: Omit<VoucherReview, "by" | "at"> | null) => {
     const next = { ...review };
@@ -908,7 +908,8 @@ function ReviewPanel({
     onChange({ ...state, review: next });
   };
   const held = result.vouchers.filter((v) => v.kind === "held");
-  const journals = result.vouchers.filter((v) => v.journal && v.kind !== "held" && v.kind !== "setoff" && v.kind !== "transfer" && v.kind !== "notposted");
+  const viaRcm = result.vouchers.filter((v) => v.viaRcm);
+  const journals = result.vouchers.filter((v) => v.journal && v.kind !== "held" && v.kind !== "rcmtwice" && v.kind !== "setoff" && v.kind !== "transfer" && v.kind !== "notposted");
   const returns = result.vouchers.filter((v) => v.viaSales);
   const setoffs = result.vouchers.filter((v) => v.kind === "setoff" || v.kind === "notposted" || v.kind === "left");
   const noGst = result.vouchers.filter((v) => v.noGst);
@@ -925,13 +926,14 @@ function ReviewPanel({
   const tabs: [typeof show, string, number][] = [
     ["fix", "CGST / SGST / IGST corrections to confirm", result.suggestions.length],
     ["returns", "Purchase returns entered in sales ledgers", returns.length],
-    ["held", "ITC reversed or not: journals to confirm", held.length],
+    ["held", "GST journals to confirm (not taken)", held.length],
+    ["rcm", "RCM through the ordinary tax ledgers", viaRcm.length],
     ["journal", "GST entries passed through journals", journals.length],
     ["setoff", "Left out: set-off, tax payment, delivery notes", setoffs.length],
     ["nogst", "Scheme / discount without GST, left out", noGst.length],
     ["done", "Decided by staff", decided.length],
   ];
-  if (!result.suggestions.length && !returns.length && !held.length && !journals.length && !setoffs.length && !noGst.length && !decided.length) return null;
+  if (!result.suggestions.length && !returns.length && !held.length && !viaRcm.length && !journals.length && !setoffs.length && !noGst.length && !decided.length) return null;
   return (
     <div className="space-y-2 rounded-md border">
       <div className="border-b bg-muted/50 px-3 py-2">
@@ -953,10 +955,15 @@ function ReviewPanel({
         )}
         {show === "held" && (
           <p className="py-2 text-xs text-muted-foreground">
-            These journals credit input tax against ledgers that don&apos;t show a reversal (GST matching, duties and taxes, suspense): often an old balance or a set-off being closed. They are in no figure until you choose. Check the entry in Tally and GSTR-3B 4B, then take it as ITC reversed or leave it out.
+            These journals have output tax without a sale, or add or reverse ITC without a purchase, expense or party (GST matching, duties and taxes, suspense): often an old balance or a set-off being closed. They are in no figure until you choose. Check the entry in Tally and in GSTR-3B, then take it or leave it out.
           </p>
         )}
-        {(show === "returns" || show === "held" || show === "journal" || show === "setoff" || show === "nogst" || show === "done") && (
+        {show === "rcm" && (
+          <p className="py-2 text-xs text-muted-foreground">
+            These journals pass RCM through a ledger like &quot;GST Payable on RCM&quot; and the ordinary output and input tax ledgers. Where the RCM ledgers have the RCM too, they are left out, or it would be counted twice; otherwise they are taken as RCM. Compare the RCM with GSTR-3B 3.1(d) and 4A(3), and change any that is wrong.
+          </p>
+        )}
+        {(show === "returns" || show === "held" || show === "rcm" || show === "journal" || show === "setoff" || show === "nogst" || show === "done") && (
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-background">
               <tr className="border-b text-muted-foreground">
@@ -970,9 +977,9 @@ function ReviewPanel({
               </tr>
             </thead>
             <tbody>
-              {(show === "returns" ? returns : show === "held" ? held : show === "journal" ? journals : show === "setoff" ? setoffs : show === "nogst" ? noGst : decided).slice(0, 1000).map((v) => {
+              {(show === "returns" ? returns : show === "held" ? held : show === "rcm" ? viaRcm : show === "journal" ? journals : show === "setoff" ? setoffs : show === "nogst" ? noGst : decided).slice(0, 1000).map((v) => {
                 const raw = lineOf(v);
-                const heads: Heads | null = v.rates ? addHeads(...Object.values(v.rates)) : (v.itc ?? v.rcm ?? v.held ?? null);
+                const heads: Heads | null = v.rates ? addHeads(...Object.values(v.rates)) : (v.itc ?? v.rcm ?? v.rcmIn ?? v.held ?? v.twice ?? null);
                 const treat = v.decided?.treat ?? "";
                 return (
                   <tr key={v.key} className="border-b align-top">
@@ -991,9 +998,10 @@ function ReviewPanel({
                         className="h-7 rounded border border-input bg-background px-1"
                       >
                         <option value="">As worked out: {KIND_LABELS[v.kind]}{v.reversal ? " (ITC reversed)" : ""}</option>
-                        <option value="include">{v.held || v.reversal ? "Take as ITC reversed" : "Take as the ledgers say"}</option>
+                        <option value="include">{v.heldAs === "reversal" || v.reversal ? "Take as ITC reversed" : v.heldAs === "itc" ? "Take as ITC" : v.heldAs === "output" ? "Take as output tax" : "Take as the ledgers say"}</option>
                         <option value="sales">Take as a sale</option>
                         <option value="note">Take as a credit / debit note</option>
+                        {(v.viaRcm || v.heldAs === "output" || v.heldAs === "itc") && <option value="rcm">Take as RCM</option>}
                         <option value="leave">Leave out (not for GST)</option>
                       </select>
                     </td>
