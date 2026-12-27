@@ -15,6 +15,8 @@ export interface Gstr9cPdfInput {
   values: Map<string, Result9c>;
   r9c: R9cState;
   final: boolean;
+  // All GSTINs of a firm added up: a working, said so on it
+  firm?: string;
   // Who marked it final, and when
   finalBy?: string;
 }
@@ -84,7 +86,7 @@ export function gstr9cPdf(input: Gstr9cPdfInput): ArrayBuffer {
   y += 2;
   const basic: [string, string, string][] = [
     ["1", "Financial Year", fyLabel(input.fy)],
-    ["2", "GSTIN", input.gstin],
+    ["2", "GSTIN", input.firm ? "All GSTINs of the firm (below)" : input.gstin],
     ["3A", "Legal Name", input.legalName],
     ["3B", "Trade Name (if any)", input.tradeName || "-"],
     ["4", "Are you liable to audit under any Act?", input.r9c.act?.trim() || "-"],
@@ -104,7 +106,7 @@ export function gstr9cPdf(input: Gstr9cPdfInput): ArrayBuffer {
   y += 3;
   pdf.setFontSize(7.5);
   const guide = pdf.splitTextToSize(
-    "To type on the portal: file GSTR-9 first, then open GSTR-9C. Tax columns here are IGST, CGST, SGST, cess; on the portal they are Central, State / UT, Integrated, Cess: go by the heading. A reason is typed exactly as printed.",
+    input.firm ? latin(`${input.firm}. A working to agree with the audited accounts, NOT to be filed: the portal takes one GSTR-9C for each GSTIN, from its own PDF. Tax columns are IGST, CGST, SGST, cess.`) : "To type on the portal: file GSTR-9 first, then open GSTR-9C. Tax columns here are IGST, CGST, SGST, cess; on the portal they are Central, State / UT, Integrated, Cess: go by the heading. A reason is typed exactly as printed.",
     width - 4
   ) as string[];
   pdf.text(guide, left, y + 2);
