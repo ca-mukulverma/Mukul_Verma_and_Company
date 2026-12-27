@@ -50,6 +50,7 @@ const r9c = z.object({
   labels: z.record(z.string().max(10), z.string().max(100).transform(cleanReason)).optional(),
   act: z.string().max(100).transform(cleanReason).optional(),
   use14: z.boolean().optional(),
+  audited: cell.nullable().optional(),
   extra14: z.number().int().min(0).max(EXTRA14_MAX).optional(),
   final: z.object({ at, by, print: z.string().max(40) }).nullable().optional(),
 });
@@ -66,7 +67,7 @@ const schema = z.object({
       booksYear: month.optional(),
       bookRates: z.record(z.string().regex(/^(\d{4}-\d{2}|year)$/), z.object({ same: z.boolean().optional(), rates: rateTable.optional() })).optional(),
       booksSource: z
-        .object({ kind: z.enum(["tally", "returns"]), at: z.string().max(40), by: z.string().max(100), companies: z.array(z.string().max(150)).max(20) })
+        .object({ kind: z.enum(["tally", "returns"]), at: z.string().max(40), by: z.string().max(100), companies: z.array(z.string().max(150)).max(20), branch: z.object({ sales: heads, itc: heads }).optional() })
         .nullable()
         .optional(),
       hsn: z.array(hsnLine).max(5000).nullable().optional(),

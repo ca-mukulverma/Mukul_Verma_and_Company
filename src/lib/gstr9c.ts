@@ -46,6 +46,9 @@ export interface R9cState {
   // Table 14 (and 15) is optional for FY 2025-26: filled only when asked
   use14?: boolean;
   extra14?: number;
+  // Turnover of the whole firm in its audited accounts, all GSTINs together:
+  // for the statement of the firm (lib/gstr9-firm.ts)
+  audited?: number | null;
   // Marked final after GSTR-9; print: the figures and reasons as they were
   final?: { at: string; by: string; print: string } | null;
 }

@@ -563,6 +563,28 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    three heads separately everywhere (summary, by rate, ITC type, vouchers,
    matching), as do the returns.
 
+8. **One Tally company for several GSTINs** (`src/lib/gstr9-states.ts`). Each
+   GSTIN has its own GSTR-9, so its books take only its own vouchers:
+   - registrations kept in Tally: *Only this GSTIN's* (the voucher's GSTIN);
+   - one registration in Tally and the states kept apart by ledgers
+     (*OUTPUT CGST@9%*, *… GJ*, *… (U.P)*): **By state ledgers**. Each GST,
+     sales and purchase ledger is given a state, or *used by several states*
+     (suggested from its name, its groups and the tax it is posted with; staff
+     check and save). The **tax ledgers decide** a voucher; without tax, its
+     sales or purchase ledger. Ledgers of two states in one voucher: it goes
+     with its tax and is listed for staff to give to a state. A ledger with no
+     state is said so and never guessed.
+   - A company with other states' tax ledgers taken whole is shown in red,
+     asked about before filling, and never filled by itself.
+   - **One read for the firm**: *Use it here too* takes the file, mapping and
+     split already on another GSTIN of the PAN (books route, `take`). A change
+     of the split goes to every GSTIN of the firm that splits that company
+     (not those billed), so a voucher is in one GSTIN only.
+   - **Branches**: supplies to parties of the firm's own PAN, or listed as
+     branches in the split, are supplies of the GSTIN (GSTR-1, GSTR-9) but not
+     turnover of the firm. Their total goes with the books when filled
+     (`booksSource.branch`) for the firm's statement (§9).
+
 ### 7.6 Quarterly returns, portal PDFs, previous year and GSTR-1A
 
 - **Quarterly** (QRMP) periods are shown as one row per quarter
@@ -773,6 +795,19 @@ firm's turnover and a button to prepare it optionally.
   firm's order (IGST, CGST, SGST, cess); the portal's own order is Central,
   State, Integrated, Cess: the PDF says so.
 - Also in the Excel (sheet *GSTR-9C*) and in Claude's review file.
+
+### 9.1 All GSTINs of the firm together
+
+The portal takes **one GSTR-9C for each GSTIN**: the form asks for the turnover
+of the State / UT, "derived from" the firm's audited accounts. The accounts
+are one for the firm, so the GSTR-9C tab of a PAN with several GSTINs also
+shows (`src/lib/gstr9-firm.ts`, `firm-9c.tsx`; figures as last saved, from
+the `pan` route) tables 5, 7, 9, 12 and 16 with a column for each GSTIN and
+their total, and the tie to the accounts: 5A of all GSTINs, less supplies
+between them, against the audited turnover (typed). A difference is put in 5B
+to 5O of the GSTIN it belongs to. Tax charged between the GSTINs is compared
+with the ITC taken of it. The PDF of all GSTINs together is always stamped
+DRAFT: it is a working, not to be filed.
 
 ## 10. Excel output
 

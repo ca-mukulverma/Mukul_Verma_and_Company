@@ -735,6 +735,7 @@ function JobPage() {
             hasDetail={!!detail}
             userName={session?.user?.name ?? ""}
             reading={reading}
+            pan={pan && pan !== "failed" ? pan.list : []}
             onBooks={(b) => setJob((j) => (j ? { ...j, books: b } : j))}
             // Saved by itself, unless there was unsaved typing before
             onAutoFilled={() => !dirty && setAutoSave(true)}
