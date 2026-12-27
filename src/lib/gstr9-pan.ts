@@ -59,7 +59,7 @@ export async function panTurnoverOf(jobId: string): Promise<PanTurnover | null> 
   for (const j of jobs) {
     if (panOf(j.gstin) !== pan) continue;
     const r = await jobReturns(j);
-    const state = readState(j.state);
+    const state = readState(j.state, fy);
     const detail = readDetail(j.detail);
     const values = gstr9Values(r.year, r.itc2b, state, detail);
     // As the GSTR-9 page works it out

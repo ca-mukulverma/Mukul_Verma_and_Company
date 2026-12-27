@@ -357,6 +357,23 @@ export interface PortalRead {
   by: string;
   // Rows not found in the PDF (typed in by staff if needed)
   unread: string[];
+  // The financial year in the PDF (2025 = FY 2025-26), when found
+  fy?: number | null;
+}
+
+// The year of a portal GSTR-9 PDF by the portal's own name for it
+// (GSTR9_<GSTIN>_032026.pdf is FY 2025-26)
+export function fyOfPortalName(fileName: string): number | null {
+  const m = fileName.match(/GSTR-?9C?_[0-9A-Z]{15}_03(20\d{2})/i);
+  return m ? Number(m[1]) - 1 : null;
+}
+
+// Whether a portal GSTR-9 PDF is of another year than its place is for: this
+// year's system-computed, or last year's filed. Its own year tells, else its
+// name; neither known, it is not said to be wrong
+export function portalYearWrong(which: "system" | "prev", read: { fileName: string; fy?: number | null }, jobFy: number): boolean {
+  const year = read.fy ?? fyOfPortalName(read.fileName);
+  return year !== null && year !== (which === "system" ? jobFy : jobFy - 1);
 }
 
 export interface Table8aSaved {
@@ -429,8 +446,14 @@ function withLast8c(portal: NonNullable<WorkingState["portal"]>): NonNullable<Wo
   return right ? { ...portal, prev: { ...portal.prev!, rows: { ...rows, "8C": right } } } : portal;
 }
 
-export function readState(raw: unknown): WorkingState {
+// jobFy: the year of the GSTR-9. A portal PDF of another year read into it is
+// left out (last year's 6A is not this year's), so the right file is read
+export function readState(raw: unknown, jobFy: number | null): WorkingState {
   const s = (raw && typeof raw === "object" ? raw : {}) as Partial<WorkingState>;
+  const ofYear = (which: "system" | "prev") => {
+    const read = s.portal?.[which];
+    return read && jobFy != null && portalYearWrong(which, read, jobFy) ? null : read;
+  };
   return {
     books: Object.fromEntries(Object.entries(s.books ?? {}).map(([k, b]) => [k, splitRcm(b) ?? {}])),
     overrides: s.overrides ?? {},
@@ -443,7 +466,7 @@ export function readState(raw: unknown): WorkingState {
     claimed: s.claimed ?? {},
     issues: s.issues ?? {},
     review: s.review ?? {},
-    portal: withLast8c(s.portal ?? {}),
+    portal: withLast8c(s.portal ? { ...s.portal, system: ofYear("system"), prev: ofYear("prev") } : {}),
     oneARate: s.oneARate ?? null,
     oneAByRate: s.oneAByRate && Object.keys(s.oneAByRate).length ? s.oneAByRate : null,
     oneAMonths: s.oneAMonths ?? {},

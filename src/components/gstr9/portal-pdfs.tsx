@@ -2,7 +2,7 @@
 
 import { Lock, Unlock } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { readGstr9Pdf } from "@/lib/gst-read/gstr9";
+import { fyStart, readGstr9Pdf } from "@/lib/gst-read/gstr9";
 import { COL_LABELS, toValues, type Col, type PortalRead, type Table8aSaved, type Values, type WorkingState } from "@/lib/gstr9-working";
 import { TABLE8A_PART_LABELS, TABLE8A_PARTS, type SheetCells } from "@/lib/gst-read/table8a";
 import type { Gstr9FileKind } from "@/lib/gstr9";
@@ -56,7 +56,7 @@ async function readTable8aFile(fileId: string, fileName: string) {
 export async function portalPdfOf(which: "system" | "prev", f: FileRow, userName: string) {
   const r = await readPdf(f.id);
   if (!Object.keys(r.rows).length) throw new Error("No GSTR-9 figures found in this PDF: is it the GSTR-9 PDF from the portal?");
-  const read: PortalRead = { rows: r.rows, fileName: f.fileName, at: new Date().toISOString(), by: userName, unread: which === "prev" ? r.unread.filter((c) => ["8C", "10", "11", "12", "13"].includes(c)) : r.unread };
+  const read: PortalRead = { rows: r.rows, fileName: f.fileName, at: new Date().toISOString(), by: userName, unread: which === "prev" ? r.unread.filter((c) => ["8C", "10", "11", "12", "13"].includes(c)) : r.unread, fy: fyStart(r.fy) };
   return { read, gstin: r.gstin };
 }
 

@@ -26,7 +26,7 @@ import { R9C_LABELS, STAGE_LABELS, files9c, fyLabel, fyText, needs9cByLaw } from
 import { REASON_TABLES, r9cChecks, r9cFinal, r9cWorking, reasonsOf, tables9c, type R9cInput } from "@/lib/gstr9c";
 import type { PanTurnover } from "@/lib/gstr9-pan";
 import type { ExcelBooks } from "@/lib/gstr9-books-excel";
-import { booksWaiting, bridge2b, ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, earlierItems, earlierRowNotes, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
+import { fyOfPortalName, portalYearWrong, booksWaiting, bridge2b, ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, earlierItems, earlierRowNotes, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
 import type { MatchLine } from "@/lib/gstr9-books";
@@ -67,7 +67,7 @@ function JobPage() {
   const isManager = session?.user?.role === "ADMIN" || session?.user?.role === "PARTNER";
   const [job, setJob] = useState<Gstr9JobDetail | null>(null);
   const [lists, setLists] = useState<{ users: { id: string; name: string }[]; connectors: { id: string; name: string }[] }>({ users: [], connectors: [] });
-  const [state, setState] = useState<WorkingState>(readState(null));
+  const [state, setState] = useState<WorkingState>(readState(null, null));
   const [version, setVersion] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -81,7 +81,7 @@ function JobPage() {
         setJob(data);
         setDetail(data.detail);
         if (!keepState) {
-          setState(readState(data.state));
+          setState(readState(data.state, data.financialYear));
           setVersion(data.version);
           setDirty(false);
         }
@@ -168,14 +168,14 @@ function JobPage() {
     } catch (e) {
       if (axios.isAxiosError(e) && e.response?.status === 409) {
         toast.error(apiError(e), { duration: 10_000 });
-        setState(readState(e.response.data.state));
+        setState(readState(e.response.data.state, job?.financialYear ?? null));
         setVersion(e.response.data.version);
         setDirty(false);
       } else toast.error(apiError(e, "Could not save the working"));
     } finally {
       setSaving(false);
     }
-  }, [id, version, state]);
+  }, [id, version, state, job?.financialYear]);
 
   // Ctrl+S saves
   useEffect(() => {
@@ -250,10 +250,17 @@ function JobPage() {
         // 3. The portal's GSTR-9 PDFs and Table 8A file
         const st = stateRef.current;
         const of = (kind: string) => fresh.files.filter((f) => f.kind === kind);
+        // A PDF named for another year only when there is no other (then refused
+        // below, with the reason)
+        const ofYear = (which: "system" | "prev", kind: string) => {
+          const list = of(kind);
+          const right = list.filter((f) => !portalYearWrong(which, f, job.financialYear));
+          return right.length ? right : list;
+        };
         const pick = (list: ReturnType<typeof of>, read: { fileName: string; at: string } | null | undefined) => (all ? (list[0] ?? null) : unreadFile(list, read));
         const todo = [
-          { which: "system" as const, f: pick(of("R9_SYSTEM_PDF"), st.portal?.system) },
-          { which: "prev" as const, f: pick(of("PREV_R9_PDF"), st.portal?.prev) },
+          { which: "system" as const, f: pick(ofYear("system", "R9_SYSTEM_PDF"), st.portal?.system) },
+          { which: "prev" as const, f: pick(ofYear("prev", "PREV_R9_PDF"), st.portal?.prev) },
           { which: "8a" as const, f: pick(of("TABLE_8A"), st.table8a) },
         ].filter((t): t is { which: "system" | "prev" | "8a"; f: NonNullable<typeof t.f> } => !!t.f && (all || !tried.current.has(t.f.id)));
         const fy = fyLabel(job.financialYear);
@@ -282,6 +289,13 @@ function JobPage() {
             } else {
               const { read, gstin } = await portalPdfOf(t.which, t.f, user);
               if (!use(t.f.fileName, gstin)) continue;
+              // Another year's figures would be taken as this year's 6A (or as
+              // last year's items): never used
+              if (portalYearWrong(t.which, read, job.financialYear)) {
+                const year = read.fy ?? fyOfPortalName(read.fileName);
+                problems.push(`${t.f.fileName} is the GSTR-9 of FY ${year === null ? "?" : fyLabel(year)}, not FY ${fyLabel(t.which === "system" ? job.financialYear : job.financialYear - 1)} as needed for ${t.which === "system" ? "this year's system-computed GSTR-9" : "last year's filed GSTR-9"}: not used. Remove it and upload the right one`);
+                continue;
+              }
               setState((s) => ({ ...s, portal: { ...s.portal, [t.which]: read } }));
               done.push(`${t.which === "system" ? "System-computed GSTR-9" : "Last year's GSTR-9"}: ${portalNote(read)}`);
             }
