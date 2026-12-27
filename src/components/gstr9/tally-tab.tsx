@@ -128,6 +128,7 @@ export function TallyTab({
     const adds = state.bookAdds ?? [];
     const keepAdds = !adds.length || confirm(`${adds.length} figure(s) were added to the books separately, with reasons (Books tab). Keep them on top of the books from Tally?\n\nOK: keep them · Cancel: take them out`);
     if (result.suggestions.length && !confirm(`${result.suggestions.length} CGST / SGST / IGST correction(s) are not decided yet: the books go in as entered in Tally for those. Fill anyway?`)) return;
+    if (result.leftOut.held && !confirm(`${result.leftOut.held} journal(s) credit input tax without showing why, and are left out until you say whether ITC was reversed ("Entries to check"). Fill anyway, without them?`)) return;
     // A quarter's figures go on its first month (the return period)
     const nextBooks: WorkingState["books"] = {};
     const nextRates: NonNullable<WorkingState["bookRates"]> = {};
@@ -181,7 +182,7 @@ export function TallyTab({
   // Mapped, nothing to decide and no books in the working yet: put in by
   // itself, once, so the differences and summary have them
   const waiting = booksWaiting(state, books.sources);
-  const clean = !!result && loaded.length === books.sources.length && !result.bothSides.length && !result.partGst.length && !result.unmapped.length && !result.suggestions.length && !stateOpen;
+  const clean = !!result && loaded.length === books.sources.length && !result.bothSides.length && !result.partGst.length && !result.unmapped.length && !result.suggestions.length && !result.leftOut.held && !stateOpen;
   const autoFill = waiting === "empty" && clean && hasDetail && !reading && !readOnly && !state.final && !(state.bookAdds ?? []).length && state.booksMode !== "yearly";
   const autoFilled = useRef(false);
   useEffect(() => {
@@ -694,7 +695,7 @@ function Summary({
           <div className="text-sm font-semibold">The books worked out</div>
           <div className="text-xs text-muted-foreground">
             Every voucher that touches a GST ledger is taken, whatever its type (journals too). {result.vouchers.length} vouchers for GST · left out: {result.leftOut.otherGstin} of other GSTINs / types, {result.leftOut.outsideYear} outside the year,{" "}
-            {result.leftOut.transfers} branch transfers, {result.leftOut.setoffs} GST set-off / tax payment entries, {result.leftOut.notPosted} not posted to the ledgers in Tally (delivery notes, orders), {result.leftOut.noGst} with a scheme / discount without GST, {result.leftOut.byStaff} left out by staff. Click a period, or the year, for its bills: sales and purchases apart, with a search.
+            {result.leftOut.transfers} branch transfers, {result.leftOut.setoffs} GST set-off / tax payment entries, {result.leftOut.notPosted} not posted to the ledgers in Tally (delivery notes, orders), {result.leftOut.noGst} with a scheme / discount without GST, {result.leftOut.held} journals crediting input tax held to confirm, {result.leftOut.byStaff} left out by staff. Click a period, or the year, for its bills: sales and purchases apart, with a search.
           </div>
         </div>
         {!readOnly && (
@@ -898,7 +899,7 @@ function ReviewPanel({
   readOnly: boolean;
   userName: string;
 }) {
-  const [show, setShow] = useState<"fix" | "returns" | "journal" | "setoff" | "nogst" | "done">("fix");
+  const [show, setShow] = useState<"fix" | "returns" | "held" | "journal" | "setoff" | "nogst" | "done">("fix");
   const review = state.review ?? {};
   const decide = (key: string, d: Omit<VoucherReview, "by" | "at"> | null) => {
     const next = { ...review };
@@ -906,7 +907,8 @@ function ReviewPanel({
     else delete next[key];
     onChange({ ...state, review: next });
   };
-  const journals = result.vouchers.filter((v) => v.journal && v.kind !== "setoff" && v.kind !== "transfer" && v.kind !== "notposted");
+  const held = result.vouchers.filter((v) => v.kind === "held");
+  const journals = result.vouchers.filter((v) => v.journal && v.kind !== "held" && v.kind !== "setoff" && v.kind !== "transfer" && v.kind !== "notposted");
   const returns = result.vouchers.filter((v) => v.viaSales);
   const setoffs = result.vouchers.filter((v) => v.kind === "setoff" || v.kind === "notposted" || v.kind === "left");
   const noGst = result.vouchers.filter((v) => v.noGst);
@@ -923,12 +925,13 @@ function ReviewPanel({
   const tabs: [typeof show, string, number][] = [
     ["fix", "CGST / SGST / IGST corrections to confirm", result.suggestions.length],
     ["returns", "Purchase returns entered in sales ledgers", returns.length],
+    ["held", "ITC reversed or not: journals to confirm", held.length],
     ["journal", "GST entries passed through journals", journals.length],
     ["setoff", "Left out: set-off, tax payment, delivery notes", setoffs.length],
     ["nogst", "Scheme / discount without GST, left out", noGst.length],
     ["done", "Decided by staff", decided.length],
   ];
-  if (!result.suggestions.length && !returns.length && !journals.length && !setoffs.length && !noGst.length && !decided.length) return null;
+  if (!result.suggestions.length && !returns.length && !held.length && !journals.length && !setoffs.length && !noGst.length && !decided.length) return null;
   return (
     <div className="space-y-2 rounded-md border">
       <div className="border-b bg-muted/50 px-3 py-2">
@@ -939,7 +942,7 @@ function ReviewPanel({
       </div>
       <div className="flex flex-wrap gap-1 px-3 text-xs">
         {tabs.map(([k, label, n]) => (
-          <button key={k} onClick={() => setShow(k)} className={cn("rounded border px-2 py-1", show === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted", (k === "fix" || k === "returns") && n > 0 && show !== k && "border-amber-400 text-amber-800 dark:text-amber-300")}>
+          <button key={k} onClick={() => setShow(k)} className={cn("rounded border px-2 py-1", show === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted", (k === "fix" || k === "returns" || k === "held") && n > 0 && show !== k && "border-amber-400 text-amber-800 dark:text-amber-300")}>
             {label} ({n})
           </button>
         ))}
@@ -948,7 +951,12 @@ function ReviewPanel({
         {show === "fix" && (
           <SuggestionTable list={result.suggestions} company={company} readOnly={readOnly} onAccept={(sg, fix) => decide(sg.key, acceptSuggestion(review[sg.key], sg, fix))} onReject={(sg) => decide(sg.key, keepAsEntered(review[sg.key], sg))} acceptAll={acceptAll} />
         )}
-        {(show === "returns" || show === "journal" || show === "setoff" || show === "nogst" || show === "done") && (
+        {show === "held" && (
+          <p className="py-2 text-xs text-muted-foreground">
+            These journals credit input tax against ledgers that don&apos;t show a reversal (GST matching, duties and taxes, suspense): often an old balance or a set-off being closed. They are in no figure until you choose. Check the entry in Tally and GSTR-3B 4B, then take it as ITC reversed or leave it out.
+          </p>
+        )}
+        {(show === "returns" || show === "held" || show === "journal" || show === "setoff" || show === "nogst" || show === "done") && (
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-background">
               <tr className="border-b text-muted-foreground">
@@ -962,9 +970,9 @@ function ReviewPanel({
               </tr>
             </thead>
             <tbody>
-              {(show === "returns" ? returns : show === "journal" ? journals : show === "setoff" ? setoffs : show === "nogst" ? noGst : decided).slice(0, 1000).map((v) => {
+              {(show === "returns" ? returns : show === "held" ? held : show === "journal" ? journals : show === "setoff" ? setoffs : show === "nogst" ? noGst : decided).slice(0, 1000).map((v) => {
                 const raw = lineOf(v);
-                const heads: Heads | null = v.rates ? addHeads(...Object.values(v.rates)) : (v.itc ?? v.rcm ?? null);
+                const heads: Heads | null = v.rates ? addHeads(...Object.values(v.rates)) : (v.itc ?? v.rcm ?? v.held ?? null);
                 const treat = v.decided?.treat ?? "";
                 return (
                   <tr key={v.key} className="border-b align-top">
@@ -983,13 +991,13 @@ function ReviewPanel({
                         className="h-7 rounded border border-input bg-background px-1"
                       >
                         <option value="">As worked out: {KIND_LABELS[v.kind]}{v.reversal ? " (ITC reversed)" : ""}</option>
-                        <option value="include">Take as the ledgers say</option>
+                        <option value="include">{v.held || v.reversal ? "Take as ITC reversed" : "Take as the ledgers say"}</option>
                         <option value="sales">Take as a sale</option>
                         <option value="note">Take as a credit / debit note</option>
                         <option value="leave">Leave out (not for GST)</option>
                       </select>
                     </td>
-                    <HeadsTd h={heads ? { ...heads, taxable: v.rates || (!v.itc && v.rcm) ? heads.taxable : 0 } : null} />
+                    <HeadsTd h={heads ? { ...heads, taxable: v.rates || (!v.itc && !v.held && v.rcm) ? heads.taxable : 0 } : null} />
                     <td className="whitespace-nowrap px-2 py-0.5 text-muted-foreground">{v.decided ? `${v.decided.by}${isCorrected(v.decided) ? " (corrected)" : ""}` : ""}</td>
                   </tr>
                 );

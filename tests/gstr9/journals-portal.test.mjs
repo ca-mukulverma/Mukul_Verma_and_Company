@@ -27,6 +27,7 @@ const file = {
   groups: [],
   ledgers: [
     { name: "Local Party", group: "Sundry Debtors", gstin: "23AABCL1234M1ZQ" },
+    { name: "Office Expenses", group: "Indirect Expenses" },
     { name: "Outside Party", group: "Sundry Debtors", gstin: OTHER },
   ],
   voucherTypes: [

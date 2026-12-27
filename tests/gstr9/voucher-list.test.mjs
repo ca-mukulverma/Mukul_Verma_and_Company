@@ -15,7 +15,7 @@ const V = await jiti.import(path.join(root, "src/lib/gstr9-voucher-list.ts"));
 const GSTIN = "23AAAAA0000A1Z5";
 const file = {
   format: "mvc-tally-books", version: 1, company: "Test Co", readAt: "2026-05-01T00:00:00.000Z", from: "2025-04-01", to: "2026-03-31",
-  groups: [], ledgers: [], voucherTypes: ["Sales", "Purchase", "Credit Note", "Journal"].map((name) => ({ name, base: name })), stockItems: [],
+  groups: [], ledgers: [{ name: "Office", group: "Indirect Expenses" }], voucherTypes: ["Sales", "Purchase", "Credit Note", "Journal"].map((name) => ({ name, base: name })), stockItems: [],
   vouchers: [
     { id: "1", d: "2025-04-10", vt: "Sales", no: "S1", party: "Buyer", nar: "April sale", l: [["Buyer", -1230], ["Sales", 1000], ["Exempt", 50], ["CGST", 90], ["SGST", 90]], i: [["Widget", 1000, 4]] },
     { id: "2", d: "2025-05-11", vt: "Sales", no: "S2", party: "Buyer", l: [["Buyer", -2360], ["Sales", 2000], ["CGST", 180], ["SGST", 180]] },
