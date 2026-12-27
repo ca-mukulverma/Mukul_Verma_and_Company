@@ -5,7 +5,7 @@ import { isTaxedKey, RateTable, rateKey, rateOf, TAX_RATES } from "@/lib/gstr9-r
 import { amount, attr, blocks, field, objects, tallyDate, withoutLists } from "@/lib/tally-xml";
 import type { BookMonth, TaxHeadsFix, VoucherReview } from "@/lib/gstr9-working";
 import { GST_STATES } from "@/lib/gst-states";
-import { notPlaced, placedLedgers, stateOfVoucher, type StateSplit } from "@/lib/gstr9-states";
+import { ignoredLedgers, notPlaced, placedLedgers, stateOfVoucher, type StateSplit } from "@/lib/gstr9-states";
 
 // Books from Tally for GSTR-9 (docs/GSTR9.md §7.5): every voucher of the
 // year read from TallyPrime (the Tally extension, or a Day Book exported
@@ -700,6 +700,7 @@ For EVERY ledger in the file decide its "role" from the list in the file's "role
 - Scheme, incentive, coupon, quarterly payout, discount, rate-difference and credit note ledgers given to CUSTOMERS are often posted with GST in some entries (GST credit notes) and without GST in others (financial credit notes, provisions, journals). Such a ledger is sales_if_gst, NEVER sales or ignore: the app then takes it entry by entry, by whether output tax is in the voucher. Use it also when only some examples show output tax, and for the sister ledgers of the same kind (each quarter's, each salesman's). Give no rate.
 - A tax ledger credited in journals together with an input ledger debited for the same amount, for services from unregistered persons, imports of services, legal fees, GTA and the like, is RCM payable (rcm_*). The input ledger debited in such an entry stays input tax (in_* or gst_*): the app takes it as ITC on RCM, apart from other ITC.
 - "transfer" only for stock or branch transfers between units of the same GSTIN. Transfers to another GSTIN are sales.
+- One Tally company may hold several GST registrations of the client, with ledgers per state (OUTPUT CGST@9%, OUTPUT CGST@9% GJ, OUTPUT CGST@9% (U.P)). Map the ledgers of EVERY state by what they are, also those of states other than the "gstin" of the file; NEVER "ignore" one for being another state's. The app keeps the states apart itself, and uses the one mapping for all the GSTINs.
 - When unsure, choose the most likely role and say why in "notes".
 
 Answer with ONE JSON file named mapping.json and nothing else, exactly in this format:
@@ -786,13 +787,14 @@ export const cutNotes = (notes: string) => (notes.length > MAX_MAPPING_NOTES ? `
 
 const answerSchema = z.object({
   format: z.literal("mvc-gstr9-mapping").optional(),
+  gstin: z.string().optional().nullable(),
   ledgers: z.record(z.string(), z.object({ role: z.string(), rate: z.union([z.number(), z.string()]).optional().nullable() })),
   notes: z.string().optional().nullable(),
 });
 
 // Claude's answer (a file, or text pasted with or without ``` fences) →
 // a mapping for the ledgers of this company, and what didn't fit
-export function readClaudeAnswer(text: string, file: TallyBooksFile, by: string): { mapping: Mapping; warnings: string[] } {
+export function readClaudeAnswer(text: string, file: TallyBooksFile, by: string, gstin?: string): { mapping: Mapping; warnings: string[] } {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start < 0 || end < start) throw new Error("No JSON found in Claude's answer");
@@ -806,6 +808,8 @@ export function readClaudeAnswer(text: string, file: TallyBooksFile, by: string)
   if (!parsed.success) throw new Error("Claude's answer is not in the mapping format: ask again with the prompt");
   const names = new Map([...file.ledgers, ...ledgersFromVouchers(file)].map((l) => [l.name.toLowerCase(), l.name]));
   const warnings: string[] = [];
+  const theirs = parsed.data.gstin?.trim().toUpperCase();
+  if (gstin && theirs && theirs !== gstin) warnings.push(`This answer was made for ${theirs}, not ${gstin}: this GSTIN's tax and sales ledgers may be left out in it. Check them before saving`);
   const ledgers: Record<string, LedgerMap> = {};
   for (const [name, m] of Object.entries(parsed.data.ledgers)) {
     const real = names.get(name.trim().toLowerCase());
@@ -953,6 +957,9 @@ export interface BooksResult {
   // no state
   stateDoubts: { src: number; idx: number; id: string; code: string | null; why: string }[];
   notPlaced: { src: number; ledgers: string[] }[];
+  // and GST and sales ledgers mapped "not for GST", as in a mapping made for
+  // another GSTIN of the firm
+  ignored: { src: number; list: ReturnType<typeof ignoredLedgers> }[];
   // Supplies between the firm's own GSTINs: in this GSTIN's sales (net of
   // notes) and ITC, but not in the firm's audited turnover
   branch: { sales: Heads; itc: Heads };
@@ -1072,6 +1079,7 @@ export function workOutBooks(
   const partGst: BooksResult["partGst"] = [];
   const stateDoubts: BooksResult["stateDoubts"] = [];
   const unplaced: BooksResult["notPlaced"] = [];
+  const ignored: BooksResult["ignored"] = [];
   const branch = { sales: { ...ZERO }, itc: { ...ZERO } };
   const from = `${job.fy}-04-01`;
   const to = `${job.fy + 1}-03-31`;
@@ -1090,6 +1098,8 @@ export function workOutBooks(
     if (split) {
       const ledgers = notPlaced(file, split, map);
       if (ledgers.length) unplaced.push({ src, ledgers });
+      const left = ignoredLedgers(file, split, map);
+      if (left.length) ignored.push({ src, list: left });
     }
     // Whether the RCM ledgers have this year's RCM: the liability, and the ITC
     // on it in the same vouchers
@@ -1459,6 +1469,7 @@ export function workOutBooks(
     partGst,
     stateDoubts,
     notPlaced: unplaced,
+    ignored,
     branch,
   };
 }

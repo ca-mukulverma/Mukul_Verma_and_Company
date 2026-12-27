@@ -113,6 +113,8 @@ export function TallyTab({
   // another state's supplies would be in this GSTIN's books
   const whole = loaded.filter(({ s }) => s.filter.kind === "all").map(({ s, file }) => ({ s, states: statesInTaxLedgers(file, own) })).filter((x) => x.states.length);
   const stateOpen = whole.length > 0 || !!result?.stateDoubts.length || !!result?.notPlaced.length;
+  // A mapping made for another GSTIN: this one's ledgers are not for GST in it
+  const ownIgnored = (result?.ignored ?? []).flatMap((x) => x.list.filter((l) => l.code === own));
   const allMapped = books.sources.length > 0 && books.sources.every((s) => s.mapping);
 
   const fill = async () => {
@@ -120,6 +122,7 @@ export function TallyTab({
     const typed = Object.values(state.books ?? {}).some((m) => m && Object.keys(m).length) || Object.keys(state.booksYear ?? {}).length > 0;
     if (whole.length && !confirm(`${whole.map((w) => w.s.company).join(", ")} also has tax ledgers of ${[...new Set(whole.flatMap((w) => w.states))].map(stateName).join(", ")}, and all its vouchers are taken: the books of this GSTIN would have the other states' too. Fill anyway?`)) return;
     if (result.notPlaced.length && !confirm(`${result.notPlaced.flatMap((n) => n.ledgers).length} GST ledger(s) are not given to a state. Fill anyway?`)) return;
+    if (ownIgnored.length && !confirm(`${ownIgnored.length} tax / sales ledger(s) of ${stateName(own)} are mapped "not for GST": their figures are left out. Fill anyway?`)) return;
     if (result.stateDoubts.length && !confirm(`The state of ${result.stateDoubts.length} voucher(s) is in doubt: they go with their tax ledger. Fill anyway?`)) return;
     if (typed && !confirm("Replace the books typed in the Books tab (and their rates) with these figures from Tally?")) return;
     if (result.bothSides.length && !confirm(`${result.bothSides.map((b) => b.ledger).join(", ")} carry both output tax and ITC but are mapped one way only: the output tax and ITC are wrong. Fill anyway?`)) return;
@@ -182,7 +185,7 @@ export function TallyTab({
   // Mapped, nothing to decide and no books in the working yet: put in by
   // itself, once, so the differences and summary have them
   const waiting = booksWaiting(state, books.sources);
-  const clean = !!result && loaded.length === books.sources.length && !result.bothSides.length && !result.partGst.length && !result.unmapped.length && !result.suggestions.length && !result.leftOut.held && !stateOpen;
+  const clean = !!result && loaded.length === books.sources.length && !result.bothSides.length && !result.partGst.length && !result.unmapped.length && !result.suggestions.length && !result.leftOut.held && !stateOpen && !ownIgnored.length;
   const autoFill = waiting === "empty" && clean && hasDetail && !reading && !readOnly && !state.final && !(state.bookAdds ?? []).length && state.booksMode !== "yearly";
   const autoFilled = useRef(false);
   useEffect(() => {
@@ -350,6 +353,43 @@ export function TallyTab({
           />
         );
       })}
+
+      {result && ownIgnored.length > 0 && (
+        <div className="space-y-1 rounded-md border border-red-300 bg-red-50 p-3 text-xs dark:bg-red-950/30">
+          <div className="text-sm font-semibold text-red-700 dark:text-red-400">
+            {ownIgnored.length} tax / sales ledger(s) of {stateName(own)} are mapped &quot;not for GST&quot;: their figures are missing below
+          </div>
+          <p>The mapping was probably made for another GSTIN of the firm. The split keeps the states apart, so the ledgers of every state can be mapped alike and one mapping serves all the GSTINs.</p>
+          <ul className="max-h-60 list-disc overflow-auto pl-4">
+            {ownIgnored.map((l) => (
+              <li key={l.ledger}>
+                <b>{l.ledger}</b> → {ROLE_LABELS[l.suggested.role]}
+                {l.suggested.rate ? ` ${l.suggested.rate}%` : ""}
+              </li>
+            ))}
+          </ul>
+          {!readOnly && (
+            <Button
+              size="sm"
+              onClick={async () => {
+                try {
+                  for (const { src, list } of result.ignored) {
+                    const s = loaded[src]?.s;
+                    if (!s?.mapping) continue;
+                    const ledgers = { ...s.mapping.ledgers, ...Object.fromEntries(list.map((l) => [l.ledger, l.suggested])) };
+                    await put({ action: "mapping", sourceId: s.id, mapping: { ledgers, source: "staff", notes: s.mapping.notes } });
+                  }
+                  toast.success("Ledgers mapped: check the figures, then fill the Books tab");
+                } catch {
+                  // The error is shown by the tab
+                }
+              }}
+            >
+              Map them so (and the other states&apos; alike) and save
+            </Button>
+          )}
+        </div>
+      )}
 
       {result && result.bothSides.length > 0 && (
         <div className="space-y-1 rounded-md border border-red-300 bg-red-50 p-3 text-xs dark:bg-red-950/30">
