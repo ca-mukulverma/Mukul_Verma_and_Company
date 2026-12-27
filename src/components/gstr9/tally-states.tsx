@@ -6,7 +6,7 @@ import { Copy, Loader2, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { readJobBooks, type BooksResult, type BooksSource, type TallyBooksFile } from "@/lib/gstr9-books";
-import { SHARED, stateName, suggestSplit, type StateSplit } from "@/lib/gstr9-states";
+import { changeHome, homeState, SHARED, stateName, suggestSplit, type StateSplit } from "@/lib/gstr9-states";
 import type { PanGstin } from "@/lib/gstr9-pan";
 import { money } from "./cells";
 
@@ -41,14 +41,16 @@ export function StateSplitPanel({
 }) {
   const saved = source.filter.kind === "states" ? source.filter : null;
   const codes = useMemo(() => [...new Set([...firm, ...(saved ? [saved.home, ...Object.values(saved.ledgers).filter((c) => c !== SHARED)] : [])])].sort(), [firm, saved]);
-  const [home, setHome] = useState(saved?.home ?? own);
+  const [home, setHome] = useState(() => saved?.home ?? homeState(file, codes, own));
   const suggested = useMemo(() => suggestSplit(file, codes, home, source.mapping), [file, codes, home, source.mapping]);
   const [split, setSplit] = useState<StateSplit>(saved ?? suggested);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
   // Saved elsewhere (another GSTIN of the firm) or the company read again
   useEffect(() => {
-    if (saved) setSplit(saved);
+    if (!saved) return;
+    setSplit(saved);
+    setHome(saved.home);
   }, [saved]);
 
   // Ledgers used in the year, with their amount (debits less credits aside)
@@ -79,6 +81,10 @@ export function StateSplitPanel({
       setBusy(false);
     }
   };
+  const moveHome = (code: string) => {
+    setSplit(changeHome(split, suggested, suggestSplit(file, codes, code, source.mapping)));
+    setHome(code);
+  };
   const give = (id: string, code: string) => {
     const vouchers = { ...(split.vouchers ?? {}) };
     if (code) vouchers[id] = code;
@@ -106,7 +112,7 @@ export function StateSplitPanel({
       <div className="flex flex-wrap items-end gap-2 text-xs">
         <label>
           Ledgers with no state in their name are of
-          <select value={home} disabled={readOnly} onChange={(e) => setHome(e.target.value)} className="block h-8 w-56 rounded border border-input bg-background px-1">
+          <select value={home} disabled={readOnly} onChange={(e) => moveHome(e.target.value)} className="block h-8 w-56 rounded border border-input bg-background px-1">
             {codes.map((c) => (
               <option key={c} value={c}>
                 {label(c)}

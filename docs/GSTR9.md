@@ -593,6 +593,10 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
      sales or purchase ledger. Ledgers of two states in one voucher: it goes
      with its tax and is listed for staff to give to a state. A ledger with no
      state is said so and never guessed.
+     Ledgers with **no state in their name** are suggested as Madhya Pradesh's
+     when the firm is registered there, whichever GSTIN's GSTR-9 is open; else
+     as those of the GSTIN on most vouchers. Changing that state in the split
+     moves them at once, except ledgers staff changed by hand.
    - A company with other states' tax ledgers taken whole is shown in red,
      asked about before filling, and never filled by itself.
    - **One read for the firm**: *Use it here too* takes the file, mapping and
