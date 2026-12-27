@@ -536,6 +536,13 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    balance or set-off being closed: it is **held**, in no figure, listed under
    *ITC reversed or not: journals to confirm*, until staff take it as ITC
    reversed or leave it out; filling the Books tab asks first.
+   **RCM through a clearing ledger** (*GST Payable on RCM* debited to the
+   ordinary output tax ledgers, then credited to the input tax ledgers): never
+   output tax on sales or ITC on purchases. Where the RCM ledgers have the RCM
+   too, it is left out as booked twice; otherwise it is taken as RCM output and
+   RCM input. The liability and the ITC are judged apart, for the company's
+   year. Listed under *RCM through the ordinary tax ledgers*, where staff can
+   take one as RCM or as the ledgers say.
    A sale, credit or debit note passed as a journal is taken as
    one. In a voucher with RCM payable, the RCM payable is *RCM output*, its
    taxable value the voucher's purchase / expense lines (else worked out from

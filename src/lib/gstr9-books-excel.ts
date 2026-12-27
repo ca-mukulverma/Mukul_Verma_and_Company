@@ -63,6 +63,7 @@ const TREATED: Record<ClassifiedVoucher["kind"], string> = {
   notposted: "Left out: not posted to the ledgers in Tally",
   nogst: "Left out: scheme / discount without GST",
   held: "Held: input tax credited by journal, to confirm",
+  rcmtwice: "Left out: RCM already in the RCM ledgers",
   left: "Left out by staff",
   other: "Not in any figure",
 };

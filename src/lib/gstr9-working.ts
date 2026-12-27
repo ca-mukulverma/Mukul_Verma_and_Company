@@ -333,8 +333,9 @@ export interface TaxHeadsFix {
 }
 export interface VoucherReview {
   // "leave": not for GST (set-off, tax payment, wrong ledger); "include":
-  // taken as the ledgers say; "sales" / "note": taken as that
-  treat?: "leave" | "include" | "sales" | "note";
+  // taken as the ledgers say; "sales" / "note": taken as that; "rcm": RCM
+  // through a clearing ledger, taken as RCM
+  treat?: "leave" | "include" | "sales" | "note" | "rcm";
   // Tax heads as corrected (CGST / SGST / IGST) and accepted by staff, for the
   // sale / note and for the ITC of the voucher apart; "keep": as entered
   sides?: { sales?: TaxHeadsFix | "keep"; itc?: TaxHeadsFix | "keep" };

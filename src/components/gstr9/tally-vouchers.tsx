@@ -15,7 +15,7 @@ import { HeadsTd, HeadsTh, money } from "./cells";
 // apart, with a search; each voucher opens to its ledger lines
 
 const day = (d: string) => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
-export const KIND_LABELS: Record<ClassifiedVoucher["kind"], string> = { sales: "Sale", note: "Note", purchase: "ITC", rcm: "RCM", transfer: "Transfer", setoff: "Set-off / tax paid", notposted: "Not posted in Tally", nogst: "Without GST, left out", held: "Held: ITC reversed or not, to confirm", left: "Left out by staff", other: "Other" };
+export const KIND_LABELS: Record<ClassifiedVoucher["kind"], string> = { sales: "Sale", note: "Note", purchase: "ITC", rcm: "RCM", transfer: "Transfer", setoff: "Set-off / tax paid", notposted: "Not posted in Tally", nogst: "Without GST, left out", held: "Held: ITC reversed or not, to confirm", rcmtwice: "Left out: RCM booked twice", left: "Left out by staff", other: "Other" };
 const SIDE_LABELS: Record<VoucherSide, string> = { sales: "Sales", purchases: "Purchases", other: "Not in the figures" };
 const SIDES: VoucherSide[] = ["sales", "purchases", "other"];
 const SHOWN = 2000;
@@ -28,9 +28,10 @@ function onSide(v: ClassifiedVoucher, side: VoucherSide): { what: string; h: Hea
   if (side === "sales") return { what: [KIND_LABELS[v.kind], Object.keys(v.rates ?? {}).map(rateLabel).join(", ")].filter(Boolean).join(" · "), h: v.rates ? addHeads(...Object.values(v.rates)) : null, taxable: true };
   if (side === "purchases") {
     if (v.rcm) return { what: `RCM liability${v.rcmIn ? `, ITC on RCM ${money(taxOf(v.rcmIn))}` : ""}`, h: v.rcm, taxable: true };
+    if (v.rcmIn) return { what: "ITC on RCM", h: v.rcmIn, taxable: false };
     return { what: `ITC${v.reversal ? " reversed" : ""}${v.itcType ? ` · ${ITC_TYPE[v.itcType]}` : ""}`, h: v.itc ?? null, taxable: false };
   }
-  return { what: KIND_LABELS[v.kind], h: v.held ?? null, taxable: false };
+  return { what: KIND_LABELS[v.kind], h: v.held ?? v.twice ?? null, taxable: false };
 }
 
 export function VoucherList({ list, sources }: { list: ClassifiedVoucher[]; sources: { s: BooksSource; file: TallyBooksFile }[] }) {

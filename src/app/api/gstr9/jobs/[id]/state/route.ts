@@ -82,7 +82,7 @@ const schema = z.object({
         .record(
           z.string().max(300),
           z.object({
-            treat: z.enum(["leave", "include", "sales", "note"]).optional(),
+            treat: z.enum(["leave", "include", "sales", "note", "rcm"]).optional(),
             fix: z.object({ igst: cell, cgst: cell, sgst: cell }).optional(),
             sides: z
               .object({
