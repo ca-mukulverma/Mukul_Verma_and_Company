@@ -685,6 +685,14 @@ export const readJobBooks = (raw: unknown): JobBooks => {
   return { sources: Array.isArray(b?.sources) ? b!.sources : [] };
 };
 
+// The split by state of a Tally company in the firm's other GSTR-9s (the one
+// saved last): the company is one, so it holds for each of its GSTINs
+export function firmSplit(others: BooksSource[], company: string): StateSplit | null {
+  const same = others.filter((s) => s.filter.kind === "states" && s.company.toLowerCase() === company.toLowerCase());
+  same.sort((a, b) => (b.filterAt ?? "").localeCompare(a.filterAt ?? ""));
+  return (same[0]?.filter as StateSplit | undefined) ?? null;
+}
+
 // ── Asking Claude for the mapping ──
 
 export const CLAUDE_PROMPT = `You are helping a firm of Chartered Accountants in India prepare the GST annual return (GSTR-9 / 9C) from a client's Tally books.

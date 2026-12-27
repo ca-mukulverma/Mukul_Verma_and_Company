@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { badRequest, notFound, parseBody, requireComplianceAccess } from "@/lib/compliance-api";
 import { logGstr9 } from "@/lib/gstr9-server";
 import { panOf } from "@/lib/gstr9";
-import { cutNotes, readJobBooks, ROLE_KEYS, type BooksSource, type JobBooks, type Role } from "@/lib/gstr9-books";
+import { cutNotes, firmSplit, readJobBooks, ROLE_KEYS, type BooksSource, type JobBooks, type Role } from "@/lib/gstr9-books";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -83,6 +83,13 @@ export async function PUT(request: NextRequest, { params }: Params) {
       const file = await tx.gstr9File.findFirst({ where: { id: b.fileId, jobId: id, kind: "TALLY_BOOKS" }, select: { id: true } });
       if (!file) return { error: badRequest("The books file isn't on this GSTR-9: read it again") };
       const was = books.sources.find((s) => s.id === b.replaces) ?? books.sources.find((s) => s.company.toLowerCase() === b.company.toLowerCase());
+      // Split by state in another GSTR-9 of the firm: here too, or this GSTIN
+      // would take the vouchers of all of them
+      let split: BooksSource["filter"] | null = null;
+      if (pan && (!was || was.filter.kind === "all")) {
+        const others = await tx.gstr9Job.findMany({ where: { financialYear: job.financialYear, gstin: { contains: pan }, id: { not: id } }, select: { gstin: true, books: true } });
+        split = firmSplit(others.filter((o) => panOf(o.gstin) === pan).flatMap((o) => readJobBooks(o.books).sources), b.company);
+      }
       const source: BooksSource = {
         id: was?.id ?? randomUUID(),
         company: b.company,
@@ -94,13 +101,14 @@ export async function PUT(request: NextRequest, { params }: Params) {
         pulledBy: access.name ?? "",
         pulledAt: new Date().toISOString(),
         how: b.how,
-        filter: was?.filter ?? { kind: "all" },
+        filter: split ?? was?.filter ?? { kind: "all" },
+        ...(split ? { filterAt: new Date().toISOString() } : was?.filterAt && { filterAt: was.filterAt }),
         mapping: was?.mapping ?? null,
       };
       books.sources = was ? books.sources.map((s) => (s.id === was.id ? source : s)) : [...books.sources, source];
       // The older file of the company goes
       if (was && was.fileId !== b.fileId) await tx.gstr9File.deleteMany({ where: { id: was.fileId, jobId: id } });
-      note = `${b.company}: ${b.vouchers} vouchers read (${b.from} to ${b.to})`;
+      note = `${b.company}: ${b.vouchers} vouchers read (${b.from} to ${b.to})${split ? ", split by state as in the firm's other GSTR-9" : ""}`;
     } else if (b.action === "take") {
       const other = await tx.gstr9Job.findUnique({ where: { id: b.fromJob }, select: { books: true, gstin: true, financialYear: true } });
       if (!other || b.fromJob === id || !pan || panOf(other.gstin) !== pan || other.financialYear !== job.financialYear) return { error: badRequest("That GSTR-9 is not of this firm and year") };
