@@ -125,6 +125,7 @@ export function TallyTab({
     if (ownIgnored.length && !confirm(`${ownIgnored.length} tax / sales ledger(s) of ${stateName(own)} are mapped "not for GST": their figures are left out. Fill anyway?`)) return;
     if (result.stateDoubts.length && !confirm(`The state of ${result.stateDoubts.length} voucher(s) is in doubt: they go with their tax ledger. Fill anyway?`)) return;
     if (typed && !confirm("Replace the books typed in the Books tab (and their rates) with these figures from Tally?")) return;
+    if (result.localInOne.length && !confirm(`${result.localInOne.map((b) => b.ledger).join(", ")} hold CGST and SGST together but are mapped as one of them: CGST and SGST are wrong. Fill anyway?`)) return;
     if (result.bothSides.length && !confirm(`${result.bothSides.map((b) => b.ledger).join(", ")} carry both output tax and ITC but are mapped one way only: the output tax and ITC are wrong. Fill anyway?`)) return;
     if (result.partGst.length && !confirm(`${result.partGst.length} scheme / discount / credit note ledger(s) have GST in some entries only but are mapped one way for all: the taxable value of credit notes is wrong. Fill anyway?`)) return;
     if (result.unmapped.length && !confirm(`${result.unmapped.length} ledger(s) are not mapped and are left out. Fill anyway?`)) return;
@@ -185,7 +186,7 @@ export function TallyTab({
   // Mapped, nothing to decide and no books in the working yet: put in by
   // itself, once, so the differences and summary have them
   const waiting = booksWaiting(state, books.sources);
-  const clean = !!result && loaded.length === books.sources.length && !result.bothSides.length && !result.partGst.length && !result.unmapped.length && !result.suggestions.length && !result.leftOut.held && !stateOpen && !ownIgnored.length;
+  const clean = !!result && loaded.length === books.sources.length && !result.bothSides.length && !result.localInOne.length && !result.partGst.length && !result.unmapped.length && !result.suggestions.length && !result.leftOut.held && !stateOpen && !ownIgnored.length;
   const autoFill = waiting === "empty" && clean && hasDetail && !reading && !readOnly && !state.final && !(state.bookAdds ?? []).length && state.booksMode !== "yearly";
   const autoFilled = useRef(false);
   useEffect(() => {
@@ -419,6 +420,41 @@ export function TallyTab({
               }}
             >
               Map {result.bothSides.length === 1 ? "it" : "them"} as one ledger for both and save
+            </Button>
+          )}
+        </div>
+      )}
+
+      {result && result.localInOne.length > 0 && (
+        <div className="space-y-1 rounded-md border border-red-300 bg-red-50 p-3 text-xs dark:bg-red-950/30">
+          <div className="text-sm font-semibold text-red-700 dark:text-red-400">CGST and SGST in one ledger, mapped as only one of them: the CGST and SGST below are wrong</div>
+          <p>These ledgers hold the whole local tax (their entries have no other ledger for the other half). Mapped as CGST + SGST in one ledger, each entry is halved between CGST and SGST.</p>
+          <ul className="list-disc pl-4">
+            {result.localInOne.map((b) => (
+              <li key={`${b.src}-${b.ledger}`}>
+                <b>{b.ledger}</b> ({b.company}): mapped {ROLE_LABELS[b.role]} · {b.vouchers} entries {money(b.amount)} → {ROLE_LABELS[b.suggested]}
+              </li>
+            ))}
+          </ul>
+          {!readOnly && (
+            <Button
+              size="sm"
+              onClick={async () => {
+                try {
+                  for (const [src, { s }] of loaded.entries()) {
+                    const fix = result.localInOne.filter((b) => b.src === src);
+                    if (!fix.length || !s.mapping) continue;
+                    const ledgers = { ...s.mapping.ledgers };
+                    for (const b of fix) ledgers[b.ledger] = { ...ledgers[b.ledger], role: b.suggested };
+                    await put({ action: "mapping", sourceId: s.id, mapping: { ledgers, source: "staff", notes: s.mapping.notes } });
+                  }
+                  toast.success("CGST and SGST are now halved: check the figures, then fill the Books tab");
+                } catch {
+                  // put has shown the error
+                }
+              }}
+            >
+              Split {result.localInOne.length === 1 ? "it" : `all ${result.localInOne.length}`} into CGST and SGST and save
             </Button>
           )}
         </div>
