@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { createJiti } from "jiti";
+
+// Journals crediting input tax: a reversal of ITC only where the entry shows
+// why; an old balance or set-off being closed is held for staff
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const jiti = createJiti(import.meta.url, { alias: { "@": path.join(root, "src") } });
+const B = await jiti.import(path.join(root, "src/lib/gstr9-books.ts"));
+
+const roles = {
+  "Input IGST": "in_igst", "Input CGST": "in_cgst", "Input SGST": "in_sgst", "Output IGST": "out_igst",
+  Cement: "purchase_goods", "GST Matching to Portal": "ignore", "Goods Service Tax": "ignore",
+  "ITC Written Off": "ignore", "Sundry Balances W/off": "ignore", "Round Off": "ignore", Supplier: "ignore",
+};
+const mapping = { by: "t", at: "", source: "staff", ledgers: Object.fromEntries(Object.entries(roles).map(([k, role]) => [k, { role }])) };
+const work = (l, treat, vt = "Journal") => {
+  const file = {
+    format: "mvc-tally-books", version: 1, company: "C", readAt: "", from: "", to: "",
+    groups: [{ name: "Office Exp", parent: "Indirect Expenses" }, { name: "Cement Suppliers", parent: "Sundry Creditors" }],
+    ledgers: [
+      { name: "GST Matching to Portal", group: "Indirect Expenses" },
+      { name: "Goods Service Tax", group: "Duties & Taxes" },
+      { name: "Sundry Balances W/off", group: "Office Exp" },
+      { name: "Round Off", group: "Indirect Expenses" },
+      { name: "Supplier", group: "Cement Suppliers" },
+    ],
+    voucherTypes: [{ name: "Journal", base: "Journal" }, { name: "Debit Note", base: "Debit Note" }],
+    stockItems: [],
+    vouchers: [{ id: "1", d: "2026-03-31", vt, no: "828", l }],
+  };
+  const review = treat ? { "f|1": { treat, by: "s", at: "" } } : {};
+  const res = B.workOutBooks([{ id: "f", file, mapping, filter: { kind: "all" } }], { gstin: "23AAFFC2640H1ZX", fy: 2025 }, review);
+  return { res, v: res.vouchers[0], m: res.months["2026-03"] };
+};
+const closing = [["Input IGST", 1000], ["GST Matching to Portal", -1000]];
+
+test("input tax closed against a GST matching or tax ledger is held, in no figure", () => {
+  for (const l of [closing, [["Input IGST", 1000], ["Goods Service Tax", -1000]], [["Input IGST", 1000], ["Not mapped", -1000]], [["Input IGST", 1000], ["Goods Service Tax", -999], ["Round Off", -1]]]) {
+    const { res, v, m } = work(l);
+    assert.equal(v.kind, "held");
+    assert.equal(v.held.igst, -1000);
+    assert.equal(v.itc, undefined);
+    assert.equal(m?.itc, undefined);
+    assert.equal(m?.itcReversed, undefined);
+    assert.equal(res.itcByType.ip.igst, 0);
+    assert.equal(res.leftOut.held, 1);
+  }
+});
+
+test("staff take a held journal as ITC reversed, or leave it out", () => {
+  const yes = work(closing, "include");
+  assert.equal(yes.m.itc.igst, -1000);
+  assert.equal(yes.m.itcReversed.igst, 1000);
+  assert.equal(yes.res.leftOut.held, 0);
+  const no = work(closing, "leave");
+  assert.equal(no.v.kind, "left");
+  assert.equal(no.m?.itc, undefined);
+});
+
+test("against a supplier, a purchase or an expense it is still a reversal", () => {
+  for (const against of ["Supplier", "Cement", "Sundry Balances W/off"]) {
+    const { v, m } = work([["Input CGST", 50], ["Input SGST", 50], [against, -100]]);
+    assert.equal(v.reversal.cgst, 50, against);
+    assert.equal(m.itc.sgst, -50, against);
+  }
+});
+
+test("set-offs, ITC taken by journal and debit notes are as before", () => {
+  assert.equal(work([["Output IGST", -1000], ["Input IGST", 1000]]).v.kind, "setoff");
+  assert.equal(work([["Input IGST", -1000], ["Goods Service Tax", 1000]]).m.itc.igst, 1000);
+  assert.equal(work(closing, undefined, "Debit Note").m.itc.igst, -1000);
+});

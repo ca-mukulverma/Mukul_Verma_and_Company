@@ -529,7 +529,14 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    only sales, purchases and notes. A credit to input tax outside a purchase
    or debit note (for example the journal reversing ITC) reduces the books'
    ITC and is shown as *ITC reversed by journal*, compared with GSTR-3B 4B
-   and table 7. A sale, credit or debit note passed as a journal is taken as
+   and table 7. It is taken so only where the journal shows why: at least half
+   of it against a supplier or customer, a purchase or expense ledger, or a
+   ledger under the expense groups (`reversalExplained`). Against anything else
+   (*GST Matching to Portal*, duties and taxes, suspense) it is often an old
+   balance or set-off being closed: it is **held**, in no figure, listed under
+   *ITC reversed or not: journals to confirm*, until staff take it as ITC
+   reversed or leave it out; filling the Books tab asks first.
+   A sale, credit or debit note passed as a journal is taken as
    one. In a voucher with RCM payable, the RCM payable is *RCM output*, its
    taxable value the voucher's purchase / expense lines (else worked out from
    the RCM ledger's rate, else flagged), and the input tax debited in it is
