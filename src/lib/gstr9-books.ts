@@ -219,18 +219,22 @@ export const ROLES = {
   out_igst: "Output IGST (tax charged on sales). Give the rate when the ledger is for one rate only",
   out_cgst: "Output CGST. Give the full GST rate (18 for a 'CGST 9%' ledger) when for one rate only",
   out_sgst: "Output SGST / UTGST. Give the full GST rate (18 for an 'SGST 9%' ledger) when for one rate only",
+  out_local: "Output tax kept in ONE ledger for CGST and SGST together (e.g. 'GST 12% OUTPUT' with the whole 12%). Give the full GST rate when for one rate only",
   out_cess: "Output cess",
   in_igst: "Input IGST (ITC)",
   in_cgst: "Input CGST (ITC)",
   in_sgst: "Input SGST / UTGST (ITC)",
+  in_local: "Input tax (ITC) kept in ONE ledger for CGST and SGST together (e.g. 'GST 12% INPUT')",
   in_cess: "Input cess (ITC)",
   gst_igst: "ONE IGST ledger for both output tax and ITC (credited on sales, debited on purchases / expenses). Give the rate when the ledger is for one rate only",
   gst_cgst: "ONE CGST ledger for both output tax and ITC (credited on sales, debited on purchases / expenses). Give the full GST rate (18 for 'CGST 9%') when for one rate only",
   gst_sgst: "ONE SGST / UTGST ledger for both output tax and ITC (credited on sales, debited on purchases / expenses). Give the full GST rate when for one rate only",
+  gst_local: "ONE ledger for CGST and SGST together AND for both output tax and ITC (credited on sales, debited on purchases / expenses). Give the full GST rate when for one rate only",
   gst_cess: "ONE cess ledger for both output cess and input cess",
   rcm_igst: "IGST payable on reverse charge (liability). Give the rate when the ledger is for one rate only",
   rcm_cgst: "CGST payable on reverse charge (liability). Give the full GST rate (5 for 'RCM CGST 2.5%') when for one rate only",
   rcm_sgst: "SGST payable on reverse charge (liability). Give the full GST rate when for one rate only",
+  rcm_local: "CGST and SGST payable on reverse charge kept in ONE ledger (liability). Give the full GST rate when for one rate only",
   rcm_cess: "Cess payable on reverse charge (liability)",
   purchase_goods: "Purchases of goods / inputs",
   purchase_services: "Expenses and services on which ITC is taken (input services)",
@@ -252,18 +256,22 @@ export const ROLE_LABELS: Record<Role, string> = {
   out_igst: "Output IGST",
   out_cgst: "Output CGST",
   out_sgst: "Output SGST",
+  out_local: "Output CGST + SGST (one ledger)",
   out_cess: "Output cess",
   in_igst: "Input IGST",
   in_cgst: "Input CGST",
   in_sgst: "Input SGST",
+  in_local: "Input CGST + SGST (one ledger)",
   in_cess: "Input cess",
   gst_igst: "IGST (output and ITC)",
   gst_cgst: "CGST (output and ITC)",
   gst_sgst: "SGST (output and ITC)",
+  gst_local: "CGST + SGST (one ledger, output and ITC)",
   gst_cess: "Cess (output and ITC)",
   rcm_igst: "RCM IGST payable",
   rcm_cgst: "RCM CGST payable",
   rcm_sgst: "RCM SGST payable",
+  rcm_local: "RCM CGST + SGST payable (one ledger)",
   rcm_cess: "RCM cess payable",
   purchase_goods: "Purchases (goods)",
   purchase_services: "Expenses (services, ITC)",
@@ -286,7 +294,7 @@ export interface LedgerMap {
 // purchase's debit cuts the output tax (it can go negative) and the ITC is
 // lost. Such a ledger is mapped gst_* and split voucher by voucher.
 
-const TAX_ROLE = /^(out|in|gst)_(igst|cgst|sgst|cess)$/;
+const TAX_ROLE = /^(out|in|gst)_(igst|cgst|sgst|local|cess)$/;
 const PURCHASE_ROLES = new Set<string>(["purchase_goods", "purchase_services", "capital_goods", "blocked"]);
 const SALES_BASES = new Set(["Sales", "Credit Note"]);
 const PURCHASE_BASES = new Set(["Purchase", "Debit Note"]);
@@ -389,7 +397,7 @@ export function voucherSide(lines: [string, number][], base: string, map?: Map<s
 // What a gst_* line is in one voucher: ITC on the purchase side, else output
 // tax (a payment or set-off against bank is then left out as before)
 export function sideRole(role: Role, side: VoucherSide): Role {
-  const m = role.match(/^gst_(igst|cgst|sgst|cess)$/);
+  const m = role.match(/^gst_(igst|cgst|sgst|local|cess)$/);
   if (!m) return role;
   return `${side === "purchase" ? "in" : "out"}_${m[1]}` as Role;
 }
@@ -478,6 +486,79 @@ export function oneLedgerForBoth(file: TallyBooksFile, mapping: Pick<Mapping, "l
   return [...ledgerSides(file, mapping).values()]
     .filter((s) => s.role && /^(out|in)_/.test(s.role) && usedBothWays(s))
     .map((s) => ({ ...s, role: s.role!, suggested: `gst_${s.role!.split("_")[1]}` as Role }));
+}
+
+// ── CGST and SGST in one ledger ──
+// Some clients keep one ledger for the whole local tax ("GST 12% OUTPUT", "GST
+// 12% INPUT"): a sale of 900 credits 108, not CGST 54 and SGST 54. Mapped as
+// CGST, all the tax shows as CGST with no SGST. Mapped *_local, each line is
+// halved between the two.
+
+const HEADS_OF: Record<string, keyof Heads> = { igst: "igst", cgst: "cgst", sgst: "sgst", cess: "cess" };
+
+// Adds a tax line to the heads its ledger is for ("cgst", "local", …). An odd
+// paisa goes to CGST and SGST by turns of the amount, so that it does not add
+// up on one of them over the year
+function addTax(h: Heads, head: string, amt: number) {
+  if (head !== "local") {
+    const k = HEADS_OF[head];
+    h[k] = round2(h[k] + amt);
+    return;
+  }
+  const paise = Math.round(Math.abs(amt) * 100);
+  const low = Math.floor(paise / 2);
+  const cgst = (Math.sign(amt) * (low + (paise % 2 && low % 2 === 0 ? 1 : 0))) / 100;
+  h.cgst = round2(h.cgst + cgst);
+  h.sgst = round2(h.sgst + amt - cgst);
+}
+
+export interface LocalInOne {
+  ledger: string;
+  role: Role;
+  suggested: Role;
+  // Vouchers with the ledger, and those of them with no ledger of the other
+  // head (SGST for one mapped CGST)
+  vouchers: number;
+  alone: number;
+  amount: number;
+}
+
+// A name that is for one head only (CGST, C-GST, Central Tax, IGST), unless it
+// has both CGST and SGST in it
+const oneHeadName = (name: string) => {
+  const c = /c[.\s-]?gst|central/i.test(name);
+  const s = /(s|ut)[.\s-]?gst|state\s*tax/i.test(name);
+  return /i[.\s-]?gst|integrated/i.test(name) || c !== s;
+};
+
+// Ledgers mapped as CGST (or SGST) alone that hold both: the name is for
+// neither head alone, and their vouchers have no ledger of the other head
+export function localInOneLedger(file: TallyBooksFile, mapping: Pick<Mapping, "ledgers"> | null): LocalInOne[] {
+  if (!mapping) return [];
+  const map = new Map(Object.entries(mapping.ledgers).map(([k, v]) => [k.toLowerCase(), v]));
+  const baseOf = new Map(file.voucherTypes.map((t) => [t.name.toLowerCase(), t.base]));
+  const headOf = (name: string) => map.get(name.toLowerCase())?.role.match(/^(?:out|in|gst|rcm)_(cgst|sgst)$/)?.[1];
+  const found = new Map<string, LocalInOne>();
+  for (const v of file.vouchers) {
+    if (NOT_POSTED.has(baseOf.get(v.vt.toLowerCase()) ?? "")) continue;
+    const heads = new Set(v.l.map(([n]) => headOf(n)));
+    const seen = new Set<string>();
+    for (const [name, amt] of v.l) {
+      const k = name.toLowerCase();
+      const head = headOf(name);
+      if (!head || oneHeadName(name)) continue;
+      const role = map.get(k)!.role;
+      const x = found.get(k) ?? { ledger: name, role, suggested: `${role.split("_")[0]}_local` as Role, vouchers: 0, alone: 0, amount: 0 };
+      x.amount = round2(x.amount + Math.abs(amt));
+      if (!seen.has(k)) {
+        x.vouchers++;
+        if (!heads.has(head === "cgst" ? "sgst" : "cgst")) x.alone++;
+      }
+      seen.add(k);
+      found.set(k, x);
+    }
+  }
+  return [...found.values()].filter((x) => x.amount >= 1 && x.alone >= x.vouchers * 0.9).sort((a, b) => b.amount - a.amount);
 }
 
 // ── Scheme, discount and credit note ledgers: GST entry by entry ──
@@ -595,8 +676,8 @@ export function partGstLedgers(file: TallyBooksFile, mapping: Pick<Mapping, "led
       const r = m ? sideRole(m.role, side) : undefined;
       if (r?.startsWith("rcm_") || r === "transfer") skip = true;
       else if (r?.startsWith("out_")) {
-        const h = HEADS_OF[r.slice(4)];
-        tax[h] = round2(tax[h] + amt);
+        const h = r.slice(4);
+        addTax(tax, h, amt);
         if (m!.rate && h !== "cess") taxRates.set(m!.rate, round2((taxRates.get(m!.rate) ?? 0) + amt));
       } else if (r === "sales" || r === "sales_export") {
         fixed = round2(fixed + amt);
@@ -699,11 +780,12 @@ export const CLAUDE_PROMPT = `You are helping a firm of Chartered Accountants in
 
 The attached JSON file (format "mvc-gstr9-claude-request") lists every ledger of one Tally company with its group, the GST details Tally holds, how many vouchers touch it, its total debits and credits for the year, and up to three example vouchers each. Clients keep their books differently: one CGST/SGST/IGST ledger or one per rate; ITC booked through expense entries or journals; RCM through journals; exports; several branches. Work from the evidence in the file, not from the names alone.
 
-For EVERY ledger in the file decide its "role" from the list in the file's "roles" (sales, sales_export, sales_exempt, sales_nil, sales_nongst, sales_if_gst, out_igst, out_cgst, out_sgst, out_cess, in_igst, in_cgst, in_sgst, in_cess, gst_igst, gst_cgst, gst_sgst, gst_cess, rcm_igst, rcm_cgst, rcm_sgst, rcm_cess, purchase_goods, purchase_services, capital_goods, blocked, transfer, ignore). Rules:
+For EVERY ledger in the file decide its "role" from the list in the file's "roles" (sales, sales_export, sales_exempt, sales_nil, sales_nongst, sales_if_gst, out_igst, out_cgst, out_sgst, out_cess, in_igst, in_cgst, in_sgst, in_cess, gst_igst, gst_cgst, gst_sgst, gst_cess, out_local, in_local, gst_local, rcm_igst, rcm_cgst, rcm_sgst, rcm_local, rcm_cess, purchase_goods, purchase_services, capital_goods, blocked, transfer, ignore). Rules:
 - Party ledgers (debtors, creditors), bank, cash, capital, loans, salary, TDS, round off and the like are "ignore".
 - Give "rate" (the full GST rate, e.g. 18) only for a sales, output-tax, gst_* or rcm_* ledger that is clearly for one rate (its name, Tally's GST rate, or the examples show it). For a CGST or SGST ledger of 9% the rate is 18; for "RCM CGST 2.5%" (GTA) it is 5. The rate of an RCM ledger gives the taxable value of RCM journals that have no expense line.
 - A tax ledger under Duties & Taxes that is credited on sales is output tax; one debited on purchases or expenses is input tax (ITC).
 - Many clients keep ONE ledger per head (e.g. "CGST A/c") for both: credited on sales AND debited on purchases. Look at each tax ledger's "bySide" (its debits and credits on sales-side and purchase-side vouchers). When a ledger has real amounts on both sides, its role is gst_igst / gst_cgst / gst_sgst / gst_cess, NEVER out_* or in_*: mapped as output tax, its purchase debits would wrongly reduce the output tax (even make it negative) and the ITC would be lost. The app then takes its credits on sales as output tax and its debits on purchases as ITC, voucher by voucher (sales side: a sales ledger in the voucher, else a party under Sundry Debtors, else a Sales / Credit Note type; purchase side likewise with purchase / expense ledgers and Sundry Creditors).
+- Some clients keep CGST and SGST together in ONE ledger (e.g. "GST 12% OUTPUT", "GST 12% INPUT", "GST RCM PAYABLE"): on a local sale of 900 at 12% it has the whole 108, and the voucher has no other tax ledger. Its role is out_local (output), in_local (ITC), gst_local (one ledger for both output tax and ITC) or rcm_local (RCM payable), NEVER *_cgst or *_sgst: the app halves each entry between CGST and SGST. Check the tax against the value in the examples.
 - Sales return and purchase return ledgers, and discount / rate-difference ledgers that carry GST in credit or debit notes, are sales-side or purchase-side ledgers (sales; purchase_goods or purchase_services), not "ignore".
 - Scheme, incentive, coupon, quarterly payout, discount, rate-difference and credit note ledgers given to CUSTOMERS are often posted with GST in some entries (GST credit notes) and without GST in others (financial credit notes, provisions, journals). Such a ledger is sales_if_gst, NEVER sales or ignore: the app then takes it entry by entry, by whether output tax is in the voucher. Use it also when only some examples show output tax, and for the sister ledgers of the same kind (each quarter's, each salesman's). Give no rate.
 - A tax ledger credited in journals together with an input ledger debited for the same amount, for services from unregistered persons, imports of services, legal fees, GTA and the like, is RCM payable (rcm_*). The input ledger debited in such an entry stays input tax (in_* or gst_*): the app takes it as ITC on RCM, apart from other ITC.
@@ -838,6 +920,11 @@ export function readClaudeAnswer(text: string, file: TallyBooksFile, by: string,
     ledgers[w.ledger] = { role: w.suggested, ...(ledgers[w.ledger].rate && { rate: ledgers[w.ledger].rate }) };
     warnings.push(`${w.ledger}: Claude said ${ROLE_LABELS[w.role]}, but it is credited on ${w.salesCrN} sales (${w.salesCr.toFixed(2)}) and debited on ${w.purchaseDrN} purchases (${w.purchaseDr.toFixed(2)}): taken as ${ROLE_LABELS[w.suggested]}`);
   }
+  // CGST and SGST in one ledger, given as CGST alone
+  for (const w of localInOneLedger(file, { ledgers })) {
+    ledgers[w.ledger] = { ...ledgers[w.ledger], role: w.suggested };
+    warnings.push(`${w.ledger}: Claude said ${ROLE_LABELS[w.role]}, but ${w.alone} of its ${w.vouchers} entries have no ledger for the other half of the tax: taken as ${ROLE_LABELS[w.suggested]}`);
+  }
   // A scheme or discount ledger posted with and without GST: entry by entry
   for (const p of partGstLedgers(file, { ledgers })) {
     ledgers[p.ledger] = { role: "sales_if_gst" };
@@ -956,6 +1043,9 @@ export interface BooksResult {
   // Tax ledgers mapped output only (or input only) that are used on both
   // sides: the output tax and ITC are wrong until mapped as one for both
   bothSides: { src: number; company: string; ledger: string; role: Role; suggested: Role; salesCr: number; purchaseDr: number; salesN: number; purchaseN: number }[];
+  // Ledgers with CGST and SGST together, mapped as one of them: the whole tax
+  // shows under that head until mapped *_local
+  localInOne: (LocalInOne & { src: number; company: string })[];
   // Scheme, discount and credit note ledgers with GST in some entries only,
   // mapped one way for all: the taxable value of notes is wrong until mapped
   // sales_if_gst
@@ -973,7 +1063,6 @@ export interface BooksResult {
   branch: { sales: Heads; itc: Heads };
 }
 
-const HEADS_OF: Record<string, keyof Heads> = { igst: "igst", cgst: "cgst", sgst: "sgst", cess: "cess" };
 const scale = (h: Heads, f: number): Heads => ({ taxable: round2(h.taxable * f), igst: round2(h.igst * f), cgst: round2(h.cgst * f), sgst: round2(h.sgst * f), cess: round2(h.cess * f) });
 const neg = (h: Heads) => subHeads(ZERO, h);
 
@@ -1084,6 +1173,7 @@ export function workOutBooks(
   const ownState = job.gstin.slice(0, 2);
   const hsnMap = new Map<string, { hsn: string; rate: string; taxable: number; qty: number }>();
   const bothSides: BooksResult["bothSides"] = [];
+  const localInOne: BooksResult["localInOne"] = [];
   const partGst: BooksResult["partGst"] = [];
   const stateDoubts: BooksResult["stateDoubts"] = [];
   const unplaced: BooksResult["notPlaced"] = [];
@@ -1099,6 +1189,7 @@ export function workOutBooks(
     const stock = new Map(file.stockItems.map((s) => [s.name.toLowerCase(), s]));
     const parties = partySides(file);
     for (const w of oneLedgerForBoth(file, mapping)) bothSides.push({ src, company: file.company, ledger: w.ledger, role: w.role, suggested: w.suggested, salesCr: w.salesCr, purchaseDr: w.purchaseDr, salesN: w.salesCrN, purchaseN: w.purchaseDrN });
+    for (const w of localInOneLedger(file, mapping)) localInOne.push({ ...w, src, company: file.company });
     for (const p of partGstLedgers(file, mapping)) partGst.push({ ...p, src, company: file.company });
     const split = filter.kind === "states" ? filter : null;
     const placed = split && placedLedgers(split);
@@ -1191,16 +1282,15 @@ export function workOutBooks(
         if (r === "sales_if_gst") ifGst.push(amt);
         else if (r.startsWith("sales")) salesLines.push({ role: r, rate: m.rate, amt });
         else if (r.startsWith("out_")) {
-          const h = HEADS_OF[r.slice(4)];
-          tax[h] = round2(tax[h] + amt);
+          const h = r.slice(4);
+          addTax(tax, h, amt);
           if (m.rate && h !== "cess") taxRates.set(m.rate, round2((taxRates.get(m.rate) ?? 0) + amt));
         } else if (r.startsWith("in_")) {
-          const h = HEADS_OF[r.slice(3)];
-          itc[h] = round2(itc[h] - amt);
+          addTax(itc, r.slice(3), -amt);
           anyGst = true;
         } else if (r.startsWith("rcm_")) {
-          const h = HEADS_OF[r.slice(4)];
-          rcm[h] = round2(rcm[h] + amt);
+          const h = r.slice(4);
+          addTax(rcm, h, amt);
           if (h !== "cess") {
             if (m.rate) rcmRates.set(m.rate, round2((rcmRates.get(m.rate) ?? 0) + amt));
             else if (Math.abs(amt) >= 0.01) rcmNoRate = true;
@@ -1474,6 +1564,7 @@ export function workOutBooks(
     suggestions,
     hsn: [...hsnMap.values()].sort((a, b) => a.hsn.localeCompare(b.hsn)),
     bothSides,
+    localInOne,
     partGst,
     stateDoubts,
     notPlaced: unplaced,

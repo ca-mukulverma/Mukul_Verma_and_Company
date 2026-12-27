@@ -511,6 +511,14 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    not for GST are found from the vouchers (`partGstLedgers`), shown in red
    with a one-click fix, asked about before filling, and corrected on reading
    Claude's answer.
+   **CGST and SGST in one ledger** (*GST 12% OUTPUT*, *GST 12% INPUT* with the
+   whole 12%): mapped *CGST + SGST (one ledger)* (`out_local`, `in_local`,
+   `gst_local` when it is also for output tax and ITC both, `rcm_local`). Each
+   entry is halved between CGST and SGST; an odd paisa does not pile up on one
+   of them. Mapped as CGST alone, all the tax would show as CGST with no SGST.
+   A ledger mapped so, whose name is for neither head and whose vouchers have
+   no ledger for the other half, is shown in red with a button that maps it
+   right; Claude's answer is corrected on reading (with a warning).
 3. **Worked out**: month by month (sales, notes, exempt, ITC, RCM output,
    RCM input), by rate,
    ITC by type (6B; capital goods and input services of bills found in the

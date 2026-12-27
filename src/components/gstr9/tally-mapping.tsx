@@ -6,7 +6,7 @@ import { Bot, ClipboardCopy, Download, Loader2, Save, Upload } from "lucide-reac
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { CLAUDE_PROMPT, claudeRequest, ledgersFromVouchers, oneLedgerForBoth, partGstLedgers, readClaudeAnswer, ROLE_KEYS, ROLE_LABELS, type BooksSource, type LedgerMap, type Mapping, type Role, type TallyBooksFile } from "@/lib/gstr9-books";
+import { CLAUDE_PROMPT, claudeRequest, ledgersFromVouchers, localInOneLedger, oneLedgerForBoth, partGstLedgers, readClaudeAnswer, ROLE_KEYS, ROLE_LABELS, type BooksSource, type LedgerMap, type Mapping, type Role, type TallyBooksFile } from "@/lib/gstr9-books";
 import { round2 } from "@/lib/gst-read/types";
 import { cn } from "@/lib/utils";
 import { money } from "./cells";
@@ -17,7 +17,7 @@ import { download } from "./tally-pull";
 // Claude with the prompt, bring back Claude's mapping.json), staff check and
 // change it here, and it is saved for the company (and used next year).
 
-const RATED: Role[] = ["sales", "sales_export", "out_igst", "out_cgst", "out_sgst", "gst_igst", "gst_cgst", "gst_sgst", "rcm_igst", "rcm_cgst", "rcm_sgst"];
+const RATED: Role[] = ["sales", "sales_export", "out_igst", "out_cgst", "out_sgst", "out_local", "gst_igst", "gst_cgst", "gst_sgst", "gst_local", "rcm_igst", "rcm_cgst", "rcm_sgst", "rcm_local"];
 
 export function MappingPanel({
   source,
@@ -62,6 +62,8 @@ export function MappingPanel({
   const used = ledgers.filter((l) => l.n > 0);
   // Tax ledgers used on sales and purchases but mapped one way only
   const bothSides = useMemo(() => oneLedgerForBoth(file, { ledgers: draft }), [file, draft]);
+  // CGST and SGST in one ledger, mapped as one of them
+  const localInOne = useMemo(() => localInOneLedger(file, { ledgers: draft }), [file, draft]);
   // Scheme / discount ledgers with GST in some entries, mapped one way for all
   const partGst = useMemo(() => partGstLedgers(file, { ledgers: draft }), [file, draft]);
   const unmapped = used.filter((l) => !draft[l.name]);
@@ -185,6 +187,21 @@ export function MappingPanel({
           ))}
         </div>
       )}
+      {localInOne.length > 0 && (
+        <div className="space-y-1 rounded-md border border-red-300 bg-red-50 p-2 text-xs dark:bg-red-950/30">
+          <b className="text-red-700 dark:text-red-400">CGST and SGST in one ledger, mapped as only one of them:</b>
+          {localInOne.map((b) => (
+            <div key={b.ledger}>
+              {b.ledger}: mapped {ROLE_LABELS[b.role]}, but {b.alone} of its {b.vouchers} entries ({money(b.amount)}) have no ledger for the other half of the tax.
+            </div>
+          ))}
+          {!readOnly && (
+            <Button size="sm" variant="outline" className="h-6 text-xs" onClick={() => localInOne.forEach((b) => set(b.ledger, { ...draft[b.ledger], role: b.suggested }))}>
+              Split {localInOne.length === 1 ? "it" : `all ${localInOne.length}`} into CGST and SGST
+            </Button>
+          )}
+        </div>
+      )}
       {partGst.length > 0 && (
         <div className="space-y-1 rounded-md border border-red-300 bg-red-50 p-2 text-xs dark:bg-red-950/30">
           <b className="text-red-700 dark:text-red-400">Scheme, discount and credit note ledgers mapped one way for all their entries:</b>
@@ -301,7 +318,7 @@ export function MappingPanel({
         </table>
       </div>
       <p className="text-xs text-muted-foreground">
-        Rate: only for a sales, output-tax or RCM payable ledger kept for one rate (the full GST rate: 18 for &quot;CGST 9%&quot;, 5 for &quot;RCM CGST 2.5%&quot;). An RCM journal without an expense line gets its taxable value from its RCM ledger&apos;s rate; the input tax debited in an RCM entry is taken as ITC on RCM, apart from other ITC. Leave it blank when one ledger carries every rate: each voucher&apos;s rate is then worked out from its tax. A client with one CGST (SGST, IGST) ledger for both sales and purchases: map it &quot;CGST (output and ITC)&quot;, so its credits on sales are output tax and its debits on purchases (and expenses) are ITC. A scheme, discount or credit note ledger with GST in some entries only: map it &quot;{ROLE_LABELS.sales_if_gst}&quot;; entries with output tax are taken in the taxable value, the others are left out.
+        Rate: only for a sales, output-tax or RCM payable ledger kept for one rate (the full GST rate: 18 for &quot;CGST 9%&quot;, 5 for &quot;RCM CGST 2.5%&quot;). An RCM journal without an expense line gets its taxable value from its RCM ledger&apos;s rate; the input tax debited in an RCM entry is taken as ITC on RCM, apart from other ITC. Leave it blank when one ledger carries every rate: each voucher&apos;s rate is then worked out from its tax. A client with one CGST (SGST, IGST) ledger for both sales and purchases: map it &quot;CGST (output and ITC)&quot;, so its credits on sales are output tax and its debits on purchases (and expenses) are ITC. One ledger with CGST and SGST together (&quot;GST 12% OUTPUT&quot;): map it &quot;CGST + SGST (one ledger)&quot;, and each entry is halved between the two. A scheme, discount or credit note ledger with GST in some entries only: map it &quot;{ROLE_LABELS.sales_if_gst}&quot;; entries with output tax are taken in the taxable value, the others are left out.
       </p>
     </div>
   );
