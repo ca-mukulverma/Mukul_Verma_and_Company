@@ -17,7 +17,7 @@ const roles = {
   "ITC Written Off": "ignore", "Sundry Balances W/off": "ignore", "Round Off": "ignore", Supplier: "ignore",
 };
 const mapping = { by: "t", at: "", source: "staff", ledgers: Object.fromEntries(Object.entries(roles).map(([k, role]) => [k, { role }])) };
-const work = (l, treat, vt = "Journal") => {
+const work = (l, treat, vt = "Journal", more) => {
   const file = {
     format: "mvc-tally-books", version: 1, company: "C", readAt: "", from: "", to: "",
     groups: [{ name: "Office Exp", parent: "Indirect Expenses" }, { name: "Cement Suppliers", parent: "Sundry Creditors" }],
@@ -32,7 +32,7 @@ const work = (l, treat, vt = "Journal") => {
     stockItems: [],
     vouchers: [{ id: "1", d: "2026-03-31", vt, no: "828", l }],
   };
-  const review = treat ? { "f|1": { treat, by: "s", at: "" } } : {};
+  const review = treat || more ? { "f|1": { ...(treat && { treat }), ...more, by: "s", at: "" } } : {};
   const res = B.workOutBooks([{ id: "f", file, mapping, filter: { kind: "all" } }], { gstin: "23AAFFC2640H1ZX", fy: 2025 }, review);
   return { res, v: res.vouchers[0], m: res.months["2026-03"] };
 };
@@ -96,4 +96,26 @@ test("output tax without a sale, or ITC without a purchase or party, is held too
 test("ITC with its expense, asset or supplier in the journal is taken", () => {
   assert.equal(work([["Sundry Balances W/off", -500], ["Input IGST", -90], ["Bank", 590]]).m.itc.igst, 90);
   assert.equal(work([["Cement", -500], ["Input IGST", -90], ["Bank", 590]]).m.itc.igst, 90);
+});
+
+test("a reversal posted to CGST alone is suggested half and half, the total kept", () => {
+  const l = [["Input CGST", 360], ["Supplier", -360]];
+  const { res, m } = work(l);
+  assert.equal(m.itcReversed.cgst, 360, "as entered until staff accept");
+  assert.equal(res.suggestions.length, 1);
+  const [s] = res.suggestions;
+  assert.equal(s.side, "itc");
+  assert.deepEqual(s.proposed, { igst: 0, cgst: -180, sgst: -180 });
+  const yes = work(l, undefined, "Journal", B.acceptSuggestion(undefined, s, s.proposed));
+  assert.equal(yes.res.suggestions.length, 0);
+  assert.equal(yes.m.itcReversed.cgst, 180);
+  assert.equal(yes.m.itcReversed.sgst, 180);
+  assert.equal(yes.m.itc.cgst, -180);
+  const no = work(l, undefined, "Journal", B.keepAsEntered(undefined, s));
+  assert.equal(no.res.suggestions.length, 0);
+  assert.equal(no.m.itcReversed.cgst, 360);
+  // The same in a debit note; equal heads and IGST are not asked
+  assert.equal(work(l, undefined, "Debit Note").res.suggestions.length, 1);
+  assert.equal(work([["Input CGST", 50], ["Input SGST", 50], ["Supplier", -100]]).res.suggestions.length, 0);
+  assert.equal(work([["Input IGST", 100], ["Supplier", -100]]).res.suggestions.length, 0);
 });

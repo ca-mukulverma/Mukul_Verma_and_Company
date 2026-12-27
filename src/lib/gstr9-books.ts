@@ -1408,9 +1408,13 @@ export function workOutBooks(
         let itcNow = itc;
         const mine = fixOf("itc");
         if (mine && mine !== "keep") itcNow = { ...itc, ...mine };
-        else if (!mine && !askMove && totalTax(itc) > 0) {
-          const fix = headsFix(itc, intraItc);
-          if (fix) suggest("itc", fix.issue, headsOf(itc), fix.proposed);
+        else if (!mine && !askMove) {
+          // ITC reversed or reduced: only CGST and SGST not being equal is
+          // asked (a reversal posted to CGST alone); it follows the ITC it
+          // reverses, so IGST or CGST + SGST is not told by the party
+          const less = totalTax(itc) < 0;
+          const fix = headsFix(itc, less ? null : intraItc);
+          if (fix) suggest("itc", `${less ? "ITC reversed / reduced: " : ""}${fix.issue}`, headsOf(itc), fix.proposed);
         }
         out.itc = itcNow;
         out.itcType = blocked ? "blocked" : cg ? "cg" : services ? "is" : "ip";
