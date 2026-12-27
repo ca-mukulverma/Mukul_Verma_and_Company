@@ -216,7 +216,8 @@ export interface WorkingState {
   // Where the books came from: typed, or filled from Tally
   // Where the books came from: Tally, or the returns themselves (when the
   // books match them); companies: Tally's
-  booksSource?: { kind: "tally" | "returns"; at: string; by: string; companies: string[] } | null;
+  // branch: supplies to and from the firm's other GSTINs in them (Tally)
+  booksSource?: { kind: "tally" | "returns"; at: string; by: string; companies: string[]; branch?: { sales: Heads; itc: Heads } } | null;
   // Table 17 as corrected by staff (left out: GSTR-1's HSN summary)
   hsn?: Hsn17Line[] | null;
   // 2B documents ticked as claimed: of the year in next year's 3B (8C / 13),
@@ -1851,9 +1852,9 @@ function booksIn(state: WorkingState, p: PeriodResult): boolean {
 // Tally's books mapped but not put in the working yet ("empty"), or read or
 // mapped again after they were put in ("changed"): the differences, summary
 // and 9C don't have them. null: nothing waiting
-export function booksWaiting(state: WorkingState, sources: { pulledAt: string; mapping: { at: string } | null }[]): "empty" | "changed" | null {
+export function booksWaiting(state: WorkingState, sources: { pulledAt: string; filterAt?: string; mapping: { at: string } | null }[]): "empty" | "changed" | null {
   if (!sources.length || sources.some((s) => !s.mapping)) return null;
-  if (state.booksSource?.kind === "tally") return sources.some((s) => s.mapping!.at > state.booksSource!.at || s.pulledAt > state.booksSource!.at) ? "changed" : null;
+  if (state.booksSource?.kind === "tally") return sources.some((s) => s.mapping!.at > state.booksSource!.at || s.pulledAt > state.booksSource!.at || (s.filterAt ?? "") > state.booksSource!.at) ? "changed" : null;
   return state.booksSource || hasFigures(state.booksYear) || Object.values(state.books).some(hasFigures) ? null : "empty";
 }
 

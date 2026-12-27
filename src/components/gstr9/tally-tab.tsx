@@ -19,6 +19,9 @@ import { AmountInput, HeadsTd, HeadsTh, money } from "./cells";
 import { MappingPanel } from "./tally-mapping";
 import { MatchPanel } from "./tally-match";
 import { KIND_LABELS, VoucherList } from "./tally-vouchers";
+import { StateSplitPanel, TakeFromFirm } from "./tally-states";
+import { statesInTaxLedgers, stateName } from "@/lib/gstr9-states";
+import type { PanGstin } from "@/lib/gstr9-pan";
 import { loadBooksFile, loadDetailDocs, readFromTally, readTallyXmlFiles, saveBooksFile, tallyCompanies } from "./tally-pull";
 
 // Books from Tally (docs/GSTR9.md §7.5): each Tally company of the GSTIN read
@@ -48,6 +51,7 @@ export function TallyTab({
   hasDetail,
   userName,
   reading,
+  pan,
   onBooks,
   onAutoFilled,
 }: {
@@ -62,6 +66,8 @@ export function TallyTab({
   userName: string;
   // The page is reading files into the working: nothing is filled meanwhile
   reading: boolean;
+  // The GSTINs of the firm (empty: not known yet)
+  pan: PanGstin[];
   // The companies or a mapping changed (kept when the tab is opened again)
   onBooks: (books: JobBooks) => void;
   // The books went into the working by themselves
@@ -71,6 +77,8 @@ export function TallyTab({
   const [files, setFiles] = useState<Record<string, TallyBooksFile | "loading" | { error: string }>>({});
   const [adding, setAdding] = useState(!initial.sources.length);
   const [mappingOf, setMappingOf] = useState<string | null>(null);
+  const [splitOf, setSplitOf] = useState<string | null>(null);
+  const own = job.gstin.slice(0, 2);
 
   // The books files, loaded once each
   useEffect(() => {
@@ -101,11 +109,18 @@ export function TallyTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [books, files, job.gstin, job.financialYear, state.review]
   );
+  // One Tally company for several GSTINs, taken whole or not wholly split:
+  // another state's supplies would be in this GSTIN's books
+  const whole = loaded.filter(({ s }) => s.filter.kind === "all").map(({ s, file }) => ({ s, states: statesInTaxLedgers(file, own) })).filter((x) => x.states.length);
+  const stateOpen = whole.length > 0 || !!result?.stateDoubts.length || !!result?.notPlaced.length;
   const allMapped = books.sources.length > 0 && books.sources.every((s) => s.mapping);
 
   const fill = async () => {
     if (!result) return;
     const typed = Object.values(state.books ?? {}).some((m) => m && Object.keys(m).length) || Object.keys(state.booksYear ?? {}).length > 0;
+    if (whole.length && !confirm(`${whole.map((w) => w.s.company).join(", ")} also has tax ledgers of ${[...new Set(whole.flatMap((w) => w.states))].map(stateName).join(", ")}, and all its vouchers are taken: the books of this GSTIN would have the other states' too. Fill anyway?`)) return;
+    if (result.notPlaced.length && !confirm(`${result.notPlaced.flatMap((n) => n.ledgers).length} GST ledger(s) are not given to a state. Fill anyway?`)) return;
+    if (result.stateDoubts.length && !confirm(`The state of ${result.stateDoubts.length} voucher(s) is in doubt: they go with their tax ledger. Fill anyway?`)) return;
     if (typed && !confirm("Replace the books typed in the Books tab (and their rates) with these figures from Tally?")) return;
     if (result.bothSides.length && !confirm(`${result.bothSides.map((b) => b.ledger).join(", ")} carry both output tax and ITC but are mapped one way only: the output tax and ITC are wrong. Fill anyway?`)) return;
     if (result.partGst.length && !confirm(`${result.partGst.length} scheme / discount / credit note ledger(s) have GST in some entries only but are mapped one way for all: the taxable value of credit notes is wrong. Fill anyway?`)) return;
@@ -154,7 +169,7 @@ export function TallyTab({
       booksYear: undefined,
       bookRates: nextRates,
       booksHsn: result.hsn.length ? result.hsn : null,
-      booksSource: { kind: "tally", at: new Date().toISOString(), by: userName, companies: books.sources.map((s) => s.company) },
+      booksSource: { kind: "tally", at: new Date().toISOString(), by: userName, companies: books.sources.map((s) => s.company), branch: result.branch },
       itc6b,
       bookAdds: keepAdds ? adds : [],
     });
@@ -167,7 +182,7 @@ export function TallyTab({
   // Mapped, nothing to decide and no books in the working yet: put in by
   // itself, once, so the differences and summary have them
   const waiting = booksWaiting(state, books.sources);
-  const clean = !!result && loaded.length === books.sources.length && !result.bothSides.length && !result.partGst.length && !result.unmapped.length && !result.suggestions.length && !result.leftOut.held;
+  const clean = !!result && loaded.length === books.sources.length && !result.bothSides.length && !result.partGst.length && !result.unmapped.length && !result.suggestions.length && !result.leftOut.held && !stateOpen;
   const autoFill = waiting === "empty" && clean && hasDetail && !reading && !readOnly && !state.final && !(state.bookAdds ?? []).length && state.booksMode !== "yearly";
   const autoFilled = useRef(false);
   useEffect(() => {
@@ -184,7 +199,7 @@ export function TallyTab({
           <div>
             <div className="font-semibold">Tally companies of this GSTIN</div>
             <p className="text-xs text-muted-foreground">
-              One line per Tally company (a branch kept in its own Tally is a company here). A company with several GSTINs: take only this GSTIN&apos;s vouchers. Transfers between branches of this GSTIN are mapped as &quot;Branch transfer&quot; and left out.
+              One line per Tally company (a branch kept in its own Tally is a company here). A company with several GSTINs: take only this GSTIN&apos;s vouchers, by the GSTIN on the voucher or, when Tally has one GSTIN for all, by state ledgers. Transfers between branches of this GSTIN are mapped as &quot;Branch transfer&quot; and left out.
             </p>
           </div>
           {!readOnly && !adding && (
@@ -222,7 +237,7 @@ export function TallyTab({
                       {s.pulledBy ? ` · ${s.pulledBy}` : ""}
                     </td>
                     <td className="px-2 py-1">
-                      <FilterPicker source={s} file={f && f !== "loading" && !("error" in f) ? f : null} readOnly={readOnly} onSave={(filter) => put({ action: "filter", sourceId: s.id, filter })} />
+                      <FilterPicker source={s} file={f && f !== "loading" && !("error" in f) ? f : null} readOnly={readOnly} onSave={(filter) => put({ action: "filter", sourceId: s.id, filter })} onStates={() => setSplitOf(splitOf === s.id ? null : s.id)} />
                     </td>
                     <td className="px-2 py-1">
                       <button className={cn("underline-offset-2 hover:underline", s.mapping ? "text-emerald-700 dark:text-emerald-400" : "font-medium text-amber-700 dark:text-amber-400")} onClick={() => setMappingOf(mappingOf === s.id ? null : s.id)}>
@@ -261,6 +276,59 @@ export function TallyTab({
             setAdding(false);
           }}
         />
+      )}
+
+      {!readOnly && (
+        <TakeFromFirm
+          others={pan.filter((x) => x.jobId && x.jobId !== job.id)}
+          mine={books.sources}
+          onTake={async (fromJob, source) => {
+            await put({ action: "take", fromJob, sourceId: source.id });
+            setAdding(false);
+            toast.success(source.filter.kind === "states" ? `Taken: only ${stateName(own)}'s vouchers go in here` : "Taken: choose which vouchers are this GSTIN's");
+          }}
+        />
+      )}
+
+      {whole.map(({ s, states }) => (
+        <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-300 bg-red-50 p-3 text-xs dark:bg-red-950/30">
+          <span>
+            <b>{s.company}</b> has tax ledgers of {states.map(stateName).join(", ")} too, but all its vouchers are taken here. GSTR-9 is for this GSTIN only: split it by state.
+          </span>
+          {!readOnly && (
+            <Button size="sm" onClick={() => setSplitOf(s.id)}>
+              Split by state ledgers
+            </Button>
+          )}
+        </div>
+      ))}
+      {result && (result.stateDoubts.length > 0 || result.notPlaced.length > 0) && (
+        <div className="rounded-md border border-amber-400 p-3 text-xs">
+          {result.notPlaced.length > 0 && <div>{result.notPlaced.flatMap((n) => n.ledgers).length} GST ledger(s) are not given to a state: {result.notPlaced.flatMap((n) => n.ledgers).slice(0, 8).join(", ")}.</div>}
+          {result.stateDoubts.length > 0 && <div>The state of {result.stateDoubts.length} voucher(s) is in doubt: decide them in the split.</div>}
+          <Button size="sm" variant="outline" className="mt-1 h-7" onClick={() => setSplitOf(loaded[result.stateDoubts[0]?.src ?? result.notPlaced[0]?.src]?.s.id ?? null)}>
+            Open the split
+          </Button>
+        </div>
+      )}
+      {loaded.map(({ s, file }, src) =>
+        splitOf === s.id ? (
+          <StateSplitPanel
+            key={s.id}
+            source={s}
+            file={file}
+            own={own}
+            codes={[...new Set([own, ...pan.map((x) => x.gstin.slice(0, 2)), ...statesInTaxLedgers(file, own)])].sort()}
+            doubts={(result?.stateDoubts ?? []).filter((d) => d.src === src)}
+            missing={result?.notPlaced.find((n) => n.src === src)?.ledgers ?? []}
+            readOnly={readOnly}
+            onClose={() => setSplitOf(null)}
+            onSave={async (filter) => {
+              await put({ action: "filter", sourceId: s.id, filter });
+              toast.success(`Saved: only ${stateName(own)}'s vouchers of ${s.company} are taken here`);
+            }}
+          />
+        ) : null
       )}
 
       {books.sources.map((s) => {
@@ -365,7 +433,7 @@ export function TallyTab({
   );
 }
 
-function FilterPicker({ source, file, readOnly, onSave }: { source: BooksSource; file: TallyBooksFile | null; readOnly: boolean; onSave: (filter: VoucherFilter) => Promise<unknown> }) {
+function FilterPicker({ source, file, readOnly, onSave, onStates }: { onStates: () => void; source: BooksSource; file: TallyBooksFile | null; readOnly: boolean; onSave: (filter: VoucherFilter) => Promise<unknown> }) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<string[]>(source.filter.kind === "voucherTypes" ? source.filter.list : []);
   const gstins = useMemo(() => [...new Set((file?.vouchers ?? []).map((v) => v.cg).filter(Boolean))] as string[], [file]);
@@ -374,7 +442,7 @@ function FilterPicker({ source, file, readOnly, onSave }: { source: BooksSource;
     for (const v of file?.vouchers ?? []) n.set(v.vt, (n.get(v.vt) ?? 0) + 1);
     return [...n.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [file]);
-  const text = source.filter.kind === "all" ? "All" : source.filter.kind === "gstin" ? "This GSTIN's only" : `${source.filter.list.length} voucher type(s)`;
+  const text = source.filter.kind === "all" ? "All" : source.filter.kind === "gstin" ? "This GSTIN's only" : source.filter.kind === "states" ? "By state ledgers" : `${source.filter.list.length} voucher type(s)`;
   if (readOnly) return <span>{text}</span>;
   return (
     <div>
@@ -383,6 +451,7 @@ function FilterPicker({ source, file, readOnly, onSave }: { source: BooksSource;
         onChange={(e) => {
           const k = e.target.value;
           if (k === "voucherTypes") setOpen(true);
+          else if (k === "states") onStates();
           else {
             setOpen(false);
             onSave({ kind: k as "all" | "gstin" }).catch(() => undefined);
@@ -392,8 +461,14 @@ function FilterPicker({ source, file, readOnly, onSave }: { source: BooksSource;
       >
         <option value="all">All vouchers</option>
         <option value="gstin">Only this GSTIN&apos;s{gstins.length > 1 ? ` (${gstins.length} GSTINs in the company)` : ""}</option>
+        <option value="states">By state ledgers (one Tally for several GSTINs)…</option>
         <option value="voucherTypes">Chosen voucher types…</option>
       </select>
+      {!open && source.filter.kind === "states" && (
+        <button className="mt-1 block underline-offset-2 hover:underline" onClick={onStates}>
+          Look at the split
+        </button>
+      )}
       {(open || source.filter.kind === "voucherTypes") && (
         <div className="mt-1 max-h-48 space-y-0.5 overflow-auto rounded border p-1">
           {types.map(([t, n]) => (

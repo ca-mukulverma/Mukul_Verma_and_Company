@@ -5,6 +5,7 @@ import { isTaxedKey, RateTable, rateKey, rateOf, TAX_RATES } from "@/lib/gstr9-r
 import { amount, attr, blocks, field, objects, tallyDate, withoutLists } from "@/lib/tally-xml";
 import type { BookMonth, TaxHeadsFix, VoucherReview } from "@/lib/gstr9-working";
 import { GST_STATES } from "@/lib/gst-states";
+import { notPlaced, placedLedgers, stateOfVoucher, type StateSplit } from "@/lib/gstr9-states";
 
 // Books from Tally for GSTR-9 (docs/GSTR9.md §7.5): every voucher of the
 // year read from TallyPrime (the Tally extension, or a Day Book exported
@@ -631,7 +632,9 @@ export function partGstLedgers(file: TallyBooksFile, mapping: Pick<Mapping, "led
 
 // Which vouchers of a company belong to this GSTIN (a company with several
 // registrations, or one used for several GSTINs)
-export type VoucherFilter = { kind: "all" } | { kind: "gstin" } | { kind: "voucherTypes"; list: string[] };
+// states: the company is kept for several GSTINs by state ledgers
+// (lib/gstr9-states.ts)
+export type VoucherFilter = { kind: "all" } | { kind: "gstin" } | { kind: "voucherTypes"; list: string[] } | StateSplit;
 
 export interface Mapping {
   ledgers: Record<string, LedgerMap>;
@@ -656,6 +659,8 @@ export interface BooksSource {
   // "tally": read by the extension, "xml": an XML exported from Tally
   how: "tally" | "xml";
   filter: VoucherFilter;
+  // When the filter was last changed
+  filterAt?: string;
   mapping: Mapping | null;
 }
 export interface JobBooks {
@@ -922,6 +927,14 @@ export interface BooksResult {
   // mapped one way for all: the taxable value of notes is wrong until mapped
   // sales_if_gst
   partGst: (PartGst & { src: number; company: string })[];
+  // A company split by state ledgers: the vouchers whose state is in doubt
+  // (open until staff give it), wherever they were put, and GST ledgers with
+  // no state
+  stateDoubts: { src: number; idx: number; id: string; code: string | null; why: string }[];
+  notPlaced: { src: number; ledgers: string[] }[];
+  // Supplies between the firm's own GSTINs: in this GSTIN's sales (net of
+  // notes) and ITC, but not in the firm's audited turnover
+  branch: { sales: Heads; itc: Heads };
 }
 
 const HEADS_OF: Record<string, keyof Heads> = { igst: "igst", cgst: "cgst", sgst: "sgst", cess: "cess" };
@@ -1036,6 +1049,9 @@ export function workOutBooks(
   const hsnMap = new Map<string, { hsn: string; rate: string; taxable: number; qty: number }>();
   const bothSides: BooksResult["bothSides"] = [];
   const partGst: BooksResult["partGst"] = [];
+  const stateDoubts: BooksResult["stateDoubts"] = [];
+  const unplaced: BooksResult["notPlaced"] = [];
+  const branch = { sales: { ...ZERO }, itc: { ...ZERO } };
   const from = `${job.fy}-04-01`;
   const to = `${job.fy + 1}-03-31`;
 
@@ -1047,6 +1063,13 @@ export function workOutBooks(
     const parties = partySides(file);
     for (const w of oneLedgerForBoth(file, mapping)) bothSides.push({ src, company: file.company, ledger: w.ledger, role: w.role, suggested: w.suggested, salesCr: w.salesCr, purchaseDr: w.purchaseDr, salesN: w.salesCrN, purchaseN: w.purchaseDrN });
     for (const p of partGstLedgers(file, mapping)) partGst.push({ ...p, src, company: file.company });
+    const split = filter.kind === "states" ? filter : null;
+    const placed = split && placedLedgers(split);
+    const branches = new Set((split?.branches ?? []).map((b) => b.toLowerCase()));
+    if (split) {
+      const ledgers = notPlaced(file, split, map);
+      if (ledgers.length) unplaced.push({ src, ledgers });
+    }
     file.vouchers.forEach((v, idx) => {
       if (v.d < from || v.d > to) {
         leftOut.outsideYear++;
@@ -1056,12 +1079,24 @@ export function workOutBooks(
         leftOut.otherGstin++;
         return;
       }
+      let doubt: string | undefined;
+      if (split) {
+        const st = stateOfVoucher(v, split, map, placed!);
+        if (st?.why && !NOT_POSTED.has(baseOf.get(v.vt.toLowerCase()) ?? "")) {
+          doubt = st.why;
+          stateDoubts.push({ src, idx, id: v.id, code: st.code, why: st.why });
+        }
+        if (st && st.code !== ownState) {
+          leftOut.otherGstin++;
+          return;
+        }
+      }
       const base = baseOf.get(v.vt.toLowerCase()) ?? "";
       const key = `${sourceId ?? src}|${v.id}`;
       const decided = review[key];
       // Not in the ledgers of Tally: left out unless staff take it
       const notPosted = NOT_POSTED.has(base) && !(decided?.treat && decided.treat !== "leave");
-      const flags: string[] = [];
+      const flags: string[] = doubt ? [`${doubt}: taken here, check the state`] : [];
       const salesLines: { role: Role; rate?: number; amt: number }[] = [];
       // Lines of scheme / discount ledgers: taken only as far as GST is on them
       const ifGst: number[] = [];
@@ -1325,6 +1360,14 @@ export function workOutBooks(
         }
         if (!hasSales && out.kind === "other") out.kind = "purchase";
       }
+      // Party of the firm's own PAN: a branch in another state. This very GSTIN
+      // on a sale is a wrong entry (it would go to GSTR-1 as B2B to itself)
+      const samePan = !!gstin && gstin.slice(2, 12) === job.gstin.slice(2, 12);
+      if (samePan && gstin === job.gstin && out.rates) flags.push("The party's GSTIN is this firm's own GSTIN: correct the party in Tally (and GSTR-1)");
+      if ((samePan && gstin !== job.gstin) || (v.party && branches.has(v.party.toLowerCase()))) {
+        if (out.rates) branch.sales = addHeads(branch.sales, ...Object.values(out.rates).map((h) => (out.kind === "note" ? neg(h) : h)));
+        if (out.itc) branch.itc = addHeads(branch.itc, out.itc);
+      }
       if (out.noGst) {
         leftOut.noGst++;
         if (out.kind === "other") out.kind = "nogst";
@@ -1344,6 +1387,9 @@ export function workOutBooks(
     hsn: [...hsnMap.values()].sort((a, b) => a.hsn.localeCompare(b.hsn)),
     bothSides,
     partGst,
+    stateDoubts,
+    notPlaced: unplaced,
+    branch,
   };
 }
 

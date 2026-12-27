@@ -16,6 +16,7 @@ import type { PanTurnover } from "@/lib/gstr9-pan";
 import { cn } from "@/lib/utils";
 import { AmountInput, money, toneClass, toneTitle } from "./cells";
 import { ChecksList } from "./tables-tab";
+import { FirmBox } from "./firm-9c";
 
 // GSTR-9C (docs/GSTR9.md §9): the books reconciled with this GSTR-9, in the
 // portal's tables. Figures fill themselves; staff write the reasons, mark it
@@ -70,6 +71,10 @@ export function R9cTab({
     }
   };
 
+  const firmBox = pan && pan !== "failed" && (
+    <FirmBox pan={pan} name={job.name} fy={job.financialYear} audited={r9c.audited ?? null} readOnly={readOnly} onAudited={(n) => set({ audited: n })} />
+  );
+
   if (!files9c(job.gstr9cMode)) {
     return (
       <div className="space-y-4">
@@ -83,6 +88,7 @@ export function R9cTab({
             </Button>
           )}
         </div>
+        {firmBox}
       </div>
     );
   }
@@ -121,6 +127,7 @@ export function R9cTab({
   return (
     <div className="space-y-4">
       <PanBox job={job} pan={pan} onLoad={onPan} onUse={(n) => patch({ panTurnover: n })} busy={busy} readOnly={readOnly} />
+      {firmBox}
 
       <div className={cn("flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm", status === "final" ? "border-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/20" : status === "changed" ? "border-red-300 bg-red-50/60 dark:bg-red-950/20" : "")}>
         <div>

@@ -2,7 +2,9 @@ import { prisma } from "@/lib/prisma";
 import { partyName } from "@/lib/compliance";
 import { jobReturns } from "@/lib/gstr9-server";
 import { readDetail } from "@/lib/gstr9-detail";
-import { emptyState, gstr9Values, readState } from "@/lib/gstr9-working";
+import { autoBookAdds, booksRatesYear, booksYear, emptyState, gstr9Values, periodRates, readState, workPeriods } from "@/lib/gstr9-working";
+import { r9cFinal, r9cWorking } from "@/lib/gstr9c";
+import type { FirmGstin } from "@/lib/gstr9-firm";
 import { panOf } from "@/lib/gstr9";
 import { round2 } from "@/lib/gst-read/types";
 
@@ -21,6 +23,8 @@ export interface PanGstin {
   // Periods whose GSTR-3B isn't saved
   missing: number;
   this: boolean;
+  // Its GSTR-9C figures as saved, for the statement of the firm
+  firm?: FirmGstin;
 }
 export interface PanTurnover {
   pan: string;
@@ -55,7 +59,14 @@ export async function panTurnoverOf(jobId: string): Promise<PanTurnover | null> 
   for (const j of jobs) {
     if (panOf(j.gstin) !== pan) continue;
     const r = await jobReturns(j);
-    const values = gstr9Values(r.year, r.itc2b, readState(j.state), readDetail(j.detail));
+    const state = readState(j.state);
+    const detail = readDetail(j.detail);
+    const values = gstr9Values(r.year, r.itc2b, state, detail);
+    // As the GSTR-9 page works it out
+    const periods = workPeriods(r.periods);
+    const work = { ...state, autoBookAdds: autoBookAdds(state, detail, periods) };
+    const books = booksYear(work, r.periods.flatMap((p) => p.months));
+    const working = r9cWorking({ fy, values, year: r.year, books, booksRates: booksRatesYear(periodRates(work, periods, detail, r.year)), state: work, periods });
     const missing = r.year.missing3b.length;
     const turnover = values.get("TT")?.value.taxable ?? 0;
     list.set(j.gstin, {
@@ -65,6 +76,17 @@ export async function panTurnoverOf(jobId: string): Promise<PanTurnover | null> 
       turnover: turnover === 0 && missing >= r.periods.length ? null : turnover,
       missing,
       this: j.id === jobId,
+      firm: {
+        booksIn: books.months > 0,
+        final: !!state.final,
+        final9c: r9cFinal(state, working) === "final",
+        values: Object.fromEntries([...working.values].map(([code, x]) => [code, x.value])),
+        reasons: state.r9c?.reasons ?? {},
+        labels: state.r9c?.labels ?? {},
+        act: state.r9c?.act ?? null,
+        audited: state.r9c?.audited ?? null,
+        branch: state.booksSource?.kind === "tally" ? state.booksSource.branch ?? null : null,
+      },
     });
   }
   // The firm's other GSTINs that are clients, with no GSTR-9 started
