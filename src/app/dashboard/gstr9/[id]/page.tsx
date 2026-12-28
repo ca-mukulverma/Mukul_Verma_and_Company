@@ -26,7 +26,7 @@ import { R9C_LABELS, STAGE_LABELS, files9c, fyLabel, fyText, needs9cByLaw } from
 import { REASON_TABLES, r9cChecks, r9cFinal, r9cWorking, reasonsOf, tables9c, type R9cInput } from "@/lib/gstr9c";
 import type { PanTurnover } from "@/lib/gstr9-pan";
 import type { ExcelBooks } from "@/lib/gstr9-books-excel";
-import { fyOfPortalName, portalYearWrong, booksWaiting, bridge2b, ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, earlierItems, earlierRowNotes, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
+import { fyOfPortalName, portalYearWrong, booksCompanies, booksWaiting, bridge2b, ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, earlierItems, earlierRowNotes, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
 import type { MatchLine } from "@/lib/gstr9-books";
@@ -368,6 +368,13 @@ function JobPage() {
   // returns, books and GSTR-9 sheets, the documents bill by bill and the
   // working's other sheets
   const [making, setMaking] = useState(false);
+  // The tab "Update the books now" was pressed on, until the books are filled
+  const [fillBack, setFillBack] = useState<Tab | null>(null);
+  // Leaving the tab drops the update asked for
+  const goTo = (t: Tab) => {
+    setFillBack(null);
+    setTab(t);
+  };
   const exportExcel = async () => {
     if (!job || !values) return;
     setMaking(true);
@@ -557,6 +564,7 @@ function JobPage() {
   if (!job || !values) return <Loader2 className="mx-auto mt-10 h-6 w-6 animate-spin" />;
   const readOnly = !!job.bill;
   const waiting = readOnly ? null : booksWaiting(state, job.books.sources);
+  const changed = booksCompanies(state, job.books.sources);
   const earlierEdit = { state, onChange: change, readOnly, userName: session?.user?.name ?? "" };
   const problems = checks.filter((c) => c.level === "error").length;
   const has = (kind: string) => job.files.some((f) => f.kind === kind);
@@ -687,19 +695,25 @@ function JobPage() {
           <Loader2 className="h-4 w-4 animate-spin" /> {readingText}
         </p>
       )}
-      <FlowBar steps={steps} current={tab} onGo={(t) => setTab(t as Tab)} />
+      <FlowBar steps={steps} current={tab} onGo={(t) => goTo(t as Tab)} />
       {readOnly && <p className="rounded-md border border-emerald-300 bg-emerald-50 p-2 text-sm dark:bg-emerald-950/30">Filed and billed: the working can be seen and exported, not changed.</p>}
 
       {waiting && ["differences", "working", "r9c"].includes(tab) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm dark:bg-amber-950/30">
-          <span>{waiting === "empty" ? "The books from Tally are mapped but not in the working yet: sales and ITC as per the books are blank here." : "The books from Tally were read or mapped again after they were filled: the figures here may be the old ones."}</span>
-          <Button size="sm" variant="outline" onClick={() => setTab("tally")}>
-            Open Books from Tally
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-300 bg-red-50 p-2 text-sm dark:bg-red-950/30">
+          <span>{changed.missing.length || changed.removed.length ? `The books figures here are old: they were filled on ${new Date(state.booksSource!.at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}${changed.missing.length ? ` without ${changed.missing.join(", ")}` : ""}${changed.removed.length ? `${changed.missing.length ? ", and" : ""} with ${changed.removed.join(", ")}, since removed` : ""}.` : waiting === "empty" ? "The books from Tally are mapped but not in the working yet: sales and ITC as per the books are blank here." : "The books from Tally were read or mapped again, or entries were decided, after they were filled: the figures here may be the old ones."}</span>
+          <Button
+            size="sm"
+            onClick={() => {
+              setFillBack(tab);
+              setTab("tally");
+            }}
+          >
+            Update the books now
           </Button>
         </div>
       )}
 
-      <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
+      <Tabs value={tab} onValueChange={(v) => goTo(v as Tab)}>
         <TabsList className="flex h-auto flex-wrap justify-start">
           <TabsTrigger value="returns">1. Returns &amp; files</TabsTrigger>
           <TabsTrigger value="next">2. Next year</TabsTrigger>
@@ -753,6 +767,12 @@ function JobPage() {
             onBooks={(b) => setJob((j) => (j ? { ...j, books: b } : j))}
             // Saved by itself, unless there was unsaved typing before
             onAutoFilled={() => !dirty && setAutoSave(true)}
+            fillNow={!!fillBack}
+            onFillNow={(done) => {
+              if (done && !dirty) setAutoSave(true);
+              if (done && fillBack && tab === "tally") setTab(fillBack);
+              setFillBack(null);
+            }}
           />
         </TabsContent>
         <TabsContent value="rates">
