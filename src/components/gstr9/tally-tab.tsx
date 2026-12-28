@@ -1015,7 +1015,7 @@ function ReviewPanel({
       <div className="border-b bg-muted/50 px-3 py-2">
         <div className="text-sm font-semibold">Entries to check before the books go in</div>
         <div className="text-xs text-muted-foreground">
-          A correction is used in the books only once staff accept it (the Tally entry itself is not changed: correct it in Tally too, or note it). Journals that touch GST ledgers are taken as their ledgers say; change any that is wrong. A debit note to a supplier entered in sales ledgers is taken as a purchase return (ITC reduced); choose &quot;Take as the ledgers say&quot; if it is a sale.
+          A correction is used in the books only once staff accept it (the Tally entry itself is not changed: correct it in Tally too, or note it). Journals that touch GST ledgers are taken as their ledgers say; change any that is wrong. A debit note entered in sales ledgers is taken as a purchase return (ITC reduced) when it is to a supplier or says it is a purchase return; choose &quot;Take as the ledgers say&quot; if it is a sale.
         </div>
       </div>
       <div className="flex flex-wrap gap-1 px-3 text-xs">

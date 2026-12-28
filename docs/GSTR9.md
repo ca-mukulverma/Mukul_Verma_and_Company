@@ -568,7 +568,15 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    debits a supplier (under Sundry Creditors) and credits a sales ledger and
    output tax is taken as a purchase return: ITC down, output tax and *Credit
    less debit notes* untouched. It is flagged and listed in the *Review* panel,
-   where staff can take it as the ledgers say.
+   where staff can take it as the ledgers say. So is a note to a party under
+   Sundry Debtors when it says it is a purchase return (voucher type, number,
+   reference, narration or the ledger credited: *PUR RETURN/GWL/1*).
+   **Output tax increased by a journal**: a journal that debits a scheme or
+   sales ledger and credits output tax at the rate on it (Dr *Credit Note
+   Scheme* 11,000, Cr party 9,020, Cr CGST 990, Cr SGST 990) is not a credit
+   note. It is taken as a supply of 11,000 with output tax of 1,980, flagged, and
+   listed with the journals. The reverse entry reduces both. Taken as a credit /
+   debit note by staff, it goes as the ledgers say.
    **Vouchers Tally does not post to the ledgers** (delivery and receipt notes,
    rejections, stock journals, orders, memorandum, reversing journals) are left
    out even when they carry a sales ledger and tax, as a delivery note to a
