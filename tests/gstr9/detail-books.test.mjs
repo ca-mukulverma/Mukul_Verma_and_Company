@@ -385,6 +385,13 @@ test("a purchase return entered in the sales ledgers reduces ITC, not the credit
   let x = run([cn, dn("Debit Note", "Cust")]);
   assert.equal(x.m.notes.igst, -400);
   assert.equal(x.v.viaSales, undefined);
+  // unless it says it is a purchase return (a supplier kept under debtors)
+  for (const said of [{ no: "PUR RETURN/GWL/1" }, { nar: "Being purchase return of parts" }, { ref: "PURCH.RTN-4" }]) {
+    x = run([cn, { ...dn("Debit Note", "Cust"), ...said }]);
+    assert.equal(x.m.notes.igst, 100);
+    assert.equal(x.m.itc.igst, -500);
+  }
+  for (const said of [{ nar: "Purpose: return of cheque" }, { nar: "Interest on purchase, returns filed" }]) assert.equal(run([cn, { ...dn("Debit Note", "Cust"), ...said }]).m.notes.igst, -400);
   // A supplier who also buys: a sale, and its return, stay sales
   x = run([dn("Sales", "Supp")]);
   assert.equal(x.m.sales.igst, 500);

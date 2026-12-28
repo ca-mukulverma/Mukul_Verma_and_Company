@@ -128,3 +128,26 @@ test("long notes from Claude are kept, and cut only when very long", () => {
   assert.equal(read(9000), 9000);
   assert.equal(read(50000), B.MAX_MAPPING_NOTES);
 });
+
+test("a journal debiting the scheme and crediting output tax increases the output tax", () => {
+  const up = { vt: "Journal", party: "Cust", l: [["SCHEME", -11000], ["Cust", 9020], ["CGST", 990], ["SGST", 990]] };
+  const down = { ...up, l: up.l.map(([n, a]) => [n, -a]) };
+  const noRates = { CGST: { role: "out_cgst" }, SGST: { role: "out_sgst" } };
+  for (const map of [{ SCHEME: IF }, { SCHEME: { role: "sales" } }, { SCHEME: { role: "sales", rate: 18 } }, { SCHEME: IF, ...noRates }]) {
+    let r = run([up], map);
+    const m = r.months["2025-08"];
+    assert.equal(r.vouchers[0].kind, "sales");
+    assert.deepEqual([m.sales.taxable, m.sales.cgst, m.sales.sgst], [11000, 990, 990]);
+    assert.equal(m.notes, undefined);
+    assert.equal(r.rates["2025-08"]["18"].sales.cgst, 990);
+    assert.equal(r.vouchers[0].flags.length, 1);
+    assert.equal(r.suggestions.length, 0);
+    r = run([down], map);
+    assert.deepEqual([notes(r).taxable, notes(r).cgst], [11000, 990]);
+  }
+  // Staff can still take it as a note, as its ledgers say
+  assert.equal(notes(run([up], { SCHEME: IF }, { "s|0": { treat: "note", by: "s", at: "" } })).cgst, -990);
+  // An ordinary GST credit note passed by journal is one
+  const usual = run([{ ...withGst, vt: "Journal" }], { SCHEME: IF });
+  assert.deepEqual([usual.vouchers[0].kind, notes(usual).taxable, notes(usual).cgst], ["note", 1000, 90]);
+});

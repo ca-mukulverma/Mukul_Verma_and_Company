@@ -408,16 +408,26 @@ export function sideRole(role: Role, side: VoucherSide): Role {
 // ledgers say it would be a debit note to a customer, and cut the month's
 // credit notes (they can go negative). A note that credits the supplier (a
 // supplier who also buys, returning goods) is a sales return as usual.
-export function supplierReturn(lines: [string, number][], base: string, map: Map<string, LedgerMap>, parties: Map<string, "sales" | "purchase">, party?: string): boolean {
+// A dealer often buys from a party kept under Sundry Debtors: a note that says
+// it is a purchase return (its number, type, reference, narration or the
+// ledger credited: "PUR RETURN/GWL/1") is one whatever the party's group, also
+// through a scheme ledger.
+const PURCHASE_RETURN = /(^|[^a-z])pur(ch|chase|chases)?[\s._/-]*(ret|rtn|retn|return|returns|returned)(?![a-z])/i;
+export function supplierReturn(v: Pick<TallyVoucher, "l" | "vt" | "no" | "ref" | "nar" | "party">, base: string, map: Map<string, LedgerMap>, parties: Map<string, "sales" | "purchase">): boolean {
   if (base !== "Debit Note" && base !== "Credit Note") return false;
-  const own = party ? parties.get(party.toLowerCase()) : undefined;
-  const found = new Set(own ? [own] : lines.map(([name]) => parties.get(name.toLowerCase())).filter(Boolean));
-  if (found.size !== 1 || !found.has("purchase")) return false;
+  const { l: lines, party } = v;
+  const roleOf = (name: string) => map.get(name.toLowerCase())?.role;
+  const named = [v.vt, v.no, v.ref, v.nar, ...lines.filter(([n, a]) => a > 0 && roleOf(n)?.startsWith("sales")).map(([n]) => n)].some((t) => !!t && PURCHASE_RETURN.test(t));
+  if (!named) {
+    const own = party ? parties.get(party.toLowerCase()) : undefined;
+    const found = new Set(own ? [own] : lines.map(([name]) => parties.get(name.toLowerCase())).filter(Boolean));
+    if (found.size !== 1 || !found.has("purchase")) return false;
+  }
   let sales = 0;
   let tax = 0;
   for (const [name, amt] of lines) {
-    const r = map.get(name.toLowerCase())?.role;
-    if (r === "sales_if_gst") continue;
+    const r = roleOf(name);
+    if (r === "sales_if_gst" && !named) continue;
     if (r?.startsWith("sales")) sales += amt;
     else if (r && /^(out|gst)_/.test(r)) tax += amt;
   }
@@ -664,7 +674,7 @@ export function partGstLedgers(file: TallyBooksFile, mapping: Pick<Mapping, "led
     const tax = { ...ZERO };
     const taxRates = new Map<number, number>();
     let fixed = 0;
-    let skip = supplierReturn(v.l, base, map, parties, v.party);
+    let skip = supplierReturn(v, base, map, parties);
     const known: number[] = [];
     const sales: [string, number][] = [];
     const open: [string, number][] = [];
@@ -1264,7 +1274,7 @@ export function workOutBooks(
       const side = voucherSide(v.l, base, map, parties, v.party);
       // A purchase return entered in the sales ledgers reduces ITC, unless
       // staff take it as the ledgers say
-      const viaSales = supplierReturn(v.l, base, map, parties, v.party);
+      const viaSales = supplierReturn(v, base, map, parties);
       const asReturn = viaSales && !decided?.treat;
       if (asReturn) flags.push("Purchase return entered in sales ledgers: taken off ITC, not as a sales debit note (correct the ledgers in Tally)");
       for (const [name, amt] of v.l) {
@@ -1303,6 +1313,29 @@ export function workOutBooks(
         if (r === "purchase_goods" || r === "purchase_services" || r === "capital_goods" || r === "blocked") purchaseValue = round2(purchaseValue - amt);
       }
       let noGst = 0;
+      // A journal that debits a scheme or sales ledger and CREDITS output tax
+      // at the rate on it (Dr Credit Note Scheme 11,000, Cr party 9,020, Cr
+      // output tax 1,980): the output tax goes up, so it is no credit note.
+      // The value the tax is on goes with the tax, as a supply. The other way
+      // round (output tax debited, the ledger credited) it goes down
+      if (!INVOICE_BASES.has(base) && decided?.treat !== "note" && !purchaseValue && !hasTax(itc) && !hasTax(rcm)) {
+        const gst = round2(tax.igst + tax.cgst + tax.sgst);
+        const own = salesLines.filter((l) => l.role === "sales" || l.role === "sales_export");
+        const against = [...own.map((l) => l.amt), ...ifGst];
+        if (Math.abs(gst) >= 0.5 && against.length && own.length === salesLines.length && against.every((a) => a * gst < 0)) {
+          const fixed = round2(own.reduce((s, l) => s - l.amt, 0));
+          const fit = linesTaxed(fixed, ifGst.map((a) => -a), tax, taxRates);
+          const value = fit && round2(fixed - fit.take.reduce((s, i) => s + ifGst[i], 0));
+          if (value) {
+            noGst = round2(ifGst.reduce((s, a, i) => s + (fit.take.includes(i) ? 0 : a), 0));
+            const only = taxRates.size === 1 ? [...taxRates.keys()][0] : undefined;
+            salesLines.splice(0, salesLines.length, ...own.map((l) => ({ ...l, amt: -l.amt })));
+            if (Math.abs(value - fixed) >= 0.01) salesLines.push({ role: "sales", rate: only, amt: round2(value - fixed) });
+            ifGst.length = 0;
+            flags.push(`Output tax ${gst > 0 ? "credited" : "debited"} against a ledger ${gst > 0 ? "debited" : "credited"} for its value: taken as output tax ${gst > 0 ? "increased" : "reduced"}, on ${Math.abs(value).toFixed(2)} (check that GSTR-1 has it)`);
+          }
+        }
+      }
       if (ifGst.length) {
         const sum = round2(ifGst.reduce((s, a) => s + a, 0));
         // Tax of a sale posted to an input ledger counts too (asked below)
