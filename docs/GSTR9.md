@@ -584,6 +584,13 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    note. It is taken as a supply of 11,000 with output tax of 1,980, flagged, and
    listed with the journals. The reverse entry reduces both. Taken as a credit /
    debit note by staff, it goes as the ledgers say.
+   **Credit notes not given in GST** (a scheme, coupon, RTS or rate-difference
+   note entered in Tally with CGST and SGST, but not in the returns): in the
+   opened period or year, under *Credit / debit notes*, tick them and *Keep out
+   of GST* (`leaveOut`, the same decision as *Leave out*). They are in no
+   figure, value or tax: neither taken off sales nor added. They are never told
+   from the ledger, as other notes on the same ledger may be in GSTR-1. They are
+   then under *Not in the figures*, where they can be taken back.
    **Vouchers Tally does not post to the ledgers** (delivery and receipt notes,
    rejections, stock journals, orders, memorandum, reversing journals) are left
    out even when they carry a sales ledger and tax, as a delivery note to a

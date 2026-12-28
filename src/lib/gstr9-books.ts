@@ -1030,6 +1030,21 @@ export function keepAsEntered(was: VoucherReview | undefined, s: Pick<Suggestion
   return { ...rest, sides: { ...rest.sides, [s.side]: "keep" } };
 }
 
+// Entries staff keep out of GST (a credit note not given in the returns): in no
+// figure, neither added to sales nor taken off; or taken back as worked out.
+// A tax correction decided before stays
+export function leaveOut(review: Record<string, VoucherReview>, keys: string[], out: boolean, by: string, at: string): Record<string, VoucherReview> {
+  const next = { ...review };
+  for (const key of keys) {
+    const rest = { ...next[key] };
+    delete rest.treat;
+    if (out) next[key] = { ...rest, treat: "leave", by, at };
+    else if (rest.sides || rest.move || rest.fix || rest.rejected) next[key] = { ...rest, by, at };
+    else delete next[key];
+  }
+  return next;
+}
+
 // Whether staff corrected the tax of a voucher
 export const isCorrected = (d?: VoucherReview) => !!d && (!!d.fix || !!d.move || [d.sides?.sales, d.sides?.itc].some((x) => x && x !== "keep"));
 
