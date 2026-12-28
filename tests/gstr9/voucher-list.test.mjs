@@ -37,8 +37,9 @@ const find = (q) => {
   return nos(result.vouchers.filter((v) => hit(V.indexVoucher(v, file.vouchers[v.idx]))));
 };
 
-test("sales and purchases are apart, and nothing is lost", () => {
-  assert.deepEqual(nos(on("sales")), ["C1", "S1", "S2"]);
+test("sales, notes and purchases are apart, and nothing is lost", () => {
+  assert.deepEqual(nos(on("sales")), ["S1", "S2"]);
+  assert.deepEqual(nos(on("notes")), ["C1"]);
   assert.deepEqual(nos(on("purchases")), ["J1", "P1", "P2"]);
   assert.deepEqual(nos(on("other")), ["J2"], "the set-off is in no figure");
 });
@@ -50,8 +51,8 @@ test("a voucher with a sale and ITC is on both sides", () => {
 
 test("each side's totals are the period rows' figures", () => {
   const sum = (line) => Object.values(result.months).reduce((n, m) => n + (line === "exempt" ? (m.exempt ?? 0) : (m[line]?.cgst ?? 0)), 0);
-  const totals = [...V.lineTotals(on("sales"), "sales"), ...V.lineTotals(on("purchases"), "purchases")];
-  assert.deepEqual(totals.map((t) => t.line), ["sales", "notes", "exempt", "itc", "rcmOut", "rcmIn"]);
+  const totals = [...V.lineTotals(on("sales"), "sales"), ...V.lineTotals(on("notes"), "notes"), ...V.lineTotals(on("purchases"), "purchases")];
+  assert.deepEqual(totals.map((t) => t.line), ["sales", "exempt", "notes", "itc", "rcmOut", "rcmIn"]);
   for (const t of totals) assert.equal(t.line === "exempt" ? t.h.taxable : t.h.cgst, sum(t.line), t.line);
 });
 
