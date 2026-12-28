@@ -525,7 +525,7 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    year's GSTR-2B go to 6B, the balance is inputs), HSN from stock items where stock is kept; unmapped
    ledgers and vouchers to look at (tax matching no rate, tax with no sale,
    ITC on blocked items). Each month, and the year, opens to its bills with
-   **sales and purchases apart** (purchases: ITC and RCM; set-offs and entries
+   **sales, credit / debit notes and purchases apart** (purchases: ITC and RCM; set-offs and entries
    in no figure on a third list), totals by line, and a **search** (bill or
    voucher number, party, GSTIN, amount, date, ledger, item, narration; every
    word must match); each voucher opens to its ledger lines with their mapping. The rate per voucher comes from the

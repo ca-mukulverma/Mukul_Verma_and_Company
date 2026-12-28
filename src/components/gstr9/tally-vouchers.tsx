@@ -11,13 +11,13 @@ import { indexVoucher, lineTotals, sidesOf, voucherSearch, type VoucherSide } fr
 import { cn } from "@/lib/utils";
 import { HeadsTd, HeadsTh, money } from "./cells";
 
-// The books bill by bill, for a period or the year: sales and purchases
-// apart, with a search; each voucher opens to its ledger lines
+// The books bill by bill, for a period or the year: sales, credit /
+// debit notes and purchases apart, with a search; each voucher opens to its ledger lines
 
 const day = (d: string) => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
 export const KIND_LABELS: Record<ClassifiedVoucher["kind"], string> = { sales: "Sale", note: "Note", purchase: "ITC", rcm: "RCM", transfer: "Transfer", setoff: "Set-off / tax paid", notposted: "Not posted in Tally", nogst: "Without GST, left out", held: "Held: to confirm", rcmtwice: "Left out: RCM booked twice", left: "Left out by staff", other: "Other" };
-const SIDE_LABELS: Record<VoucherSide, string> = { sales: "Sales", purchases: "Purchases", other: "Not in the figures" };
-const SIDES: VoucherSide[] = ["sales", "purchases", "other"];
+const SIDE_LABELS: Record<VoucherSide, string> = { sales: "Sales", notes: "Credit / debit notes", purchases: "Purchases", other: "Not in the figures" };
+const SIDES: VoucherSide[] = ["sales", "notes", "purchases", "other"];
 const SHOWN = 2000;
 const badge = "mr-1 rounded px-1 text-[10px]";
 
@@ -25,7 +25,12 @@ const taxOf = (h: Heads) => h.igst + h.cgst + h.sgst + h.cess;
 
 // What the voucher is on this side, and its amounts there
 function onSide(v: ClassifiedVoucher, side: VoucherSide): { what: string; h: Heads | null; taxable: boolean } {
-  if (side === "sales") return { what: [KIND_LABELS[v.kind], Object.keys(v.rates ?? {}).map(rateLabel).join(", ")].filter(Boolean).join(" · "), h: v.rates ? addHeads(...Object.values(v.rates)) : null, taxable: true };
+  if (side === "sales" || side === "notes") {
+    const h = v.rates ? addHeads(...Object.values(v.rates)) : null;
+    // In the notes a credit note is positive, so a debit note is negative
+    const name = side === "sales" ? KIND_LABELS[v.kind] : h && (h.taxable || taxOf(h)) < 0 ? "Debit note" : "Credit note";
+    return { what: [name, Object.keys(v.rates ?? {}).map(rateLabel).join(", ")].filter(Boolean).join(" · "), h, taxable: true };
+  }
   if (side === "purchases") {
     if (v.rcm) return { what: `RCM liability${v.rcmIn ? `, ITC on RCM ${money(taxOf(v.rcmIn))}` : ""}`, h: v.rcm, taxable: true };
     if (v.rcmIn) return { what: "ITC on RCM", h: v.rcmIn, taxable: false };
@@ -95,6 +100,7 @@ export function VoucherList({ list, sources }: { list: ClassifiedVoucher[]; sour
         </table>
       )}
 
+      {side === "notes" && rows.length > 0 && <p className="text-xs text-muted-foreground">Credit notes (taken off sales) are shown plus, debit notes (added to sales) minus.</p>}
       {rows.length ? (
         <div className="max-h-[28rem] overflow-auto">
           <table className="w-full text-xs">

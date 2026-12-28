@@ -3,20 +3,21 @@ import { bookBills, type BookLine } from "@/lib/gstr9-books-excel";
 import { addHeads, type Heads } from "@/lib/gst-read/types";
 
 // The books bill by bill on the Books from Tally tab (docs/GSTR9.md §7.5):
-// sales and purchases apart, and the search over them.
+// sales, credit / debit notes and purchases apart, and the search over them.
 
-export type VoucherSide = "sales" | "purchases" | "other";
+export type VoucherSide = "sales" | "notes" | "purchases" | "other";
 
 // A voucher with both a sale and ITC or RCM is on both sides, each with its
 // own amounts; set-offs and entries in no figure are on neither ("other")
 export function sidesOf(v: ClassifiedVoucher): VoucherSide[] {
   const out: VoucherSide[] = [];
-  if (v.rates || v.kind === "sales" || v.kind === "note") out.push("sales");
+  if (v.kind === "note") out.push("notes");
+  else if (v.rates || v.kind === "sales") out.push("sales");
   if (v.itc || v.rcm || v.rcmIn) out.push("purchases");
   return out.length ? out : ["other"];
 }
 
-export const SIDE_LINES: Record<VoucherSide, BookLine[]> = { sales: ["sales", "notes", "exempt"], purchases: ["itc", "rcmOut", "rcmIn"], other: [] };
+export const SIDE_LINES: Record<VoucherSide, BookLine[]> = { sales: ["sales", "exempt"], notes: ["notes", "exempt"], purchases: ["itc", "rcmOut", "rcmIn"], other: [] };
 
 // The vouchers' totals by line, as the period's row adds them up
 export function lineTotals(vouchers: ClassifiedVoucher[], side: VoucherSide): { line: BookLine; h: Heads; count: number }[] {
