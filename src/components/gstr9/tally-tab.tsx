@@ -11,7 +11,7 @@ import { downloadTallyExtension, extensionCanReadBooks, tallyExtensionVersion, B
 import { addHeads, ZERO, type Heads } from "@/lib/gst-read/types";
 import { monthLabel } from "@/lib/gst-read/working";
 import { rateLabel, sortRateKeys } from "@/lib/gstr9-rates";
-import { acceptSuggestion, isCorrected, itc6bSplit, keepAsEntered, ROLE_LABELS, workOutBooks, type BooksResult, type BooksSource, type JobBooks, type Mapping, type Suggestion, type TallyBooksFile, type VoucherFilter } from "@/lib/gstr9-books";
+import { acceptSuggestion, isCorrected, itc6bSplit, keepAsEntered, leaveOut, ROLE_LABELS, workOutBooks, type BooksResult, type BooksSource, type JobBooks, type Mapping, type Suggestion, type TallyBooksFile, type VoucherFilter } from "@/lib/gstr9-books";
 import { booksDiffer, booksWaiting, sumBooks, type BookMonth, type Itc6bBill, type Values, type VoucherReview, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import { addRateTables } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
@@ -536,7 +536,7 @@ export function TallyTab({
       {result && (
         <>
           <ReviewPanel result={result} sources={loaded} state={state} onChange={onChange} readOnly={readOnly} userName={userName} />
-          <Summary result={result} periods={periods} sources={loaded} allMapped={allMapped} allLoaded={allLoaded} readOnly={readOnly} onFill={fill} waiting={waiting} filledAt={state.booksSource?.kind === "tally" ? state.booksSource.at : null} state={state} onChange={onChange} />
+          <Summary result={result} periods={periods} sources={loaded} allMapped={allMapped} allLoaded={allLoaded} readOnly={readOnly} onFill={fill} userName={userName} waiting={waiting} filledAt={state.booksSource?.kind === "tally" ? state.booksSource.at : null} state={state} onChange={onChange} />
         </>
       )}
 
@@ -764,6 +764,7 @@ function Summary({
   allMapped,
   allLoaded,
   readOnly,
+  userName,
   onFill,
   waiting,
   filledAt,
@@ -776,6 +777,7 @@ function Summary({
   allMapped: boolean;
   allLoaded: boolean;
   readOnly: boolean;
+  userName: string;
   onFill: () => void;
   waiting: "empty" | "changed" | null;
   filledAt: string | null;
@@ -788,6 +790,7 @@ function Summary({
     const months = new Set(periods.filter((p) => open === "year" || p.key === open).flatMap((p) => p.months));
     return result.vouchers.filter((v) => months.has(v.m) && v.kind !== "transfer").sort((a, b) => a.d.localeCompare(b.d) || a.no.localeCompare(b.no, undefined, { numeric: true }));
   }, [result, periods, open]);
+  const onLeave = readOnly ? undefined : (keys: string[], out: boolean) => onChange({ ...state, review: leaveOut(state.review ?? {}, keys, out, userName, new Date().toISOString()) });
   const flagged = result.vouchers.filter((v) => v.flags.length);
   const ofPeriod = (p: WorkPeriod) => sumBooks(p.months.map((m) => result.months[m]));
   const yearBook = sumBooks(periods.map(ofPeriod));
@@ -809,7 +812,7 @@ function Summary({
           <div className="text-sm font-semibold">The books worked out</div>
           <div className="text-xs text-muted-foreground">
             Every voucher that touches a GST ledger is taken, whatever its type (journals too). {result.vouchers.length} vouchers for GST · left out: {result.leftOut.otherGstin} of other GSTINs / types, {result.leftOut.outsideYear} outside the year,{" "}
-            {result.leftOut.transfers} branch transfers, {result.leftOut.setoffs} GST set-off / tax payment entries, {result.leftOut.notPosted} not posted to the ledgers in Tally (delivery notes, orders), {result.leftOut.noGst} with a scheme / discount without GST, {result.leftOut.held} journals with GST held to confirm, {result.leftOut.rcmTwice} RCM entries booked twice, {result.leftOut.byStaff} left out by staff. Click a period, or the year, for its bills: sales and purchases apart, with a search.
+            {result.leftOut.transfers} branch transfers, {result.leftOut.setoffs} GST set-off / tax payment entries, {result.leftOut.notPosted} not posted to the ledgers in Tally (delivery notes, orders), {result.leftOut.noGst} with a scheme / discount without GST, {result.leftOut.held} journals with GST held to confirm, {result.leftOut.rcmTwice} RCM entries booked twice, {result.leftOut.byStaff} left out by staff. Click a period, or the year, for its bills: sales and purchases apart, with a search. A credit note not given in GST: open its period, tick it under Credit / debit notes and keep it out.
           </div>
         </div>
         {!readOnly && (
@@ -896,7 +899,7 @@ function Summary({
                   {open === p.key && (
                     <tr>
                       <td colSpan={width} className="bg-muted/20 p-2">
-                        <VoucherList list={opened} sources={sources} />
+                        <VoucherList list={opened} sources={sources} onLeave={onLeave} />
                       </td>
                     </tr>
                   )}
@@ -916,7 +919,7 @@ function Summary({
             {open === "year" && (
               <tr>
                 <td colSpan={width} className="bg-muted/20 p-2">
-                  <VoucherList list={opened} sources={sources} />
+                  <VoucherList list={opened} sources={sources} onLeave={onLeave} />
                 </td>
               </tr>
             )}

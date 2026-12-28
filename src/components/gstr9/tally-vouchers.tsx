@@ -2,6 +2,8 @@
 
 import { Fragment, useDeferredValue, useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { addHeads, type Heads } from "@/lib/gst-read/types";
 import { isCorrected, type BooksSource, type ClassifiedVoucher, type TallyBooksFile } from "@/lib/gstr9-books";
@@ -39,10 +41,12 @@ function onSide(v: ClassifiedVoucher, side: VoucherSide): { what: string; h: Hea
   return { what: KIND_LABELS[v.kind], h: v.held ?? v.twice ?? null, taxable: false };
 }
 
-export function VoucherList({ list, sources }: { list: ClassifiedVoucher[]; sources: { s: BooksSource; file: TallyBooksFile }[] }) {
+// onLeave: credit / debit notes ticked are kept out of GST (true), or taken back
+export function VoucherList({ list, sources, onLeave }: { list: ClassifiedVoucher[]; sources: { s: BooksSource; file: TallyBooksFile }[]; onLeave?: (keys: string[], out: boolean) => void }) {
   const [side, setSide] = useState<VoucherSide>("sales");
   const [query, setQuery] = useState("");
   const [voucher, setVoucher] = useState<string | null>(null);
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
   const search = useDeferredValue(query.trim());
 
   const indexed = useMemo(() => list.map((v) => ({ v, sides: sidesOf(v), x: indexVoucher(v, sources[v.src]?.file.vouchers[v.idx]) })), [list, sources]);
@@ -54,6 +58,29 @@ export function VoucherList({ list, sources }: { list: ClassifiedVoucher[]; sour
   }, [indexed, search]);
   const rows = found[side].rows;
   const totals = useMemo(() => lineTotals(rows, side), [rows, side]);
+  // Notes can be left out; on the last list, those staff left out taken back
+  const canTick = (v: ClassifiedVoucher) => !!onLeave && (side === "notes" || (side === "other" && v.kind === "left"));
+  const tickable = rows.slice(0, SHOWN).filter(canTick);
+  const chosen = list.filter((v) => ticked.has(v.key) && canTick(v) && sidesOf(v).includes(side));
+  const allTicked = tickable.length > 0 && tickable.every((v) => ticked.has(v.key));
+  const tick = (keys: string[], on: boolean) =>
+    setTicked((was) => {
+      const next = new Set(was);
+      for (const k of keys) if (on) next.add(k);
+      else next.delete(k);
+      return next;
+    });
+  const openSide = (s: VoucherSide) => {
+    setSide(s);
+    setTicked(new Set());
+  };
+  const leaveChosen = () => {
+    const out = side === "notes";
+    onLeave?.(chosen.map((v) => v.key), out);
+    setTicked(new Set());
+    toast.success(`${chosen.length} ${chosen.length === 1 ? "entry" : "entries"} ${out ? "kept out of GST" : "taken back"}: fill the Books tab again`);
+  };
+  const chosenTotal = addHeads(...chosen.flatMap((v) => Object.values(v.rates ?? {})));
   const elsewhere = SIDES.filter((s) => s !== side && found[s].rows.length > 0);
 
   if (!list.length) return <p className="text-xs text-muted-foreground">No GST vouchers in this period.</p>;
@@ -62,7 +89,7 @@ export function VoucherList({ list, sources }: { list: ClassifiedVoucher[]; sour
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <div className="inline-flex rounded-md border bg-background p-0.5">
           {SIDES.filter((s) => s !== "other" || found.other.all > 0).map((s) => (
-            <button key={s} type="button" aria-pressed={side === s} onClick={() => setSide(s)} className={cn("rounded px-3 py-1", side === s ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted")}>
+            <button key={s} type="button" aria-pressed={side === s} onClick={() => openSide(s)} className={cn("rounded px-3 py-1", side === s ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted")}>
               {SIDE_LABELS[s]} ({search ? `${found[s].rows.length} of ${found[s].all}` : found[s].all})
             </button>
           ))}
@@ -101,11 +128,31 @@ export function VoucherList({ list, sources }: { list: ClassifiedVoucher[]; sour
       )}
 
       {side === "notes" && rows.length > 0 && <p className="text-xs text-muted-foreground">Credit notes (taken off sales) are shown plus, debit notes (added to sales) minus.</p>}
+      {onLeave && (side === "notes" ? rows.length > 0 : tickable.length > 0) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <Button size="sm" variant="outline" className="h-7 text-xs" disabled={!chosen.length} onClick={leaveChosen}>
+            {side === "notes" ? "Keep out of GST" : "Take back into the books"}
+            {chosen.length ? ` (${chosen.length})` : ""}
+          </Button>
+          <span className="text-muted-foreground">
+            {side === "notes"
+              ? chosen.length
+                ? `Ticked: taxable ${money(chosenTotal.taxable)}, tax ${money(taxOf(chosenTotal))}`
+                : "Tick the notes not given in GST: they are then neither taken off sales nor added to them, with their tax. They move to “Not in the figures”."
+              : "Entries left out by staff can be ticked and taken back."}
+          </span>
+        </div>
+      )}
       {rows.length ? (
         <div className="max-h-[28rem] overflow-auto">
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-background">
               <tr className="border-b text-muted-foreground">
+                {tickable.length > 0 && (
+                  <th className="px-2 py-0.5">
+                    <input type="checkbox" aria-label="Tick all shown" checked={allTicked} onChange={(e) => tick(tickable.map((v) => v.key), e.target.checked)} />
+                  </th>
+                )}
                 {["Date", "Type", side === "purchases" ? "No. (supplier's bill)" : "No.", "Party", "GSTIN", "Is"].map((h) => (
                   <th key={h} className="px-2 py-0.5 text-left font-medium">
                     {h}
@@ -122,6 +169,11 @@ export function VoucherList({ list, sources }: { list: ClassifiedVoucher[]; sour
                 return (
                   <Fragment key={key}>
                     <tr className={cn("cursor-pointer border-b hover:bg-muted/40", v.flags.length && "bg-red-50 dark:bg-red-950/30")} onClick={() => setVoucher(voucher === key ? null : key)}>
+                      {tickable.length > 0 && (
+                        <td className="px-2 py-0.5 text-center" onClick={(e) => e.stopPropagation()}>
+                          {canTick(v) && <input type="checkbox" aria-label={`Tick ${v.no}`} checked={ticked.has(v.key)} onChange={(e) => tick([v.key], e.target.checked)} />}
+                        </td>
+                      )}
                       <td className="whitespace-nowrap px-2 py-0.5">{day(v.d)}</td>
                       <td className="px-2 py-0.5">{v.vt}</td>
                       <td className="px-2 py-0.5">
@@ -157,7 +209,7 @@ export function VoucherList({ list, sources }: { list: ClassifiedVoucher[]; sour
         <p className="text-xs text-muted-foreground">
           {search ? `Nothing found in ${SIDE_LABELS[side].toLowerCase()} for “${search}”.` : `No ${SIDE_LABELS[side].toLowerCase()} in this period.`}
           {search && elsewhere.map((s) => (
-            <button key={s} type="button" className="ml-1 text-sky-700 hover:underline dark:text-sky-400" onClick={() => setSide(s)}>
+            <button key={s} type="button" className="ml-1 text-sky-700 hover:underline dark:text-sky-400" onClick={() => openSide(s)}>
               {found[s].rows.length} in {SIDE_LABELS[s].toLowerCase()}
             </button>
           ))}
@@ -183,7 +235,7 @@ function VoucherLines({ v, source }: { v: ClassifiedVoucher; source?: { s: Books
   };
   return (
     <tr>
-      <td colSpan={12} className="bg-background px-6 py-1">
+      <td colSpan={13} className="bg-background px-6 py-1">
         {raw.nar && <div className="mb-1 italic text-muted-foreground">{raw.nar}</div>}
         <table className="text-xs">
           <tbody>
