@@ -1873,13 +1873,51 @@ function booksIn(state: WorkingState, p: PeriodResult): boolean {
   return state.booksSource?.kind === "tally" && Object.values(state.books).some(hasFigures);
 }
 
-// Tally's books mapped but not put in the working yet ("empty"), or read or
-// mapped again after they were put in ("changed"): the differences, summary
-// and 9C don't have them. null: nothing waiting
-export function booksWaiting(state: WorkingState, sources: { pulledAt: string; filterAt?: string; mapping: { at: string } | null }[]): "empty" | "changed" | null {
-  if (!sources.length || sources.some((s) => !s.mapping)) return null;
-  if (state.booksSource?.kind === "tally") return sources.some((s) => s.mapping!.at > state.booksSource!.at || s.pulledAt > state.booksSource!.at || (s.filterAt ?? "") > state.booksSource!.at) ? "changed" : null;
-  return state.booksSource || hasFigures(state.booksYear) || Object.values(state.books).some(hasFigures) ? null : "empty";
+// Tally's books mapped but not put in the working yet ("empty"), or changed
+// after they were put in ("changed": a company read, mapped, added or removed,
+// or an entry decided by staff): the differences, summary and 9C don't have
+// them. null: nothing waiting
+export interface BooksSourceInfo {
+  id?: string;
+  company?: string;
+  pulledAt: string;
+  filterAt?: string;
+  mapping: { at: string } | null;
+}
+export function booksWaiting(state: WorkingState, sources: BooksSourceInfo[]): "empty" | "changed" | null {
+  if (!sources.length) return null;
+  const from = state.booksSource;
+  if (from?.kind === "tally") {
+    if (sources.some((s) => (s.mapping?.at ?? "") > from.at || s.pulledAt > from.at || (s.filterAt ?? "") > from.at)) return "changed";
+    const { missing, removed } = booksCompanies(state, sources);
+    if (missing.length || removed.length) return "changed";
+    return Object.entries(state.review ?? {}).some(([k, r]) => r.at > from.at && sources.some((s) => s.id && k.startsWith(`${s.id}|`))) ? "changed" : null;
+  }
+  if (sources.some((s) => !s.mapping)) return null;
+  return from || hasFigures(state.booksYear) || Object.values(state.books).some(hasFigures) ? null : "empty";
+}
+
+// The Tally companies read but not in the books filled, and those in the books
+// filled but no longer on the job
+export function booksCompanies(state: WorkingState, sources: BooksSourceInfo[]): { missing: string[]; removed: string[] } {
+  if (state.booksSource?.kind !== "tally") return { missing: [], removed: [] };
+  const inBooks = state.booksSource.companies;
+  const now = sources.map((s) => s.company).filter((c): c is string => !!c);
+  if (!now.length) return { missing: [], removed: [] };
+  const lacks = (list: string[], c: string) => !list.some((x) => x.toLowerCase() === c.toLowerCase());
+  return { missing: now.filter((c) => lacks(inBooks, c)), removed: inBooks.filter((c) => lacks(now, c)) };
+}
+
+// Whether the books in the working are not the figures given (period by
+// period), to a rupee
+export function booksDiffer(state: WorkingState, now: Record<string, BookMonth | undefined>): boolean {
+  if (state.booksMode === "yearly") return false;
+  return [...new Set([...Object.keys(state.books), ...Object.keys(now)])].some((k) => {
+    const a = state.books[k];
+    const b = now[k];
+    if (Math.abs((a?.exempt ?? 0) - (b?.exempt ?? 0)) >= 1) return true;
+    return (["sales", "notes", "itc", "itcReversed", "rcmOut", "rcmIn"] as const).some((g) => !isNil(subHeads(a?.[g] ?? ZERO, b?.[g] ?? ZERO), 1));
+  });
 }
 
 // Yearly books have no month: null for every period

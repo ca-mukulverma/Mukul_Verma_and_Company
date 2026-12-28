@@ -12,7 +12,7 @@ import { addHeads, ZERO, type Heads } from "@/lib/gst-read/types";
 import { monthLabel } from "@/lib/gst-read/working";
 import { rateLabel, sortRateKeys } from "@/lib/gstr9-rates";
 import { acceptSuggestion, isCorrected, itc6bSplit, keepAsEntered, ROLE_LABELS, workOutBooks, type BooksResult, type BooksSource, type JobBooks, type Mapping, type Suggestion, type TallyBooksFile, type VoucherFilter } from "@/lib/gstr9-books";
-import { booksWaiting, sumBooks, type BookMonth, type Itc6bBill, type Values, type VoucherReview, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
+import { booksDiffer, booksWaiting, sumBooks, type BookMonth, type Itc6bBill, type Values, type VoucherReview, type WorkingState, type WorkPeriod } from "@/lib/gstr9-working";
 import { addRateTables } from "@/lib/gstr9-rates";
 import { cn } from "@/lib/utils";
 import { AmountInput, HeadsTd, HeadsTh, money } from "./cells";
@@ -54,6 +54,8 @@ export function TallyTab({
   pan,
   onBooks,
   onAutoFilled,
+  fillNow = false,
+  onFillNow,
 }: {
   job: Job;
   periods: WorkPeriod[];
@@ -72,6 +74,10 @@ export function TallyTab({
   onBooks: (books: JobBooks) => void;
   // The books went into the working by themselves
   onAutoFilled: () => void;
+  // Asked from the summary or differences: fill once every company is loaded,
+  // then say whether it was done
+  fillNow?: boolean;
+  onFillNow?: (done: boolean) => void;
 }) {
   const [books, setBooks] = useState<JobBooks>(initial);
   const [files, setFiles] = useState<Record<string, TallyBooksFile | "loading" | { error: string }>>({});
@@ -117,22 +123,31 @@ export function TallyTab({
   const ownIgnored = (result?.ignored ?? []).flatMap((x) => x.list.filter((l) => l.code === own));
   const allMapped = books.sources.length > 0 && books.sources.every((s) => s.mapping);
 
-  const fill = async () => {
-    if (!result) return;
+  // Every company's file is in: before that the figures are only a part
+  const allLoaded = loaded.length === books.sources.length;
+  const failed = books.sources.some((s) => typeof files[s.fileId] === "object" && "error" in (files[s.fileId] as object));
+
+  // true: filled (not when staff say no to a question)
+  const fill = async (): Promise<boolean> => {
+    if (!result) return false;
+    if (!allLoaded) {
+      toast.error(`${books.sources.filter((s) => !loaded.some((l) => l.s.id === s.id)).map((s) => s.company).join(", ")}: the books are not loaded yet. Wait for them, or the figures would be without them`);
+      return false;
+    }
     const typed = Object.values(state.books ?? {}).some((m) => m && Object.keys(m).length) || Object.keys(state.booksYear ?? {}).length > 0;
-    if (whole.length && !confirm(`${whole.map((w) => w.s.company).join(", ")} also has tax ledgers of ${[...new Set(whole.flatMap((w) => w.states))].map(stateName).join(", ")}, and all its vouchers are taken: the books of this GSTIN would have the other states' too. Fill anyway?`)) return;
-    if (result.notPlaced.length && !confirm(`${result.notPlaced.flatMap((n) => n.ledgers).length} GST ledger(s) are not given to a state. Fill anyway?`)) return;
-    if (ownIgnored.length && !confirm(`${ownIgnored.length} tax / sales ledger(s) of ${stateName(own)} are mapped "not for GST": their figures are left out. Fill anyway?`)) return;
-    if (result.stateDoubts.length && !confirm(`The state of ${result.stateDoubts.length} voucher(s) is in doubt: they go with their tax ledger. Fill anyway?`)) return;
-    if (typed && !confirm("Replace the books typed in the Books tab (and their rates) with these figures from Tally?")) return;
-    if (result.localInOne.length && !confirm(`${result.localInOne.map((b) => b.ledger).join(", ")} hold CGST and SGST together but are mapped as one of them: CGST and SGST are wrong. Fill anyway?`)) return;
-    if (result.bothSides.length && !confirm(`${result.bothSides.map((b) => b.ledger).join(", ")} carry both output tax and ITC but are mapped one way only: the output tax and ITC are wrong. Fill anyway?`)) return;
-    if (result.partGst.length && !confirm(`${result.partGst.length} scheme / discount / credit note ledger(s) have GST in some entries only but are mapped one way for all: the taxable value of credit notes is wrong. Fill anyway?`)) return;
-    if (result.unmapped.length && !confirm(`${result.unmapped.length} ledger(s) are not mapped and are left out. Fill anyway?`)) return;
+    if (whole.length && !confirm(`${whole.map((w) => w.s.company).join(", ")} also has tax ledgers of ${[...new Set(whole.flatMap((w) => w.states))].map(stateName).join(", ")}, and all its vouchers are taken: the books of this GSTIN would have the other states' too. Fill anyway?`)) return false;
+    if (result.notPlaced.length && !confirm(`${result.notPlaced.flatMap((n) => n.ledgers).length} GST ledger(s) are not given to a state. Fill anyway?`)) return false;
+    if (ownIgnored.length && !confirm(`${ownIgnored.length} tax / sales ledger(s) of ${stateName(own)} are mapped "not for GST": their figures are left out. Fill anyway?`)) return false;
+    if (result.stateDoubts.length && !confirm(`The state of ${result.stateDoubts.length} voucher(s) is in doubt: they go with their tax ledger. Fill anyway?`)) return false;
+    if (typed && !confirm("Replace the books typed in the Books tab (and their rates) with these figures from Tally?")) return false;
+    if (result.localInOne.length && !confirm(`${result.localInOne.map((b) => b.ledger).join(", ")} hold CGST and SGST together but are mapped as one of them: CGST and SGST are wrong. Fill anyway?`)) return false;
+    if (result.bothSides.length && !confirm(`${result.bothSides.map((b) => b.ledger).join(", ")} carry both output tax and ITC but are mapped one way only: the output tax and ITC are wrong. Fill anyway?`)) return false;
+    if (result.partGst.length && !confirm(`${result.partGst.length} scheme / discount / credit note ledger(s) have GST in some entries only but are mapped one way for all: the taxable value of credit notes is wrong. Fill anyway?`)) return false;
+    if (result.unmapped.length && !confirm(`${result.unmapped.length} ledger(s) are not mapped and are left out. Fill anyway?`)) return false;
     const adds = state.bookAdds ?? [];
     const keepAdds = !adds.length || confirm(`${adds.length} figure(s) were added to the books separately, with reasons (Books tab). Keep them on top of the books from Tally?\n\nOK: keep them · Cancel: take them out`);
-    if (result.suggestions.length && !confirm(`${result.suggestions.length} CGST / SGST / IGST correction(s) are not decided yet: the books go in as entered in Tally for those. Fill anyway?`)) return;
-    if (result.leftOut.held && !confirm(`${result.leftOut.held} journal(s) have output tax or ITC without a sale, purchase, expense or party, and are left out until you decide them ("Entries to check"). Fill anyway, without them?`)) return;
+    if (result.suggestions.length && !confirm(`${result.suggestions.length} CGST / SGST / IGST correction(s) are not decided yet: the books go in as entered in Tally for those. Fill anyway?`)) return false;
+    if (result.leftOut.held && !confirm(`${result.leftOut.held} journal(s) have output tax or ITC without a sale, purchase, expense or party, and are left out until you decide them ("Entries to check"). Fill anyway, without them?`)) return false;
     // A quarter's figures go on its first month (the return period)
     const nextBooks: WorkingState["books"] = {};
     const nextRates: NonNullable<WorkingState["bookRates"]> = {};
@@ -181,20 +196,41 @@ export function TallyTab({
       `The Books tab is filled from Tally${itc6b ? `; 6B capital goods and input services from ${itc6b.bills.cg + itc6b.bills.is} bill(s) found in GSTR-2B${itc6b.notIn2b.count ? ` (${itc6b.notIn2b.count} not in GSTR-2B, left in inputs)` : ""}` : "; 6B split waits for the JSONs to be read"}: save the working`,
       { duration: 10_000 }
     );
+    return true;
   };
 
   // Mapped, nothing to decide and no books in the working yet: put in by
   // itself, once, so the differences and summary have them
-  const waiting = booksWaiting(state, books.sources);
-  const clean = !!result && loaded.length === books.sources.length && !result.bothSides.length && !result.localInOne.length && !result.partGst.length && !result.unmapped.length && !result.suggestions.length && !result.leftOut.held && !stateOpen && !ownIgnored.length;
+  const differs = useMemo(() => !!result && allLoaded && allMapped && state.booksSource?.kind === "tally" && booksDiffer(state, Object.fromEntries(periods.map((p) => [p.key, sumBooks(p.months.map((m) => result.months[m]))]))), [result, allLoaded, allMapped, state, periods]);
+  const waiting = booksWaiting(state, books.sources) ?? (differs ? "changed" : null);
+  const clean = !!result && allLoaded && !result.bothSides.length && !result.localInOne.length && !result.partGst.length && !result.unmapped.length && !result.suggestions.length && !result.leftOut.held && !stateOpen && !ownIgnored.length;
   const autoFill = waiting === "empty" && clean && hasDetail && !reading && !readOnly && !state.final && !(state.bookAdds ?? []).length && state.booksMode !== "yearly";
   const autoFilled = useRef(false);
   useEffect(() => {
     if (!autoFill || autoFilled.current) return;
     autoFilled.current = true;
-    fill().then(onAutoFilled);
+    fill().then((done) => done && onAutoFilled());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoFill]);
+
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!fillNow) {
+      asked.current = false;
+      return;
+    }
+    if (asked.current || reading) return;
+    if (readOnly || !allMapped || failed) {
+      asked.current = true;
+      if (!readOnly) toast.error(failed ? "A company's books couldn't be loaded: read it again, then fill" : "Map every company first, then fill the books");
+      onFillNow?.(false);
+      return;
+    }
+    if (!allLoaded || !result) return;
+    asked.current = true;
+    fill().then((done) => onFillNow?.(done));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fillNow, reading, readOnly, allMapped, allLoaded, failed, result]);
 
   return (
     <div className="space-y-3">
@@ -500,7 +536,7 @@ export function TallyTab({
       {result && (
         <>
           <ReviewPanel result={result} sources={loaded} state={state} onChange={onChange} readOnly={readOnly} userName={userName} />
-          <Summary result={result} periods={periods} sources={loaded} allMapped={allMapped} readOnly={readOnly} onFill={fill} waiting={waiting} filledAt={state.booksSource?.kind === "tally" ? state.booksSource.at : null} state={state} onChange={onChange} />
+          <Summary result={result} periods={periods} sources={loaded} allMapped={allMapped} allLoaded={allLoaded} readOnly={readOnly} onFill={fill} waiting={waiting} filledAt={state.booksSource?.kind === "tally" ? state.booksSource.at : null} state={state} onChange={onChange} />
         </>
       )}
 
@@ -726,6 +762,7 @@ function Summary({
   periods,
   sources,
   allMapped,
+  allLoaded,
   readOnly,
   onFill,
   waiting,
@@ -737,6 +774,7 @@ function Summary({
   periods: WorkPeriod[];
   sources: { s: BooksSource; file: TallyBooksFile }[];
   allMapped: boolean;
+  allLoaded: boolean;
   readOnly: boolean;
   onFill: () => void;
   waiting: "empty" | "changed" | null;
@@ -776,7 +814,7 @@ function Summary({
         </div>
         {!readOnly && (
           <div className="text-right">
-            <Button size="sm" onClick={onFill} disabled={!allMapped} title={allMapped ? undefined : "Map every company first"}>
+            <Button size="sm" onClick={onFill} disabled={!allMapped || !allLoaded} title={!allMapped ? "Map every company first" : !allLoaded ? "Wait: a company's books are not loaded yet" : undefined}>
               Fill the Books tab with these
             </Button>
             {filledAt && <div className="mt-0.5 text-[11px] text-muted-foreground">Last filled {new Date(filledAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</div>}
@@ -786,9 +824,10 @@ function Summary({
       <div className="space-y-1 px-3">
         {waiting && !readOnly && (
           <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
-            {waiting === "empty" ? "These figures are not in the working yet: the differences, summary and GSTR-9C don't have them." : "The books were read or mapped again after they were filled: the differences, summary and GSTR-9C may have the old figures."} Press &quot;Fill the Books tab with these&quot;.
+            {waiting === "empty" ? "These figures are not in the working yet: the differences, summary and GSTR-9C don't have them." : "These are not the figures in the working (a company, a mapping, a decision or the way an entry is taken changed after the books were filled, or they were changed by hand): the differences, summary and GSTR-9C have the old figures."} Press &quot;Fill the Books tab with these&quot;.
           </p>
         )}
+        {!allLoaded && <p className="text-xs font-medium text-amber-700 dark:text-amber-400">Not every company&apos;s books are loaded: these figures are incomplete.</p>}
         {!allMapped && <p className="text-xs font-medium text-amber-700 dark:text-amber-400">Not every company is mapped: these figures are incomplete.</p>}
         {result.unmapped.length > 0 && (
           <details className="text-xs">

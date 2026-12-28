@@ -47,3 +47,27 @@ test("Tally books mapped but not in the working are flagged", () => {
   assert.equal(W.booksWaiting(state({ books: { "2025-04": { exempt: 1 } }, booksSource: { ...tally, at: "2026-12-26T09:10:00.000Z" } }), src), "changed");
   assert.equal(W.booksWaiting(state({ books: { "2025-04": { exempt: 1 } } }), src), null, "typed books are left alone");
 });
+
+test("a company read after the books were filled, one removed, or an entry decided: the books are old", () => {
+  const at = "2026-12-27T09:19:00.000Z";
+  const co = (id, company, pulledAt = "2026-12-27T09:00:00.000Z", mapAt = pulledAt) => ({ id, company, pulledAt, mapping: mapAt ? { at: mapAt } : null });
+  const st = (x = {}) => state({ books: { "2025-04": { exempt: 1 } }, booksSource: { kind: "tally", at, by: "x", companies: ["Gwalior"] }, ...x });
+  const g = co("g", "Gwalior");
+  assert.equal(W.booksWaiting(st(), [g]), null);
+  assert.equal(W.booksWaiting(st(), [g, co("b", "Bhopal")]), "changed");
+  assert.deepEqual(W.booksCompanies(st(), [g, co("b", "Bhopal")]), { missing: ["Bhopal"], removed: [] });
+  assert.equal(W.booksWaiting(st(), [g, { ...co("b", "Bhopal", "2026-12-27T10:00:00.000Z"), mapping: null }]), "changed", "also before it is mapped");
+  assert.deepEqual(W.booksCompanies(st(), [co("b", "Bhopal")]), { missing: ["Bhopal"], removed: ["Gwalior"] });
+  const decided = (id, when) => st({ review: { [`${id}|1`]: { treat: "leave", by: "x", at: when } } });
+  assert.equal(W.booksWaiting(decided("g", "2026-12-27T09:20:00.000Z"), [g]), "changed");
+  assert.equal(W.booksWaiting(decided("g", "2026-12-27T09:18:00.000Z"), [g]), null);
+  assert.equal(W.booksWaiting(decided("gone", "2026-12-27T09:20:00.000Z"), [g]), null, "a company no longer here");
+});
+
+test("the books in the working against the figures now", () => {
+  const h = (cgst) => ({ taxable: 0, igst: 0, cgst, sgst: cgst, cess: 0 });
+  const st = state({ books: { "2025-04": { itc: h(90) } } });
+  assert.equal(W.booksDiffer(st, { "2025-04": { itc: h(90.4) }, "2025-05": undefined }), false);
+  assert.equal(W.booksDiffer(st, { "2025-04": { itc: h(95) } }), true);
+  assert.equal(W.booksDiffer(st, { "2025-04": { itc: h(90) }, "2025-05": { sales: h(9) } }), true);
+});

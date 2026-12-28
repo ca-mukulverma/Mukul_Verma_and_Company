@@ -532,6 +532,13 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    sales ledger's rate, else from rate-wise tax ledgers, else from tax ÷ value.
 4. **Fill the Books tab with these** (asks before replacing typed books):
    the months and their rates; the Books tab says it was filled from Tally.
+   Not possible until every company's file is loaded, or the books would be a
+   part only. The working keeps the figures as filled: when a company is
+   read, mapped, added or removed, or an entry decided, after that
+   (`booksWaiting`), the Differences, Summary and 9C tabs say in red which
+   companies are missing, with **Update the books now** (fills, asks what fill
+   asks, and comes back). The Books from Tally tab also compares the figures
+   themselves (`booksDiffer`), so a change in how the app takes an entry shows.
 5. **Match** invoice by invoice: B2B sales and notes with GSTR-1 as
    corrected (party GSTIN + number); ITC with the year's 2B (supplier GSTIN +
    bill number). Each difference gets a reason, a note, the person it is
