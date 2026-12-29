@@ -812,7 +812,7 @@ function Summary({
           <div className="text-sm font-semibold">The books worked out</div>
           <div className="text-xs text-muted-foreground">
             Every voucher that touches a GST ledger is taken, whatever its type (journals too). {result.vouchers.length} vouchers for GST · left out: {result.leftOut.otherGstin} of other GSTINs / types, {result.leftOut.outsideYear} outside the year,{" "}
-            {result.leftOut.transfers} branch transfers, {result.leftOut.setoffs} GST set-off / tax payment entries, {result.leftOut.notPosted} not posted to the ledgers in Tally (delivery notes, orders), {result.leftOut.noGst} with a scheme / discount without GST, {result.leftOut.held} journals with GST held to confirm, {result.leftOut.rcmTwice} RCM entries booked twice, {result.leftOut.byStaff} left out by staff. Click a period, or the year, for its bills: sales and purchases apart, with a search. A credit note not given in GST: open its period, tick it under Credit / debit notes and keep it out.
+            {result.leftOut.transfers} branch transfers, {result.leftOut.setoffs} GST set-off / tax payment entries, {result.leftOut.notPosted} not posted to the ledgers in Tally (delivery notes, orders), {result.leftOut.noGst} with a scheme / discount without GST, {result.leftOut.held} journals with GST held to confirm, {result.leftOut.rcmTwice} RCM entries booked twice, {result.leftOut.byStaff} left out by staff. Click a period, or the year, for its bills: sales and purchases apart, with a search. A sale or credit note not for GST: open its period, tick it under Sales or Credit / debit notes and keep it out, with its tax (marking its ledger not for GST leaves the tax in).
           </div>
         </div>
         {!readOnly && (

@@ -591,6 +591,12 @@ storage, `gstr9/{job}/detail-docs.json.gz`). From it:
    figure, value or tax: neither taken off sales nor added. They are never told
    from the ledger, as other notes on the same ledger may be in GSTR-1. They are
    then under *Not in the figures*, where they can be taken back.
+   **A sale not for GST** is kept out the same way, under *Sales*, after a
+   confirmation: a journal that increases the output tax (Dr *Credit Note
+   Scheme*, Cr party and output tax) is listed there. Its value and its tax both
+   go. Mapping its ledger *not for GST* instead takes out the value only (the
+   tax is on the tax ledgers), and does so for every entry on that ledger. A
+   voucher with ITC or RCM too can't be ticked there.
    **Vouchers Tally does not post to the ledgers** (delivery and receipt notes,
    rejections, stock journals, orders, memorandum, reversing journals) are left
    out even when they carry a sales ledger and tax, as a delivery note to a

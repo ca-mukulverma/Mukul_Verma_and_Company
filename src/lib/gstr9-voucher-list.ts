@@ -17,6 +17,15 @@ export function sidesOf(v: ClassifiedVoucher): VoucherSide[] {
   return out.length ? out : ["other"];
 }
 
+// Whether a voucher can be ticked on a side: a sale or a note, to keep it out
+// of GST; on the last list, one staff left out, to take it back. Not one that
+// has ITC or RCM too: leaving it out would take those away with the sale
+export function canLeave(v: ClassifiedVoucher, side: VoucherSide): boolean {
+  if (side === "notes") return true;
+  if (side === "sales") return !v.itc && !v.rcm && !v.rcmIn;
+  return side === "other" && v.kind === "left";
+}
+
 export const SIDE_LINES: Record<VoucherSide, BookLine[]> = { sales: ["sales", "exempt"], notes: ["notes", "exempt"], purchases: ["itc", "rcmOut", "rcmIn"], other: [] };
 
 // The vouchers' totals by line, as the period's row adds them up
