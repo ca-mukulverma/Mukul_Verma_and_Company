@@ -172,6 +172,18 @@ export function gstr9cPdf(input: Gstr9cPdfInput): ArrayBuffer {
       y += h;
     }
     y += 3;
+    // What makes up 5A and 5O: for the file, not asked on the portal
+    if (t.no === "5" && input.r9c.income?.length) {
+      pdf.setFont("helvetica", "italic");
+      pdf.setFontSize(8);
+      const text = `Other income in 5A, taken off in 5O (not asked on the portal): ${input.r9c.income.map((x) => `${x.label || "Not named"} Rs. ${indian(x.amount)}`).join("; ")}.`;
+      const lines = pdf.splitTextToSize(latin(text), width) as string[];
+      room(lines.length * 3.3 + 3);
+      pdf.setFont("helvetica", "italic");
+      pdf.setFontSize(8);
+      pdf.text(lines, left, y + 1);
+      y += lines.length * 3.3 + 3;
+    }
     if (!t.reasons) continue;
 
     // The table of reasons that follows

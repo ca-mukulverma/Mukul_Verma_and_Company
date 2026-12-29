@@ -549,6 +549,8 @@ export interface YearReturns {
     reclaimed: Heads;
     ineligible: Heads;
   };
+  // Reverse charge liability (3.1(d)) of each GSTR-3B, for its rate
+  rcmPeriods?: { start: string; h: Heads }[];
   // Periods with ITC reclaimed. workedOut: 4D(1) is nil or not read, the 3B's
   // ITC is more than its 2B by what an earlier 3B reversed
   reclaims?: { start: string; h: Heads; workedOut: boolean }[];
@@ -601,6 +603,7 @@ export function yearReturns(periods: PeriodResult[], docs: DocRead[]): YearRetur
   return {
     rows: sumRows(periods),
     reclaims,
+    rcmPeriods: withPeriod.filter((x) => !isNil(x.read.rcmInward, 0.01)).map((x) => ({ start: x.start, h: x.read.rcmInward })),
     b3: {
       outward: sum((r) => r.outward),
       zeroRated: sum((r) => r.zeroRated),

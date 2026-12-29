@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { notFound, parseBody, requireComplianceAccess } from "@/lib/compliance-api";
 import { BOOK_ADD_GROUPS, COLS } from "@/lib/gstr9-working";
 import { HSN_DESC_MAX } from "@/lib/gstr9-detail";
-import { cleanReason, COLS9C, EXTRA14_MAX, REASON_TABLES, REASONS_MAX } from "@/lib/gstr9c";
+import { cleanReason, COLS9C, EXTRA14_MAX, INCOME_MAX, REASON_TABLES, REASONS_MAX } from "@/lib/gstr9c";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -44,8 +44,11 @@ const reviewPoint = z.object({
 });
 // GSTR-9C as typed; reasons are kept as the portal accepts them
 const r9cReason = z.string().max(5000).transform(cleanReason);
+const values9c = z.record(z.enum(COLS9C), cell.nullable()).transform((v) => Object.fromEntries(Object.entries(v).filter(([, x]) => x != null)));
 const r9c = z.object({
-  rows: z.record(z.string().max(10), z.record(z.enum(COLS9C), cell.nullable()).transform((v) => Object.fromEntries(Object.entries(v).filter(([, x]) => x != null)))).optional(),
+  rows: z.record(z.string().max(10), values9c).optional(),
+  income: z.array(z.object({ label: z.string().max(100).transform(cleanReason), amount: cell })).max(INCOME_MAX).optional(),
+  rcm: z.object({ out: z.record(z.string().max(10), values9c).nullable().optional(), in: values9c.nullable().optional() }).nullable().optional(),
   reasons: z.record(z.enum(REASON_TABLES), z.array(r9cReason).max(REASONS_MAX)).optional(),
   labels: z.record(z.string().max(10), z.string().max(100).transform(cleanReason)).optional(),
   act: z.string().max(100).transform(cleanReason).optional(),
