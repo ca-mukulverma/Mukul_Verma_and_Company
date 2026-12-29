@@ -9,7 +9,7 @@ import { addHeads, type Heads } from "@/lib/gst-read/types";
 import { isCorrected, type BooksSource, type ClassifiedVoucher, type TallyBooksFile } from "@/lib/gstr9-books";
 import { ITC_TYPE, LINE_NAMES } from "@/lib/gstr9-books-excel";
 import { rateLabel } from "@/lib/gstr9-rates";
-import { indexVoucher, lineTotals, sidesOf, voucherSearch, type VoucherSide } from "@/lib/gstr9-voucher-list";
+import { canLeave, indexVoucher, lineTotals, sidesOf, voucherSearch, type VoucherSide } from "@/lib/gstr9-voucher-list";
 import { cn } from "@/lib/utils";
 import { HeadsTd, HeadsTh, money } from "./cells";
 
@@ -41,7 +41,7 @@ function onSide(v: ClassifiedVoucher, side: VoucherSide): { what: string; h: Hea
   return { what: KIND_LABELS[v.kind], h: v.held ?? v.twice ?? null, taxable: false };
 }
 
-// onLeave: credit / debit notes ticked are kept out of GST (true), or taken back
+// onLeave: sales and credit / debit notes ticked are kept out of GST (true), or taken back
 export function VoucherList({ list, sources, onLeave }: { list: ClassifiedVoucher[]; sources: { s: BooksSource; file: TallyBooksFile }[]; onLeave?: (keys: string[], out: boolean) => void }) {
   const [side, setSide] = useState<VoucherSide>("sales");
   const [query, setQuery] = useState("");
@@ -58,8 +58,9 @@ export function VoucherList({ list, sources, onLeave }: { list: ClassifiedVouche
   }, [indexed, search]);
   const rows = found[side].rows;
   const totals = useMemo(() => lineTotals(rows, side), [rows, side]);
-  // Notes can be left out; on the last list, those staff left out taken back
-  const canTick = (v: ClassifiedVoucher) => !!onLeave && (side === "notes" || (side === "other" && v.kind === "left"));
+  // Sales and notes can be left out; on the last list, those staff left out taken back
+  const leaving = side === "sales" || side === "notes";
+  const canTick = (v: ClassifiedVoucher) => !!onLeave && canLeave(v, side);
   const tickable = rows.slice(0, SHOWN).filter(canTick);
   const chosen = list.filter((v) => ticked.has(v.key) && canTick(v) && sidesOf(v).includes(side));
   const allTicked = tickable.length > 0 && tickable.every((v) => ticked.has(v.key));
@@ -75,7 +76,9 @@ export function VoucherList({ list, sources, onLeave }: { list: ClassifiedVouche
     setTicked(new Set());
   };
   const leaveChosen = () => {
-    const out = side === "notes";
+    const out = leaving;
+    // A sale kept out lowers the turnover and the output tax
+    if (side === "sales" && !confirm(`Keep ${chosen.length} ${chosen.length === 1 ? "sale" : "sales"} out of GST: taxable ${money(chosenTotal.taxable)}, tax ${money(taxOf(chosenTotal))}?\n\nOnly for entries that are not in GSTR-1 and need not be.`)) return;
     onLeave?.(chosen.map((v) => v.key), out);
     setTicked(new Set());
     toast.success(`${chosen.length} ${chosen.length === 1 ? "entry" : "entries"} ${out ? "kept out of GST" : "taken back"}: fill the Books tab again`);
@@ -128,17 +131,19 @@ export function VoucherList({ list, sources, onLeave }: { list: ClassifiedVouche
       )}
 
       {side === "notes" && rows.length > 0 && <p className="text-xs text-muted-foreground">Credit notes (taken off sales) are shown plus, debit notes (added to sales) minus.</p>}
-      {onLeave && (side === "notes" ? rows.length > 0 : tickable.length > 0) && (
+      {onLeave && tickable.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Button size="sm" variant="outline" className="h-7 text-xs" disabled={!chosen.length} onClick={leaveChosen}>
-            {side === "notes" ? "Keep out of GST" : "Take back into the books"}
+            {leaving ? "Keep out of GST" : "Take back into the books"}
             {chosen.length ? ` (${chosen.length})` : ""}
           </Button>
           <span className="text-muted-foreground">
-            {side === "notes"
+            {leaving
               ? chosen.length
                 ? `Ticked: taxable ${money(chosenTotal.taxable)}, tax ${money(taxOf(chosenTotal))}`
-                : "Tick the notes not given in GST: they are then neither taken off sales nor added to them, with their tax. They move to “Not in the figures”."
+                : side === "sales"
+                  ? "Tick an entry that is not for GST: its value and its output tax both go out of the figures. It moves to “Not in the figures”."
+                  : "Tick the notes not given in GST: they are then neither taken off sales nor added to them, with their tax. They move to “Not in the figures”."
               : "Entries left out by staff can be ticked and taken back."}
           </span>
         </div>

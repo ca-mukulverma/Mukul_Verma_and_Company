@@ -57,3 +57,26 @@ test("a tax correction decided before stays through leaving out and taking back"
   const back = B.leaveOut(out, ["s|rate"], false, "B", "3");
   assert.deepEqual(back["s|rate"], { sides: { sales: "keep" }, by: "B", at: "3" });
 });
+
+test("a sale kept out of GST: its value and its output tax both go; its ledger mapped not for GST leaves the tax", async () => {
+  const L = await jiti.import(path.join(root, "src/lib/gstr9-voucher-list.ts"));
+  const up = { id: "up", d: "2025-10-11", vt: "Journal", no: "1475", party: "Cust", pos: "Madhya Pradesh", l: [["SCHEME", -11000], ["Cust", 9020], ["CGST", 990], ["SGST", 990]] };
+  const f = { ...file, voucherTypes: [...file.voucherTypes, { name: "Journal", base: "Journal" }], vouchers: [{ ...file.vouchers[0], d: up.d }, up] };
+  const go = (role, review) => B.workOutBooks([{ id: "s", file: f, mapping: { ledgers: { ...ledgers, SCHEME: { role } } }, filter: { kind: "all" } }], { gstin: "23AAFFC2640H1ZX", fy: 2025 }, review);
+  const sales = (r) => [r.months["2025-10"].sales.taxable, r.months["2025-10"].sales.cgst, r.months["2025-10"].sales.sgst];
+  const find = (r) => r.vouchers.find((v) => v.no === "1475");
+  assert.deepEqual(sales(go("sales_if_gst")), [21000, 1890, 1890]);
+  // The ledger taken out: the value goes, the tax stays
+  assert.deepEqual(sales(go("ignore")), [10000, 1890, 1890]);
+  for (const role of ["sales_if_gst", "ignore"]) {
+    const v = find(go(role));
+    assert.deepEqual(L.sidesOf(v), ["sales"]);
+    assert.ok(L.canLeave(v, "sales"));
+    const review = B.leaveOut({}, [v.key], true, "A", "1");
+    const r = go(role, review);
+    assert.deepEqual(sales(r), [10000, 900, 900]);
+    assert.deepEqual(L.sidesOf(find(r)), ["other"]);
+    assert.ok(L.canLeave(find(r), "other"));
+  }
+  assert.ok(!L.canLeave({ ...find(go("ignore")), itc: { taxable: 0, igst: 0, cgst: 1, sgst: 1, cess: 0 } }, "sales"));
+});
