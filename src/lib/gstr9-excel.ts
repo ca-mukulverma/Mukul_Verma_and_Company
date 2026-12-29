@@ -237,6 +237,7 @@ export function gstr9Sheets(input: Gstr9ExcelInput): SheetData[] {
             for (const c of r.cols) row[c] = result?.value[c] ?? 0;
             return row;
           }),
+          ...(t.no === "5" ? (r9c.state.income ?? []).map((x) => ({ table: "5", label: `Other income in 5A, taken off in 5O: ${x.label}`, amount: x.amount, source: "Typed" })) : []),
           ...(t.reasons ? [{ table: t.reasons.no, label: t.reasons.title }, ...reasonsOf(r9c.state, t.reasons.no).map((x, i) => ({ table: t.reasons!.no, code: String(i + 1), label: x }))] : []),
         ]),
       }

@@ -33,6 +33,13 @@ export type ReasonTable = (typeof REASON_TABLES)[number];
 export const REASONS_MAX = 10;
 export const REASON_LENGTH = 1000;
 export const EXTRA14_MAX = 8;
+export const INCOME_MAX = 30;
+
+export interface OtherIncome {
+  label: string;
+  amount: number;
+}
+export const incomeTotal = (r9c: R9cState | null | undefined) => round2((r9c?.income ?? []).reduce((s, x) => s + x.amount, 0));
 
 // What is typed on the GSTR-9C tab (kept in the working's state)
 export interface R9cState {
@@ -46,6 +53,13 @@ export interface R9cState {
   // Table 14 (and 15) is optional for FY 2025-26: filled only when asked
   use14?: boolean;
   extra14?: number;
+  // Other income of the profit & loss account that is not in GSTR-9: in 5A
+  // and taken off again in 5O
+  income?: OtherIncome[];
+  // Reverse charge taken as the books' own where the books have no entries
+  // of it (in their place, never on top). out: by row of table 9 (9B, 9D…);
+  // in: the ITC on it, added to 12A
+  rcm?: { out?: Record<string, Values9c> | null; in?: Values9c | null } | null;
   // Turnover of the whole firm in its audited accounts, all GSTINs together:
   // for the statement of the firm (lib/gstr9-firm.ts)
   audited?: number | null;
@@ -129,7 +143,7 @@ export const tables9c = (r9c: R9cState = {}): Table9c[] => [
     cols: AMT,
     reasons: { no: "6", title: "Reasons for Un-Reconciled difference in Annual Gross Turnover", row: "5R" },
     rows: [
-      row("5A", "A", "Turnover (including exports) as per audited financial statements for the State / UT (for multi-GSTIN units under the same PAN, derived from the audited Annual Financial Statement)", AMT, "auto", { hint: "Books of this GSTIN: sales less credit notes, with exempt, nil and non-GST. Income in the profit & loss account that is not in these books (rent, scrap, sale of assets) must be added" }),
+      row("5A", "A", "Turnover (including exports) as per audited financial statements for the State / UT (for multi-GSTIN units under the same PAN, derived from the audited Annual Financial Statement)", AMT, "auto", { hint: "Books of this GSTIN: sales less credit notes, with exempt, nil and non-GST. The other income entered above is added" }),
       row("5B", "B", "Unbilled revenue at the beginning of Financial Year", AMT, "typed", { sign: "+", hint: OPTIONAL5 }),
       row("5C", "C", "Unadjusted advances at the end of the Financial Year", AMT, "auto", { sign: "+", hint: `Advances taxed without an invoice (GSTR-9 4F, already net of those adjusted). ${OPTIONAL5}` }),
       row("5D", "D", "Deemed Supply under Schedule I", AMT, "typed", { sign: "+", hint: OPTIONAL5 }),
@@ -143,7 +157,7 @@ export const tables9c = (r9c: R9cState = {}): Table9c[] => [
       row("5L", "L", "Turnover for the period under composition scheme", AMT, "typed", { sign: "-", hint: OPTIONAL5 }),
       row("5M", "M", "Adjustments in turnover under section 15 and rules thereunder", AMT, "typed", { sign: "+", hint: `Can be negative. ${OPTIONAL5}` }),
       row("5N", "N", "Adjustments in turnover due to foreign exchange fluctuations", AMT, "typed", { sign: "+", hint: `Can be negative. ${OPTIONAL5}` }),
-      row("5O", "O", "Adjustments in turnover due to reasons not listed above", AMT, "typed", { sign: "+", hint: "Can be negative" }),
+      row("5O", "O", "Adjustments in turnover due to reasons not listed above", AMT, "auto", { sign: "+", hint: "Can be negative. The other income entered above is taken off here" }),
       row("5P", "P", "Annual turnover after adjustments as above (A+B+C+D-E+F-G-H-I+J-K-L+M+N+O)", AMT, "formula"),
       row("5Q", "Q", "Turnover as declared in Annual Return (GSTR-9)", AMT, "linked", { hint: "GSTR-9: 5N + 10 - 11" }),
       row("5R", "R", "Un-Reconciled turnover (Q - P)", AMT, "formula"),
@@ -308,18 +322,49 @@ export interface R9cWorking {
 
 const RATE_ROW: Record<string, string> = { "5": "9A", "6": "9B1", "12": "9C", "18": "9E", "28": "9G", "40": "9H1", "3": "9I", "0.25": "9J", "0.1": "9K" };
 const RCM_ROW: Record<string, string> = { "5": "9B", "12": "9D", "18": "9F", "28": "9H", "40": "9H2" };
+// The reverse charge rows of table 9
+export const RCM_ROWS: { code: string; rate: string }[] = Object.entries(RCM_ROW).map(([rate, code]) => ({ code, rate: `${rate}%` }));
 
 const share = (h: Heads, part: number, taxable: number): Heads => ({ taxable: round2(taxable), igst: round2(h.igst * part), cgst: round2(h.cgst * part), sgst: round2(h.sgst * part), cess: 0 });
 
-// The books' reverse charge by rate: each period at the rate its tax works
-// out to; a mixed period is split between 5% and 18% (the usual two), which
-// is only a working assumption and is said so
-function rcmByRate(input: R9cInput): { rows: Record<string, Heads>; mixed: string[]; odd: string[] } {
+interface RcmRates {
+  rows: Record<string, Heads>;
+  mixed: string[];
+  odd: string[];
+}
+
+// The books' reverse charge by rate, or what was entered in its place
+function booksRcm(input: R9cInput): RcmRates {
+  const typed = input.state.r9c?.rcm?.out;
+  if (typed) {
+    const rows = Object.fromEntries(RCM_ROWS.filter((r) => typed[r.code]).map(({ code }) => [code, toHeads(typed[code])]));
+    return { rows, mixed: [], odd: [] };
+  }
   const state = withBookAdds(input.state);
-  const list =
+  return rcmByRate(
     state.booksMode === "yearly"
       ? [{ key: YEAR_KEY, h: state.booksYear?.rcmOut }]
-      : input.periods.map((p) => ({ key: p.key, h: sumBooks(p.months.map((m) => state.books[m]))?.rcmOut }));
+      : input.periods.map((p) => ({ key: p.key, h: sumBooks(p.months.map((m) => state.books[m]))?.rcmOut })),
+    input.periods
+  );
+}
+
+const toHeads = (v: Values9c): Heads => ({ taxable: v.taxable ?? 0, igst: v.igst ?? 0, cgst: v.cgst ?? 0, sgst: v.sgst ?? 0, cess: v.cess ?? 0 });
+
+// Reverse charge as per GSTR-3B, suggested for table 9 and 12A when the books
+// have no entries of it. unplaced: tax that fits no rate, left to staff
+export function rcmFrom3b(input: R9cInput): RcmRates & { total: Heads; unplaced: Heads | null; itc: Heads } {
+  const { b3, rcmPeriods } = input.year;
+  const list = rcmPeriods?.length ? rcmPeriods.map((p) => ({ key: p.start, h: p.h })) : [{ key: YEAR_KEY, h: b3.rcmInward }];
+  const { rows, mixed, odd } = rcmByRate(list, input.periods);
+  const { "9K1": unplaced, ...placed } = rows;
+  return { rows: placed, mixed, odd, total: b3.rcmInward, unplaced: unplaced ?? null, itc: { ...addHeads(b3.importServices, b3.rcm), taxable: 0 } };
+}
+
+// Reverse charge by rate: each period at the rate its tax works
+// out to; a mixed period is split between 5% and 18% (the usual two), which
+// is only a working assumption and is said so
+function rcmByRate(list: { key: string; h: Heads | undefined }[], periods: WorkPeriod[]): RcmRates {
   const rows: Record<string, Heads> = {};
   const mixed: string[] = [];
   const odd: string[] = [];
@@ -340,10 +385,10 @@ function rcmByRate(input: R9cInput): { rows: Record<string, Heads>; mixed: strin
       const high = share(h, part, at18);
       add("9F", { ...high, cess: h.cess });
       add("9B", { taxable: round2(h.taxable - high.taxable), igst: round2(h.igst - high.igst), cgst: round2(h.cgst - high.cgst), sgst: round2(h.sgst - high.sgst), cess: 0 });
-      mixed.push(keyLabel(key, input.periods));
+      mixed.push(keyLabel(key, periods));
     } else {
       add("9K1", h);
-      odd.push(keyLabel(key, input.periods));
+      odd.push(keyLabel(key, periods));
     }
   }
   return { rows, mixed, odd };
@@ -372,10 +417,13 @@ function autoRows(input: R9cInput): { rows: Record<string, Values9c>; mixed: str
   const g = (code: string) => values.get(code)?.value ?? {};
   const nine = r9Side(values);
   const has = books.months > 0;
+  const income = incomeTotal(state.r9c);
+  const rcmIn = state.r9c?.rcm?.in;
   const zero = booksRates?.zero ? netOf(booksRates.zero).taxable : null;
   const rows: Record<string, Values9c> = {
-    "5A": { amount: has ? round2(books.total.sales.taxable - books.total.notes.taxable + books.total.exempt) : 0 },
+    "5A": { amount: round2((has ? books.total.sales.taxable - books.total.notes.taxable + books.total.exempt : 0) + income) },
     "5C": { amount: g("4F").taxable ?? 0 },
+    "5O": { amount: income ? -income : 0 },
     "7B": { amount: has ? books.total.exempt : 0 },
     "7C": { amount: zero ?? round2((g("5A").taxable ?? 0) + (g("5B").taxable ?? 0)) },
     "7D": { amount: g("5C").taxable ?? 0 },
@@ -388,7 +436,7 @@ function autoRows(input: R9cInput): { rows: Record<string, Values9c>; mixed: str
     const code = RATE_ROW[key] ?? "9K1";
     nineRows[code] = addHeads(nineRows[code] ?? ZERO, netOf(cell));
   }
-  const rcm = rcmByRate(input);
+  const rcm = booksRcm(input);
   for (const [code, h] of Object.entries(rcm.rows)) nineRows[code] = addHeads(nineRows[code] ?? ZERO, h);
   for (const [code, h] of Object.entries(nineRows)) rows[code] = headsOf(h);
   const op = g("4G1");
@@ -398,7 +446,7 @@ function autoRows(input: R9cInput): { rows: Record<string, Values9c>; mixed: str
   rows["9Q"] = Object.fromEntries(HEADS.map((k) => [k, round2((g(PAYABLE[k][0]).payable ?? 0) + (g(PAYABLE[k][1]).payable ?? 0) + year.paid[k].interest + year.paid[k].fee)]));
   // Table 12. Books taken from the returns have only the ITC claimed in the
   // year, unless next year's was added to them on the Next year tab
-  rows["12A"] = { amount: has ? round2(totalTax(books.total.itc) + totalTax(books.total.rcmIn)) : 0 };
+  rows["12A"] = { amount: has ? round2(totalTax(books.total.itc) + totalTax(rcmIn ? toHeads(rcmIn) : books.total.rcmIn)) : 0 };
   rows["12C"] = { amount: has && (state.booksSource?.kind !== "returns" || state.booksAdjust?.next) ? nine.nextItc : 0 };
   return { rows, mixed: rcm.mixed, odd: rcm.odd };
 }
@@ -518,7 +566,9 @@ export function suggestReasons(no: ReasonTable, input: R9cInput, working: R9cWor
     if (!small(d)) {
       if (Math.abs(v("12B")) >= 1) out.push(`ITC of earlier financial years claimed in the current year ${rs(v("12B"))} is shown in 12B but is reported in table 6A1 of GSTR-9 and is not part of table 7J`);
       else if (Math.abs(nine.prevItc) >= 1 && Math.abs(d + nine.prevItc) <= 10) out.push(`ITC of earlier financial years ${rs(nine.prevItc)} claimed in the current year is in the books but is reported in table 6A1 of GSTR-9 and is not part of table 7J`);
-      out.push(notes.iDiff, notes.i6bDiff, notes.rDiff, notes.riDiff);
+      out.push(notes.iDiff, notes.i6bDiff);
+      // With the ITC on reverse charge entered here, the books' own gap is gone
+      if (!state.r9c?.rcm?.in) out.push(notes.rDiff, notes.riDiff);
     }
   } else {
     out.push(small(v("14T", "eligible")));
@@ -536,6 +586,7 @@ export function r9cPrint(working: R9cWorking, r9c: R9cState | null | undefined):
     REASON_TABLES.map((no) => reasonsOf(r9c, no)),
     Object.entries(r9c?.labels ?? {}).sort(([a], [b]) => a.localeCompare(b)),
     r9c?.act ?? "",
+    ...(r9c?.income?.length ? [r9c.income.map((x) => [x.label, x.amount])] : []),
   ]);
   // Two FNV-1a runs: enough to notice a change, not a secret
   let a = 0x811c9dc5;
@@ -594,6 +645,22 @@ export function r9cChecks(input: R9cInput, working: R9cWorking): Check[] {
   }
 
   // To look at
+  const income = r9c.income ?? [];
+  if (income.some((x) => Math.abs(x.amount) >= 0.01 && !x.label.trim())) warn("Other income above table 5: write what each amount is");
+  if (incomeTotal(r9c)) {
+    if (typed("5A", "amount")) warn(`5A is typed over: see that it has the other income of ${rs(incomeTotal(r9c))} in it, as 5O takes it off`);
+    if (typed("5O", "amount")) warn(`5O is typed over: see that it takes off the other income of ${rs(incomeTotal(r9c))}`);
+  }
+  if (r9c.rcm?.in && typed("12A", "amount")) warn("12A is typed over: the ITC on reverse charge ticked above it is not added to it. Clear 12A to add it");
+  if (books.months) {
+    const ret = rcmFrom3b(input);
+    if (!r9c.rcm?.out && Math.abs(totalTax(ret.total)) >= 1 && Math.abs(totalTax(books.total.rcmOut)) < 1 && !RCM_ROWS.some((r) => TV.some((k) => typed(r.code, k)))) {
+      warn(`GSTR-3B has reverse charge tax of ${rs(totalTax(ret.total))} and the books have none: enter it by rate above table 9`);
+    }
+    if (!r9c.rcm?.in && Math.abs(totalTax(ret.itc)) >= 1 && Math.abs(totalTax(books.total.rcmIn)) < 1 && !typed("12A", "amount")) {
+      warn(`GSTR-3B has ITC on reverse charge of ${rs(totalTax(ret.itc))} and the books show none apart: tick it above table 12, unless the books' ITC has it already`);
+    }
+  }
   if (working.rcmMixed.length && !["9B", "9F"].some((c) => TV.some((k) => typed(c, k)))) {
     warn(`Reverse charge (${working.rcmMixed.join(", ")}) is of more than one rate: it is split between 5% and 18% so that the tax agrees. Check 9B and 9F with the vouchers`);
   }

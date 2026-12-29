@@ -546,6 +546,8 @@ function JobPage() {
               rows: tables9c(state.r9c ?? {}).flatMap((t) => t.rows.map((r) => ({ code: r.code, label: r.label, value: working9c.values.get(r.code)?.value ?? {}, changedByStaff: working9c.values.get(r.code)?.changed ?? [] }))),
               reasons: Object.fromEntries(REASON_TABLES.map((no) => [no, reasonsOf(state.r9c, no)])),
               checks: checks9c,
+              otherIncomeIn5ATakenOffIn5O: state.r9c?.income ?? [],
+              reverseChargeEnteredHereInPlaceOfBooks: state.r9c?.rcm ?? null,
             }
           : null,
     });

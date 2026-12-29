@@ -175,3 +175,56 @@ test("PDF and Excel have every table", async () => {
   assert.equal(rows.find((r) => r.table === "9" && r.code === "R").cgst, 1175);
   assert.equal(rows.find((r) => r.table === "10" && r.code === "1").label, "Paid extra");
 });
+
+test("other income goes into 5A and off in 5O", () => {
+  const a = work(base({ r9c: { income: [{ label: "FD interest", amount: 7000 }, { label: "", amount: 500.5 }] } }));
+  assert.deepEqual(["5A", "5O", "5P", "5R", "7E"].map((c) => a.v(c)), [162500.5, -7500.5, 155000, 0, 140000]);
+  assert.ok(a.checks.some((c) => /write what each amount is/.test(c.text)));
+  const typed = work(base({ r9c: { income: [{ label: "FD interest", amount: 7000 }], rows: { "5O": { amount: -10 } } } }));
+  assert.ok(typed.checks.some((c) => /5O is typed over/.test(c.text)));
+  // A final mark is undone when only the description changes
+  const say = (label) => C.r9cPrint(a.working, { income: [{ label, amount: 7000 }] });
+  assert.notEqual(say("FD interest"), say("Rent"));
+  assert.equal(C.r9cPrint(a.working, {}), C.r9cPrint(a.working, { income: [] }));
+});
+
+test("RCM not in the books: suggested from GSTR-3B, taken as the books'", () => {
+  const y = year();
+  y.rcmPeriods = [
+    { start: "2025-04", h: h(10000, 250) },
+    { start: "2025-05", h: h(4000, 360) },
+    { start: "2025-06", h: h(6000, 390) },
+  ];
+  y.b3.importServices = h(0, 0, 100);
+  const st = base();
+  for (const m of Object.values(st.books)) (delete m.rcmOut, delete m.rcmIn);
+  const none = work(st, y);
+  assert.equal(none.v("9B", "taxable"), 0);
+  assert.ok(none.checks.some((c) => /enter it by rate above table 9/.test(c.text)));
+  assert.ok(none.checks.some((c) => /tick it above table 12/.test(c.text)));
+  const s = C.rcmFrom3b(none.input);
+  // June's 13% is no rate: split between 5% and 18%, nothing lost
+  assert.deepEqual([s.rows["9B"].taxable + s.rows["9F"].taxable, s.rows["9B"].cgst + s.rows["9F"].cgst], [20000, 1000]);
+  assert.equal(s.mixed.length, 1);
+  assert.equal(s.itc.igst + s.itc.cgst + s.itc.sgst, 2100);
+  const used = work({ ...st, r9c: { rcm: { out: s.rows, in: s.itc } } }, y);
+  assert.equal(used.v("9B", "taxable") + used.v("9F", "taxable"), 20000);
+  assert.equal(used.v("9P", "cgst"), none.v("9P", "cgst") + 1000);
+  assert.equal(used.v("12A"), none.v("12A") + 2100);
+  assert.ok(!used.checks.some((c) => /above table (9|12)/.test(c.text)));
+  // In place of the books' own RCM, never on top of it
+  const both = work(base({ r9c: { rcm: { out: { "9F": h(1000, 90) }, in: { cgst: 90, sgst: 90 } } } }));
+  assert.deepEqual([both.v("9B", "taxable"), both.v("9F", "taxable"), both.v("12A")], [0, 1000, 10180]);
+  // Tax above every rate can't be placed: said apart
+  y.rcmPeriods = [{ start: "2025-04", h: h(100, 1000) }];
+  assert.equal(C.rcmFrom3b(none.input).unplaced.taxable, 100);
+});
+
+test("other income is listed in the PDF and the Excel", () => {
+  const st = base({ r9c: { income: [{ label: "FD interest", amount: 7000 }] } });
+  const a = work(st);
+  const pdf = Buffer.from(P.gstr9cPdf({ gstin: "23AAAAA0000A1Z5", fy: 2025, legalName: "Test", tradeName: null, values: a.working.values, r9c: st.r9c, final: false })).toString("latin1");
+  assert.ok(pdf.includes("FD interest Rs. 7,000.00"));
+  const sheets = X.gstr9Sheets({ name: "Test", gstin: "23AAAAA0000A1Z5", fy: 2025, periods: [], state: st, values: a.input.values, comparisons: [], checks: [], r9c: { values: a.working.values, state: st.r9c } });
+  assert.equal(sheets.find((s) => s.name === "GSTR-9C").rows.find((r) => /FD interest/.test(r.label)).amount, 7000);
+});

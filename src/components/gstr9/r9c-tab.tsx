@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { AmountInput, money, toneClass, toneTitle } from "./cells";
 import { ChecksList } from "./tables-tab";
 import { FirmBox } from "./firm-9c";
+import { IncomeBox, RcmItcBox, RcmOutBox } from "./r9c-extra";
 
 // GSTR-9C (docs/GSTR9.md §9): the books reconciled with this GSTR-9, in the
 // portal's tables. Figures fill themselves; staff write the reasons, mark it
@@ -188,6 +189,9 @@ export function R9cTab({
       {tables9c(r9c).map((t) => (
         <div key={t.no} className="space-y-3">
           {t.part && <h3 className="pt-2 text-sm font-bold">{t.part}</h3>}
+          {t.no === "5" && <IncomeBox r9c={r9c} locked={locked} set={set} />}
+          {t.no === "9" && <RcmOutBox input={input} working={working} r9c={r9c} locked={locked} set={set} />}
+          {t.no === "12" && <RcmItcBox input={input} working={working} r9c={r9c} locked={locked} set={set} />}
           <TableBox t={t} working={working} r9c={r9c} locked={locked} setCell={setCell} resetRow={resetRow} setLabel={setLabel} />
           {t.reasons && (
             <Reasons
