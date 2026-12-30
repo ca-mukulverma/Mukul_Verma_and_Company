@@ -843,12 +843,23 @@ firm's turnover and a button to prepare it optionally.
 | III (9) Tax by rate | A–K1: books by rate (other rates in Others%); RC rows: books' RCM output (or what is entered above the table), each period at the rate its tax gives; K-2: 4G1; L, M: GSTR-3B 6.1; Q: GSTR-9 table 9 payable + table 14 + interest and late fee; **R = Q – P** | N, O |
 | III (11) Payable, not paid | | All (a decision) |
 | IV (12) Net ITC | A: books' ITC net of reversals + RCM input (or what is ticked above the table); C: GSTR-9 table 13 (not when the books are taken from the returns, unless next year's ITC was added); E: 7J; F = E – D | B |
-| IV (14) ITC by expense | S: 7J; T = S – R. **Optional** for FY 2025-26: shown only when ticked | A–Q, up to 8 more rows |
+| IV (14) ITC by expense | S: 7J; T = S – R. A–Q: from the books by a click (below). Closed until clicked; wanted for every client, though optional for FY 2025-26 | Changes to A–Q, up to 8 more rows |
 | IV (16) ITC to give back | | All (a decision) |
 | V | Tables 11 and 16 | L–N; interest / penalty of 16 by head |
 
 - A filled figure can be changed (amber; clear it to go back). Figures from
   GSTR-9 and totals can't be: they are changed in GSTR-9.
+- **Table 14 from the books** (`src/lib/gstr9c-expenses.ts`): it is closed
+  below table 12; a click opens it filled with the books' ITC, and *Take ITC
+  from the books again* does it over. Not filled is an error in the checks. Books
+  from Tally: each voucher's ITC goes to its expense ledgers (by value where
+  there are several), and each ledger to a row by its group, mapping and name;
+  no match is N. Capital goods are O. ITC on blocked 17(5) ledgers is in the
+  total ITC, not in the eligible. ITC of 12A in no Tally voucher (additions,
+  RCM ticked) is in P, so the total ITC is always 12A. Books typed or taken from
+  the returns have no ledgers: GSTR-9's capital goods, imports and services,
+  the rest in A; the value is typed. The figures are kept as typed: the checks
+  say so when 12A changes later.
 - **RCM of more than one rate** in a period is split between 5% and 18% so
   that the tax agrees; the checks ask staff to verify it.
 - **Other income** (above table 5): income of the profit & loss account that
@@ -1164,8 +1175,7 @@ Built: stages 1, 2, 5 and 6, and most of 3 and 4.
 - Stage 7: the GSTR-9C tab, reasons, own final mark, PDF, Excel sheet, the
   firm's turnover over all GSTINs, 9C in Claude's review. No migration (kept
   in the working as `r9c`). Tests: `tests/gstr9/r9c.test.mjs`.
-- *Later*: the 9C upload JSON (§13.2); table 14 filled from Tally's expense
-  ledgers.
+- *Later*: the 9C upload JSON (§13.2).
 
 ## 17. Risks and open questions
 

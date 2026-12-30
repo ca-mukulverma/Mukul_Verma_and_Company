@@ -50,7 +50,8 @@ export interface R9cState {
   labels?: Record<string, string>;
   // "Name of the Act, if liable to audit under any Act"
   act?: string;
-  // Table 14 (and 15) is optional for FY 2025-26: filled only when asked
+  // Table 14 (and 15) is optional for FY 2025-26, but the firm fills it for
+  // every client: closed until clicked, which fills it from the books
   use14?: boolean;
   extra14?: number;
   // Other income of the profit & loss account that is not in GSTR-9: in 5A
@@ -119,6 +120,7 @@ const EXPENSES: [string, string][] = [
   ["N", "Other miscellaneous expenses"],
   ["O", "Capital goods"],
 ];
+export const EXPENSE_LABELS: Record<string, string> = Object.fromEntries([...EXPENSES.map(([m, l]) => [`14${m}`, l]), ["14P", "Any other expense 1"]]);
 const extraCodes = (n: number) => Array.from({ length: Math.min(Math.max(n, 0), EXTRA14_MAX) }, (_, i) => `14Q${i + 1}`);
 
 // The rates of tables 11 and Part V (no reverse charge rows there)
@@ -134,6 +136,9 @@ const SHORT_RATES: [string, string][] = [
   ["G", "0.10%"],
   ["G1", "Others%"],
 ];
+
+// Whether anything is entered in table 14
+export const has14 = (r9c: R9cState | null | undefined): boolean => Object.keys(r9c?.rows ?? {}).some((code) => code.startsWith("14"));
 
 export const tables9c = (r9c: R9cState = {}): Table9c[] => [
   {
@@ -245,6 +250,7 @@ export const tables9c = (r9c: R9cState = {}): Table9c[] => [
         {
           no: "14",
           title: "Reconciliation of ITC declared in Annual Return (GSTR-9) with ITC availed on expenses as per audited Annual Financial Statement or books of account",
+          note: "The books' ITC by expense, taken from the books: change what is needed. Value is that of the entries that have ITC.",
           cols: EXP,
           reasons: { no: "15" as const, title: "Reasons for un-reconciled difference in ITC", row: "14T" },
           rows: [
@@ -571,7 +577,14 @@ export function suggestReasons(no: ReasonTable, input: R9cInput, working: R9cWor
       if (!state.r9c?.rcm?.in) out.push(notes.rDiff, notes.riDiff);
     }
   } else {
-    out.push(small(v("14T", "eligible")));
+    const d = v("14T", "eligible");
+    out.push(small(d));
+    if (!small(d)) {
+      if (Math.abs(v("12C")) >= 1) out.push(`ITC booked in FY ${fyLabel(fy)} and claimed in the returns of FY ${next} ${rs(v("12C"))} is in the ITC on expenses in table 14 but is not part of table 7J`);
+      if (Math.abs(v("12B")) >= 1) out.push(`ITC of earlier financial years claimed in the current year ${rs(v("12B"))} is reported in table 6A1 of GSTR-9 and is not part of table 7J`);
+      // The gap of table 12 is in table 14 too
+      if (Math.abs(v("12F")) >= 1) out.push(...reasonsOf(state.r9c, "13"), notes.iDiff, notes.i6bDiff);
+    }
   }
   return [...new Set(out.filter((x): x is string => !!x).map(cleanReason).filter(Boolean))].slice(0, REASONS_MAX);
 }
@@ -639,10 +652,20 @@ export function r9cChecks(input: R9cInput, working: R9cWorking): Check[] {
       }
       if (r.specify && r.cols.some((c) => Math.abs(v(r.code, c)) >= 0.01) && !r9c.labels?.[r.code]?.trim()) warn(`${t.no === "V" ? "Part V" : `Table ${t.no}`} ${r.mark}: write what it is`);
     }
+    if (t.no === "14" && !has14(r9c)) continue;
+    if (t.no === "14") {
+      const rows = t.rows.filter((r) => r.kind === "typed");
+      const gap = round2(rows.reduce((s, r) => s + v(r.code, "itc"), 0) - v("12A"));
+      if (Math.abs(gap) >= 1) warn(`Total ITC in table 14 is ${rs(Math.abs(gap))} ${gap > 0 ? "more" : "less"} than the books' ITC in 12A: take it from the books again, or correct it`);
+      const bare = rows.filter((r) => Math.abs(v(r.code, "itc")) >= 1 && Math.abs(v(r.code, "value")) < 0.01);
+      if (bare.length) warn(`Table 14 ${bare.map((r) => r.mark).join(", ")}: ITC without the value of the expense`);
+    }
     if (t.reasons && openDifference(working.values, t.reasons.row) && !reasonsOf(r9c, t.reasons.no).length) {
       error(`Table ${t.reasons.no}: no reason given for the difference in ${t.reasons.row}`);
     }
   }
+
+  if ((!r9c.use14 || !has14(r9c)) && (Math.abs(v("12A")) >= 1 || Math.abs(v("12E")) >= 1)) error("Table 14 (ITC by expense) is not filled: click it below table 12 to take the ITC from the books");
 
   // To look at
   const income = r9c.income ?? [];

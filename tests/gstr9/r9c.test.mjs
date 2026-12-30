@@ -119,8 +119,10 @@ test("Part V follows tables 11 and 16", () => {
   assert.ok(a.checks.some((c) => /16E has no tax head/.test(c.text)));
 });
 
-test("table 14 only when asked for", () => {
+test("table 14 closed until clicked, and asked for till it is filled", () => {
   assert.ok(!C.tables9c({}).some((t) => t.no === "14"));
+  assert.ok(errors(work(base({ r9c: { use14: true } }))).some((t) => /^Table 14 .*not filled/.test(t)));
+  assert.ok(errors(work(base())).some((t) => /^Table 14 .*not filled/.test(t)));
   const a = work(base({ r9c: { use14: true, extra14: 1, rows: { "14A": { eligible: 11000 }, "14Q1": { eligible: 500 } } } }));
   assert.equal(a.v("14R", "eligible"), 11500);
   assert.equal(a.v("14T", "eligible"), 500);
@@ -145,7 +147,7 @@ test("checks: no books, tax without value, differences without a reason", () => 
   assert.ok(errors(a).some((t) => /^Table 10: no reason/.test(t)));
   assert.ok(errors(a).some((t) => /^Table 13: no reason/.test(t)));
   assert.ok(!errors(a).some((t) => /^Table 6:/.test(t)));
-  const b = work(base({ r9c: { reasons: { 10: ["Paid extra"], 13: ["Timing"] } } }));
+  const b = work(base({ r9c: { use14: true, rows: { "14A": { value: 60000, itc: 11650, eligible: 12000 } }, reasons: { 10: ["Paid extra"], 13: ["Timing"] } } }));
   assert.deepEqual(errors(b), []);
 });
 
