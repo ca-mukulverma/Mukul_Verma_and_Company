@@ -212,7 +212,7 @@ export const tables9c = (r9c: R9cState = {}): Table9c[] => [
       row("9N", "N", "Penalty", TAX, "typed"),
       row("9O", "O", "Others", TAX, "typed", { specify: true }),
       row("9P", "P", "Total amount to be paid as per tables above (A to O)", TAX, "formula"),
-      row("9Q", "Q", "Total amount payable as declared in Annual Return (GSTR-9)", TAX, "auto", { hint: "GSTR-9 table 9 tax payable, with table 14 (tax on 10 and 11), interest and late fee" }),
+      row("9Q", "Q", "Total amount payable as declared in Annual Return (GSTR-9)", TAX, "auto", { hint: "GSTR-9 table 9 tax payable (4N), with table 14 (tax on 10 and 11), interest and late fee" }),
       row("9R", "R", "Un-reconciled payment of amount (Q-P)", TAX, "formula"),
     ],
   },

@@ -35,6 +35,8 @@ const FINE: Record<string, 1 | -1> = {
   riDiff: -1,
   ri9Diff: -1,
   riGap: 1,
+  // Table 9: payable less paid
+  pDiff: -1,
   // Rate-wise tab: books – GSTR-1, tax at the rate – tax charged
   rate_books: -1,
   rate_tax: -1,
