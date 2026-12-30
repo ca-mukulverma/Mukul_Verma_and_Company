@@ -164,27 +164,24 @@ test("table 9: payable from 4N, paid from GSTR-3B 6.1, and what is left without 
   assert.deepEqual(get("9-INT"), { payable: 1200, cash: 1200 });
   assert.deepEqual(get("9-FEE"), { payable: 600, cash: 600 });
   assert.equal(get("9-CGST").payable, get("4N").central);
-  // Paid 1,25,280 against 1,24,200: said in the checks, the row and the summary
-  assert.ok(W.gstr9Checks(values, year, null).some((c) => /Table 9 CGST: ₹1,080\.00 paid in excess/.test(c.text)));
-  assert.match(W.table9Notes(values, year, null)["9-CGST"], /₹1,080\.00 paid in excess/);
-  const books = W.booksYear(W.emptyState(), []);
-  const lineOf = (sections, key) => sections.flatMap((x) => x.lines).find((l) => l.key === key);
-  assert.equal(lineOf(W.baseWorking(values, year, books, W.emptyState()), "pDiff").h.cgst, -1080);
   // Reverse charge is in it, though not in 5N
   assert.equal(round(get("4N").central - get("5N").central), get("4G").central);
   // Marked final before payable was 4N's: kept, until opened again
   const old = W.gstr9Values(year, W.year2b(periods, withPaid), { ...W.emptyState(), final: { at: "", by: "" } });
   assert.equal(old.get("9-CGST").value.payable, 125280);
   assert.equal(W.gstr9Values(year, W.year2b(periods, withPaid), { ...W.emptyState(), final: { at: "", by: "", table9: "4N" } }).get("9-CGST").value.payable, 124200);
-  // Tax on an earlier year's bill paid this year is not an excess
-  const with80 = W.table9Gaps(values, { out: { taxable: 6000, igst: 0, cgst: 1080, sgst: 1080, cess: 0 }, rest: null });
-  assert.equal(with80["9-CGST"].gap, 0);
+  // No difference from the tax paid is pointed out
+  assert.ok(!W.gstr9Checks(values, year, null).some((c) => /6\.1|Table 9/.test(c.text)));
+  // Other figures typed, and back to 4N: what else was typed stays
+  const typed = { ...W.emptyState(), overrides: { "9-CGST": { payable: 5, cash: 7 }, "9-SGST": { payable: 5 }, "4D": { taxable: 1 } } };
+  assert.ok(W.otherPayable9(typed));
+  assert.equal(W.gstr9Values(year, W.year2b(periods, withPaid), typed).get("9-CGST").value.payable, 5);
+  assert.deepEqual(W.payable9From4n(typed).overrides, { "9-CGST": { cash: 7 }, "4D": { taxable: 1 } });
+  assert.ok(!W.otherPayable9(W.payable9From4n(typed)));
   // One 3B without 6.1: its 3.1 counts as payable, the period is listed
   const one = withPaid.map((d) => (d.read.form === "GSTR3B" && d.read.month === "2025-04" ? { ...d, read: { ...d.read, payment: undefined } } : d));
   const y1 = W.yearReturns(W.buildPartyPeriods(one, "2025-04", "2026-03"), one);
   assert.deepEqual(y1.missingPaid, ["2025-04"]);
-  // What was paid isn't known: no difference is shown
-  assert.deepEqual(W.table9Notes(values, y1, null), {});
   assert.equal(y1.paid.cgst.payable, round(125280 - 10440 + 10350));
 });
 

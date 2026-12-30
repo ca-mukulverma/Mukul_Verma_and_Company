@@ -1,9 +1,11 @@
 "use client";
 
+import { useState } from "react";
 import { AlertTriangle, CheckCircle2, RotateCcw, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
-import { COL_LABELS, GSTR9_TABLES, type Check, type Col, type RowResult, type Values, type WorkingState } from "@/lib/gstr9-working";
+import { COL_LABELS, GSTR9_TABLES, otherPayable9, PAYABLE_9, payable9From4n, type Check, type Col, type RowResult, type Values, type WorkingState } from "@/lib/gstr9-working";
 import { AmountInput, money } from "./cells";
 import { PortalLine } from "./portal-pdfs";
 
@@ -46,6 +48,17 @@ export function TablesTab({
   checks: Check[];
   readOnly: boolean;
 }) {
+  // Table 9: payable is 4N's, its boxes open only when ticked
+  const [ticked, setTicked] = useState(false);
+  const typed9 = otherPayable9(state);
+  const other9 = ticked || typed9;
+  const tick9 = (on: boolean) => {
+    if (!on && typed9) {
+      if (!confirm("Go back to the tax of 4N? The tax payable typed in table 9 is removed.")) return;
+      onChange(payable9From4n(state));
+    }
+    setTicked(on);
+  };
   const setCell = (code: string, col: Col, n: number | null) => {
     const row: Values = { ...(state.overrides[code] ?? {}) };
     if (n == null) delete row[col];
@@ -99,6 +112,12 @@ export function TablesTab({
           <div key={t.no} className="overflow-x-auto rounded-md border">
             <div className="border-b bg-muted/50 px-3 py-2 text-sm font-semibold">
               {t.no}. {t.title}
+              {t.no === "9" && (
+                <label className="mt-1 flex w-fit items-center gap-2 text-xs font-normal">
+                  <Checkbox checked={other9} disabled={readOnly} onCheckedChange={(on) => tick9(!!on)} />
+                  Use other figures for tax payable (unticked: tax of 4N)
+                </label>
+              )}
             </div>
             <table className="w-full text-xs">
               <thead>
@@ -134,7 +153,8 @@ export function TablesTab({
                       {cols.map((c) => {
                         if (!r.cols.includes(c)) return <td key={c} />;
                         const v = result?.value[c] ?? 0;
-                        if (formula || readOnly)
+                        const from4n = c === "payable" && !other9 && PAYABLE_9.includes(r.code);
+                        if (formula || readOnly || from4n)
                           return (
                             <td key={c} className="px-2 py-1 text-right tabular-nums">
                               {money(v)}
