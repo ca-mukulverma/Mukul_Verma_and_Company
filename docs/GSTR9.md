@@ -731,7 +731,7 @@ it are kept, and the cell is marked). Later a **Portal auto-filled** and a
 | 6 | A (3B total), **A1** previous year's ITC, **A2** net; B inward (inputs / capital goods / input services), C RCM unregistered, D RCM registered, E imports of goods, F imports of services, G ISD, H reclaimed; I, J; K–M transition / ITC-01/02; N, O | GSTR-3B 4A; A1 from the previous year's bills ticked as claimed (else last year's GSTR-9 table 13); B inputs is 3B 4A(5) **less A1** (net of the previous year's ITC taken this year, so J stays nil), **less H**, less capital goods and input services. **H reclaimed**: ITC reversed in an earlier 3B (4B(2)) and taken back, as per 3B **4D(1)**; it is part of 4A(5), so it comes out of B, and the reversal stays in table 7. Where 4D(1) is nil (or not read yet) and a month's 4A is more than its 2B by exactly what an earlier month reversed, it is worked out and the checks say so. The Differences tab and the GSTR 9 summary show it on its own lines, and compare the reversal with the books net of it. 3Bs read before 4D(1) was are read again when the GSTR-9 is opened. **Capital goods and input services** come from the books (Tally): the ITC booked on capital-goods and input-services ledgers, **only bills found in the GSTR-2B of April to March of the year** (by GSTIN and bill number; not RCM, ISD or imports), filled when the books are filled. The **total of 6B is always the 3B's**; the books only split it. Guards: (1) capital goods + input services more than the 3B ITC less A1 are scaled down head by head to fit, inputs nil, with a check; (2) a bill of the year's 2B ticked *claimed in next year's 3B* (Books from Tally tab, bill-wise) leaves 6B and goes to **8C / 13** as one figure, no split. Bills booked but only in the 2B of **April – October next year** take the normal Next year route (ticked there, or from the same bill-wise list: 8C / 13), with a check while not ticked; bills in no 2B stay in inputs and are listed. Inputs is the balance |
 | 7 | A rule 37, A1 37A, A2 38, B 39, C 42, D 43, E 17(5), F / G TRAN, H1 others; I, J | GSTR-3B 4B total **less the previous year's ITC reversed this year** (last year's GSTR-9 table 12); the split by rule is **typed** (checked against the 3B total) |
 | 8 | A ITC as per GSTR-2B, B (= 6B), C ITC of the year taken next year (the Next year tab's ticks, plus capital goods / input services bills of the year's 2B ticked as claimed next year), D, E not availed, F ineligible, G IGST on imports, H, **H1** import ITC taken next year, I, J, K | A from the portal's **Table 8A file** (GSTR-9 → Table 8A → download; the ZIP or its Excel, uploaded under Files for the year and read on the GSTR-9 tab): the sum of its *Actual ITC amount considered for 8A* columns over B2B, B2BA, CDNR (credit notes taken off), CDNRA, ECO and ECOA, with the parts and the documents shown not available. Not read yet: the system-computed PDF's 8A, else worked out from the 2B JSONs read invoice by invoice: bills **dated in the year** in the 2Bs of **April of the year to October next year**, ITC available, table 3(I) only (B2B invoices and debit notes less credit notes, amendments taken; not RCM, ISD or imports). Before the JSONs are read: the system-computed PDF's 8A, else the year's 2B totals. A 2B month of that range not read is listed in the checks; C from *LOB: ITC taken in next year*; E / F typed (should explain D) |
-| 9 | Integrated, Central, State, Cess, Interest, Late fee, Penalty, Other: payable, paid in cash, paid through ITC | GSTR-3B 6.1 read from each 3B PDF as the portal prints it now (ten cells a head: payable, negative-liability adjustment, **net payable**, ITC used by credit, cash, interest, late fee; names and long amounts wrap to the next line) or the older eight-cell layout: net payable, paid in cash, paid through ITC by the credit used (central, state / UT, integrated, cess); interest and late fee paid in cash; (B) reverse charge added. An all-nil 6.1 on a 3B with tax on it is not trusted (read again). 3Bs saved before 6.1 was read are read again from their PDFs when the GSTR-9 is opened (or with *Read everything again*). A 3B whose 6.1 can't be read counts its 3.1 as payable and is listed in the checks. Payable **net of the negative-liability ledger** (rule from FY 2024-25) |
+| 9 | Integrated, Central, State, Cess, Interest, Late fee, Penalty, Other: payable, paid in cash, paid through ITC | **Payable: the tax of 4N**, head by head (4N and not 5N, which leaves out reverse charge and 9(5)); payable less paid is shown under each row, in the checks and in the GSTR 9 summary, with the tax on earlier years' items that this year's GSTR-3B paid. A GSTR-9 marked final before this keeps GSTR-3B's payable until it is opened again (`final.table9`). **Paid**: GSTR-3B 6.1 read from each 3B PDF as the portal prints it now (ten cells a head: payable, negative-liability adjustment, **net payable**, ITC used by credit, cash, interest, late fee; names and long amounts wrap to the next line) or the older eight-cell layout: net payable, paid in cash, paid through ITC by the credit used (central, state / UT, integrated, cess); interest and late fee paid in cash; (B) reverse charge added. An all-nil 6.1 on a 3B with tax on it is not trusted (read again). 3Bs saved before 6.1 was read are read again from their PDFs when the GSTR-9 is opened (or with *Read everything again*). A 3B whose 6.1 can't be read counts its 3.1 as payable and is listed in the checks. Payable **net of the negative-liability ledger** (rule from FY 2024-25) |
 | 10–13 | 10 supplies added (+), 11 reduced (−), 12 ITC reversed next year, 13 ITC availed next year | Amendments Apr – Oct 2026; 3B 4B / 4A of Apr – Oct 2026 for FY 2025-26 items |
 | 14 | Differential tax and interest paid on 10 & 11 | Typed (payable calculated from 10 − 11) |
 | 15 | Refunds and demands | Typed (optional) |
@@ -843,12 +843,23 @@ firm's turnover and a button to prepare it optionally.
 | III (9) Tax by rate | A–K1: books by rate (other rates in Others%); RC rows: books' RCM output (or what is entered above the table), each period at the rate its tax gives; K-2: 4G1; L, M: GSTR-3B 6.1; Q: GSTR-9 table 9 payable + table 14 + interest and late fee; **R = Q – P** | N, O |
 | III (11) Payable, not paid | | All (a decision) |
 | IV (12) Net ITC | A: books' ITC net of reversals + RCM input (or what is ticked above the table); C: GSTR-9 table 13 (not when the books are taken from the returns, unless next year's ITC was added); E: 7J; F = E – D | B |
-| IV (14) ITC by expense | S: 7J; T = S – R. **Optional** for FY 2025-26: shown only when ticked | A–Q, up to 8 more rows |
+| IV (14) ITC by expense | S: 7J; T = S – R. A–Q: from the books by a click (below). Closed until clicked; wanted for every client, though optional for FY 2025-26 | Changes to A–Q, up to 8 more rows |
 | IV (16) ITC to give back | | All (a decision) |
 | V | Tables 11 and 16 | L–N; interest / penalty of 16 by head |
 
 - A filled figure can be changed (amber; clear it to go back). Figures from
   GSTR-9 and totals can't be: they are changed in GSTR-9.
+- **Table 14 from the books** (`src/lib/gstr9c-expenses.ts`): it is closed
+  below table 12; a click opens it filled with the books' ITC, and *Take ITC
+  from the books again* does it over. Not filled is an error in the checks. Books
+  from Tally: each voucher's ITC goes to its expense ledgers (by value where
+  there are several), and each ledger to a row by its group, mapping and name;
+  no match is N. Capital goods are O. ITC on blocked 17(5) ledgers is in the
+  total ITC, not in the eligible. ITC of 12A in no Tally voucher (additions,
+  RCM ticked) is in P, so the total ITC is always 12A. Books typed or taken from
+  the returns have no ledgers: GSTR-9's capital goods, imports and services,
+  the rest in A; the value is typed. The figures are kept as typed: the checks
+  say so when 12A changes later.
 - **RCM of more than one rate** in a period is split between 5% and 18% so
   that the tax agrees; the checks ask staff to verify it.
 - **Other income** (above table 5): income of the profit & loss account that
@@ -1164,8 +1175,7 @@ Built: stages 1, 2, 5 and 6, and most of 3 and 4.
 - Stage 7: the GSTR-9C tab, reasons, own final mark, PDF, Excel sheet, the
   firm's turnover over all GSTINs, 9C in Claude's review. No migration (kept
   in the working as `r9c`). Tests: `tests/gstr9/r9c.test.mjs`.
-- *Later*: the 9C upload JSON (§13.2); table 14 filled from Tally's expense
-  ledgers.
+- *Later*: the 9C upload JSON (§13.2).
 
 ## 17. Risks and open questions
 

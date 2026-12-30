@@ -260,7 +260,9 @@ export interface WorkingState {
   // differences: shown on the summary, its PDF and Excel
   baseNotes?: Record<string, string>;
   // Everything other than HSN finalised (then HSN is checked by Claude)
-  final?: { at: string; by: string } | null;
+  // table9: tax payable of table 9 is that of 4N. Without it, marked final when
+  // it was GSTR-3B's: kept as it was marked (see payable9)
+  final?: { at: string; by: string; table9?: "4N" } | null;
   // HSN from the stock items sold in the books (filled from Tally)
   booksHsn?: { hsn: string; rate: string; taxable: number; qty: number }[] | null;
   // Claude's HSN (table 17) answer brought in
@@ -1234,6 +1236,12 @@ const amendDown = (c: Ctx) => addHeads(amendSplit(c.y, c.detail).down, ...earlie
 
 const PAID_HEADS = ["igst", "cgst", "sgst", "cess"] as const;
 const paidRow = (p: Payment3b["igst"]): Values => ({ payable: p.payable, cash: p.cash, itcCentral: p.itcCgst, itcState: p.itcSgst, itcIntegrated: p.itcIgst, itcCess: p.itcCess });
+// Tax payable of table 9: the year's liability as declared in table 4 (4N, with
+// reverse charge), against what GSTR-3B paid
+const payable9 = (c: Ctx, head: (typeof PAID_HEADS)[number], col: Col): Values => {
+  const paid = paidRow(c.y.paid[head]);
+  return c.state.final && c.state.final.table9 !== "4N" ? paid : { ...paid, payable: v(c.get("4N"), col) };
+};
 const cashOnly = (n: number): Values => ({ payable: round2(n), cash: round2(n) });
 // Paid through ITC, all credits together
 export const itcUsed = (x: Values) => round2(v(x, "itcCentral") + v(x, "itcState") + v(x, "itcIntegrated") + v(x, "itcCess"));
@@ -1403,10 +1411,10 @@ export const GSTR9_TABLES: Table9[] = [
     no: "9",
     title: "Details of tax paid as declared in returns filed during the financial year",
     rows: [
-      { code: "9-IGST", label: "Integrated Tax", cols: PAY, kind: "auto", calc: (c) => paidRow(c.y.paid.igst), hint: "GSTR-3B 6.1 of the year: payable, paid in cash and the credit used to pay it" },
-      { code: "9-CGST", label: "Central Tax", cols: PAY, kind: "auto", calc: (c) => paidRow(c.y.paid.cgst), hint: "GSTR-3B 6.1" },
-      { code: "9-SGST", label: "State / UT Tax", cols: PAY, kind: "auto", calc: (c) => paidRow(c.y.paid.sgst), hint: "GSTR-3B 6.1" },
-      { code: "9-CESS", label: "Cess", cols: PAY, kind: "auto", calc: (c) => paidRow(c.y.paid.cess), hint: "GSTR-3B 6.1" },
+      { code: "9-IGST", label: "Integrated Tax", cols: PAY, kind: "auto", calc: (c) => payable9(c, "igst", "integrated"), hint: "Payable: tax of 4N. Paid in cash and the credit used to pay it: GSTR-3B 6.1 of the year" },
+      { code: "9-CGST", label: "Central Tax", cols: PAY, kind: "auto", calc: (c) => payable9(c, "cgst", "central"), hint: "Payable: 4N. Paid: GSTR-3B 6.1" },
+      { code: "9-SGST", label: "State / UT Tax", cols: PAY, kind: "auto", calc: (c) => payable9(c, "sgst", "state"), hint: "Payable: 4N. Paid: GSTR-3B 6.1" },
+      { code: "9-CESS", label: "Cess", cols: PAY, kind: "auto", calc: (c) => payable9(c, "cess", "cess"), hint: "Payable: 4N. Paid: GSTR-3B 6.1" },
       { code: "9-INT", label: "Interest", cols: PAY_CASH, kind: "auto", calc: (c) => cashOnly(PAID_HEADS.reduce((s, k) => s + c.y.paid[k].interest, 0)), hint: "Interest paid in cash, GSTR-3B 6.1" },
       { code: "9-FEE", label: "Late fee", cols: PAY_CASH, kind: "auto", calc: (c) => cashOnly(PAID_HEADS.reduce((s, k) => s + c.y.paid[k].fee, 0)), hint: "Late fee paid in cash, GSTR-3B 6.1" },
       { code: "9-PEN", label: "Penalty", cols: PAY_CASH, kind: "typed" },
@@ -1511,6 +1519,37 @@ export function gstr9Values(y: YearReturns, itc2b: Heads, state: WorkingState, d
   };
   const ctx: Ctx = { y, itc2b, detail, state, get };
   for (const row of ALL_ROWS) get(row.code);
+  return out;
+}
+
+// Tax on earlier years' items kept out of table 4 (what no row could hold is
+// still in it)
+const earlierTax = (e: EarlierItems | null): Heads => (e ? { ...addHeads(e.out, e.rest?.row ? restOut(e) : ZERO), taxable: 0 } : { ...ZERO });
+
+// Table 9, head by head: payable against what was paid. earlier: tax on earlier
+// years' items kept out of table 4, paid through this year's GSTR-3B
+export function table9Gaps(values: Map<string, RowResult>, e: EarlierItems | null): Record<string, { payable: number; paid: number; earlier: number; gap: number }> {
+  const taken = earlierTax(e);
+  return Object.fromEntries(
+    PAID_HEADS.map((k) => {
+      const code = `9-${k.toUpperCase()}`;
+      const row = values.get(code)?.value ?? {};
+      const payable = v(row, "payable");
+      const paid = round2(v(row, "cash") + itcUsed(row));
+      return [code, { payable, paid, earlier: taken[k], gap: round2(payable + taken[k] - paid) }];
+    })
+  );
+}
+
+// The same in words, under the rows of table 9
+export function table9Notes(values: Map<string, RowResult>, y: YearReturns, e: EarlierItems | null): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (y.missingPaid.length) return out;
+  for (const [code, x] of Object.entries(table9Gaps(values, e))) {
+    if (Math.abs(x.payable) < 0.01 && Math.abs(x.paid) < 0.01) continue;
+    const earlier = Math.abs(x.earlier) >= 0.01 ? ` + earlier years' items paid this year ${rupees(x.earlier)}` : "";
+    out[code] = `Payable ${rupees(x.payable)}${earlier} - paid ${rupees(x.paid)} = ${Math.abs(x.gap) < 0.01 ? "no difference" : `${rupees(Math.abs(x.gap))} ${x.gap > 0 ? "short paid" : "paid in excess"}`}`;
+  }
   return out;
 }
 
@@ -1712,12 +1751,11 @@ export function gstr9Checks(
       checks.push({ level: "warn", text: "More ITC is taken back than was reversed this year: the part reversed in an earlier year is the previous year's ITC (6A1), unless reversed under rule 37 / 37A (6H)" });
   }
   if (y.missingPaid.length) checks.push({ level: "warn", text: `GSTR-3B 6.1 (tax paid) not read for ${y.missingPaid.map(label).join(", ")}: table 9 is short. Press "Read everything again"; if it stays, the PDF has no 6.1 the app can read: type table 9` });
-  for (const head of ["IGST", "CGST", "SGST", "CESS"] as const) {
-    const row = g(`9-${head}`);
-    const gap = round2(v(row, "payable") - v(row, "cash") - itcUsed(row));
-    if (!y.missingPaid.length && Math.abs(gap) >= 1) {
-      checks.push({ level: "warn", text: `Table 9 ${head === "CESS" ? "Cess" : head}: payable is not what was paid in cash and through ITC (short by ${rupees(gap)})` });
-    }
+  for (const [code, x] of Object.entries(table9Gaps(values, earlierItems(y, more?.detail ?? null, more?.state)))) {
+    if (y.missingPaid.length || Math.abs(x.gap) < 1) continue;
+    const name = code === "9-CESS" ? "Cess" : code.slice(2);
+    const earlier = Math.abs(x.earlier) >= 0.01 ? `, with ${rupees(x.earlier)} of earlier years' items` : "";
+    checks.push({ level: "warn", text: `Table 9 ${name}: ${rupees(Math.abs(x.gap))} ${x.gap > 0 ? "short paid: pay it by DRC-03 if it is due" : "paid in excess: see why"} (payable ${rupees(x.payable)}${earlier}, paid in cash and through ITC ${rupees(x.paid)})` });
   }
   if (Math.abs(v(g("4A"), "central") - v(g("4A"), "state")) >= 1 || Math.abs(v(g("4B"), "central") - v(g("4B"), "state")) >= 1) {
     checks.push({ level: "error", text: "Central and State tax differ in 4A or 4B: they must be equal" });
@@ -2371,10 +2409,14 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
     line("riGap", "RCM tax paid (4G) – ITC on RCM (6C + 6D + 6F)", [[L("r4g"), 1], [L("rItc"), -1]], { difference: true }),
   ];
 
+  const earlierPaid = earlierTax(found);
   const paid = [
     line("pPayable", "Tax payable (table 9)", [[pay("pay:payable", "Table 9: tax payable", TABLE9, ["payable"]), 1]]),
+    ...(isNil(earlierPaid, 0.01) ? [] : [line("pEarlier", "Add: tax on earlier years' items, paid through this year's GSTR-3B", [[src("val:pEarlier", "Tax on earlier years' items kept out of table 4", earlierPaid, { kind: "value" }), 1]])]),
     line("pCash", "Paid in cash", [[pay("pay:cash", "Table 9: paid in cash", TABLE9, ["cash"]), 1]]),
     line("pItc", "Paid through ITC", [[pay("pay:itc", "Table 9: paid through ITC", TABLE9, ITC_USED), 1]]),
+    // Not known while a GSTR-3B's 6.1 isn't read
+    ...(y.missingPaid.length ? [] : [line("pDiff", "Difference: payable – paid", [[L("pPayable"), 1], ...(isNil(earlierPaid, 0.01) ? [] : [[L("pEarlier"), 1] as [string, 1]]), [L("pCash"), -1], [L("pItc"), -1]], { difference: true })]),
     line("p14", "Differential tax on next year's items (table 14)", [[pay("pay:14", "Table 14: tax payable", TABLE14, ["payable"]), 1]]),
   ];
 
@@ -2405,7 +2447,7 @@ export function baseWorkingFull(values: Map<string, RowResult>, y: YearReturns, 
         taxable: false,
         lines: rcmIn,
       },
-      { title: "Tax paid", note: "Table 9: payable as per GSTR-3B and paid in cash / through ITC.", taxable: false, lines: paid },
+      { title: "Tax paid", note: "Table 9: payable as per 4N, paid in cash / through ITC as per GSTR-3B. A plus difference is tax short paid.", taxable: false, lines: paid },
     ],
   };
 }

@@ -145,7 +145,7 @@ const schema = z.object({
         .nullable()
         .optional(),
       baseNotes: z.record(z.string().max(20), z.string().max(2000)).optional(),
-      final: z.object({ at, by }).nullable().optional(),
+      final: z.object({ at, by, table9: z.literal("4N").optional() }).nullable().optional(),
       booksHsn: z.array(z.object({ hsn: z.string().max(20), rate: rateKey, taxable: cell, qty: cell })).max(5000).nullable().optional(),
       hsnClaude: z.object({ at, by, notes: z.string().max(5000).optional() }).nullable().optional(),
       claudeReview: z.object({ at, by, summary: z.string().max(5000).optional(), points: z.array(reviewPoint).max(500) }).nullable().optional(),

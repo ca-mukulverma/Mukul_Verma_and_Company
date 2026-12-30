@@ -86,8 +86,8 @@ test("table 9: the books by rate, reverse charge at the rate its tax gives", () 
   assert.ok(a.checks.some((c) => c.level === "warn" && /split between 5% and 18%/.test(c.text)));
   // Interest and late fee are on both sides
   assert.equal(a.v("9P", "cgst"), 10000 + 825 + 75);
-  assert.equal(a.v("9Q", "cgst"), 12000 + 75);
-  assert.equal(a.v("9R", "cgst"), 1175);
+  assert.equal(a.v("9Q", "cgst"), 11000 + 75);
+  assert.equal(a.v("9R", "cgst"), 175);
   assert.equal(T.diffTone("r9c_9R", 1175), "good");
   assert.equal(T.diffTone("r9c_12F", 1175), "bad");
   // An unusual rate goes to Others%
@@ -119,8 +119,10 @@ test("Part V follows tables 11 and 16", () => {
   assert.ok(a.checks.some((c) => /16E has no tax head/.test(c.text)));
 });
 
-test("table 14 only when asked for", () => {
+test("table 14 closed until clicked, and asked for till it is filled", () => {
   assert.ok(!C.tables9c({}).some((t) => t.no === "14"));
+  assert.ok(errors(work(base({ r9c: { use14: true } }))).some((t) => /^Table 14 .*not filled/.test(t)));
+  assert.ok(errors(work(base())).some((t) => /^Table 14 .*not filled/.test(t)));
   const a = work(base({ r9c: { use14: true, extra14: 1, rows: { "14A": { eligible: 11000 }, "14Q1": { eligible: 500 } } } }));
   assert.equal(a.v("14R", "eligible"), 11500);
   assert.equal(a.v("14T", "eligible"), 500);
@@ -145,7 +147,7 @@ test("checks: no books, tax without value, differences without a reason", () => 
   assert.ok(errors(a).some((t) => /^Table 10: no reason/.test(t)));
   assert.ok(errors(a).some((t) => /^Table 13: no reason/.test(t)));
   assert.ok(!errors(a).some((t) => /^Table 6:/.test(t)));
-  const b = work(base({ r9c: { reasons: { 10: ["Paid extra"], 13: ["Timing"] } } }));
+  const b = work(base({ r9c: { use14: true, rows: { "14A": { value: 60000, itc: 11650, eligible: 12000 } }, reasons: { 10: ["Paid extra"], 13: ["Timing"] } } }));
   assert.deepEqual(errors(b), []);
 });
 
@@ -153,7 +155,7 @@ test("final only with GSTR-9 final, and undone by any change", () => {
   const st = base({ r9c: { reasons: { 10: ["Paid extra"] } } });
   const a = work(st);
   assert.equal(C.r9cFinal(st, a.working), "open");
-  const marked = { ...st, final: { at: "", by: "" }, r9c: { ...st.r9c, final: { at: "", by: "A", print: C.r9cPrint(a.working, st.r9c) } } };
+  const marked = { ...st, final: { at: "", by: "", table9: "4N" }, r9c: { ...st.r9c, final: { at: "", by: "A", print: C.r9cPrint(a.working, st.r9c) } } };
   assert.equal(C.r9cFinal(marked, a.working), "final");
   // Saved and read back: still final
   const again = W.readState(JSON.parse(JSON.stringify(marked)));
@@ -172,7 +174,7 @@ test("PDF and Excel have every table", async () => {
   for (const text of ["DRAFT", "FORM GSTR-9C", "Paid extra", "Income-tax Act", "Pt. V"]) assert.ok(pdf.includes(text), text);
   const sheets = X.gstr9Sheets({ name: "Test", gstin: "23AAAAA0000A1Z5", fy: 2025, periods: [], state: st, values: a.input.values, comparisons: [], checks: [], r9c: { values: a.working.values, state: st.r9c } });
   const rows = sheets.find((s) => s.name === "GSTR-9C").rows;
-  assert.equal(rows.find((r) => r.table === "9" && r.code === "R").cgst, 1175);
+  assert.equal(rows.find((r) => r.table === "9" && r.code === "R").cgst, 175);
   assert.equal(rows.find((r) => r.table === "10" && r.code === "1").label, "Paid extra");
 });
 

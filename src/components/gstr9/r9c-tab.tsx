@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { AmountInput, money, toneClass, toneTitle } from "./cells";
 import { ChecksList } from "./tables-tab";
 import { FirmBox } from "./firm-9c";
+import { Table14Fill, useTable14 } from "./r9c-table14";
 import { IncomeBox, RcmItcBox, RcmOutBox } from "./r9c-extra";
 
 // GSTR-9C (docs/GSTR9.md §9): the books reconciled with this GSTR-9, in the
@@ -58,6 +59,8 @@ export function R9cTab({
   const status = r9cFinal(state, working);
   const locked = readOnly || status === "final";
   const set = (next: Partial<R9cState>) => onChange({ ...state, r9c: { ...r9c, ...next } });
+
+  const fill14 = useTable14({ job, input, working, r9c, locked, set });
 
   const patch = async (body: Record<string, unknown>) => {
     setBusy(true);
@@ -192,7 +195,13 @@ export function R9cTab({
           {t.no === "5" && <IncomeBox r9c={r9c} locked={locked} set={set} />}
           {t.no === "9" && <RcmOutBox input={input} working={working} r9c={r9c} locked={locked} set={set} />}
           {t.no === "12" && <RcmItcBox input={input} working={working} r9c={r9c} locked={locked} set={set} />}
-          <TableBox t={t} working={working} r9c={r9c} locked={locked} setCell={setCell} resetRow={resetRow} setLabel={setLabel} />
+          {t.no === "14" ? (
+            <Table14Fill fill={fill14} locked={locked}>
+              <TableBox t={t} working={working} r9c={r9c} locked={locked} setCell={setCell} resetRow={resetRow} setLabel={setLabel} />
+            </Table14Fill>
+          ) : (
+            <TableBox t={t} working={working} r9c={r9c} locked={locked} setCell={setCell} resetRow={resetRow} setLabel={setLabel} />
+          )}
           {t.reasons && (
             <Reasons
               no={t.reasons.no}
@@ -208,8 +217,9 @@ export function R9cTab({
           {t.no === "12" && (
             <div className="flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm">
               <label className="flex items-center gap-2">
-                <Checkbox checked={!!r9c.use14} disabled={locked} onCheckedChange={(v) => set({ use14: !!v })} />
-                Fill table 14 (ITC expense by expense) and 15: optional for this year
+                <Checkbox checked={!!r9c.use14} disabled={locked || fill14.busy} onCheckedChange={(v) => (v ? fill14.open() : set({ use14: false }))} />
+                Table 14 (ITC expense by expense) and 15: click to fill it from the books
+                {fill14.busy && <Loader2 className="h-4 w-4 animate-spin" />}
               </label>
               {r9c.use14 && (r9c.extra14 ?? 0) < EXTRA14_MAX && !locked && (
                 <Button size="sm" variant="outline" onClick={() => set({ extra14: (r9c.extra14 ?? 0) + 1 })}>
