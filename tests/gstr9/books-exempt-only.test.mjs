@@ -27,9 +27,18 @@ test("books with exempt sales only: ITC and sales differences are worked out", (
   assert.equal(find(s, "itc3b_books").total.cgst, 140);
 });
 
-test("books typed month by month: a month not typed yet stays blank", () => {
-  const s = state({ books: { "2025-04": { exempt: 1200 } } });
-  assert.deepEqual(find(s, "itc3b_books").values.map((x) => x?.cgst ?? null), [90, null]);
+test("books typed month by month: a month not typed is nil, so the year's difference is total less total", () => {
+  const s = state({ books: { "2025-04": { sales: h(1200, 60), itc: h(0, 100) } } });
+  assert.deepEqual(find(s, "itc3b_books").values.map((x) => x?.cgst ?? null), [-10, 50]);
+  assert.equal(find(s, "itc3b_books").total.cgst, 40);
+  for (const [diff, from] of [["g1_books", "g1"], ["g3_books", "g3"]]) {
+    assert.deepEqual(find(s, diff).values.map((x) => x?.taxable ?? null), [-200, 2000]);
+    assert.equal(find(s, diff).total.taxable, find(s, from).total.taxable - find(s, "books").total.taxable);
+  }
+  // An adjustment with no books: its own month only
+  const add = { id: "a", key: "2025-04", group: "itc", h: h(0, 10), reason: "x", by: "A", at: "2026-12-26T10:00:00.000Z" };
+  assert.deepEqual(find(state({ bookAdds: [add] }), "itc3b_books").values.map((x) => x?.cgst ?? null), [80, null]);
+  // No books at all: nothing to compare with
   assert.equal(find(state({}), "itc3b_books").total, null);
 });
 

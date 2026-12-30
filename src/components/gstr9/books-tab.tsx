@@ -664,7 +664,7 @@ export function DifferencesTab({
         <div key={c.title} className="overflow-x-auto rounded-md border">
           <div className="border-b bg-muted/50 px-3 py-2">
             <div className="text-sm font-semibold">{c.title}</div>
-            <div className="text-xs text-muted-foreground">{c.note}. Blank: the file or the books for that month are not there yet.</div>
+            <div className="text-xs text-muted-foreground">{c.note}. Blank: the file for that month, or the books of the whole year, are not there yet. Once any month has books, a month without them is taken as nil.</div>
           </div>
           <table className="text-xs">
             <thead>

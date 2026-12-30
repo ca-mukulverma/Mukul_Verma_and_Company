@@ -119,7 +119,8 @@ test("checks and books", () => {
   const g1Books = cmp[0].lines.find((l) => l.key === "g1_books");
   // April: GSTR-1 net 115000 against books 115000
   assert.equal(g1Books.values[0].taxable, 0);
-  assert.equal(g1Books.values[1], null);
+  // May has no books: nil, so all of its GSTR-1 (where read) differs
+  assert.deepEqual(g1Books.values[1], cmp[0].lines.find((l) => l.key === "g1").values[1]);
 });
 
 const P3B = await jiti.import(path.join(root, "src/lib/gst-read/gstr3b.ts"));

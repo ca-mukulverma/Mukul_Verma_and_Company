@@ -1165,8 +1165,10 @@ Built: stages 1, 2, 5 and 6, and most of 3 and 4.
   the month also has its IFF; the bill-wise detail is read again once.
 - A quarter's only GSTR-2B (on its last month) is the quarter's, also when the
   file was renamed on saving. Tests: `tests/gstr9/monthly-in-quarter.test.mjs`.
-- Books with exempt sales only: no ITC (or no voucher in a month, books from
-  Tally) is nil in the differences, not blank. Books from Tally that are mapped
+- Books with exempt sales only: no ITC is nil in the differences, not blank.
+  Once any month of the year has books (typed or from Tally), a period without
+  them is nil too, so the year's difference is the returns' total less the
+  books' total. With no books at all the differences stay blank. Books from Tally that are mapped
   with nothing left to decide go into the working by themselves the first time
   step 4 is opened; otherwise the Differences, Summary and 9C tabs say they are
   waiting, or were mapped again after they were filled.

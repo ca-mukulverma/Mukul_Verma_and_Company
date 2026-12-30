@@ -1890,11 +1890,12 @@ const bookNet = (b: BookMonth | undefined): Heads | null =>
 const hasFigures = (b: BookMonth | undefined) => !!b && !!(b.sales || b.notes || b.exempt || b.itc || b.rcmOut || b.rcmIn || b.itcReversed);
 
 // Whether a period's books are in, so that what they don't have (no ITC, no
-// taxable sales…) is nil, not unknown. Tally's books are the whole year's: a
-// month without a voucher is nil too
-function booksIn(state: WorkingState, p: PeriodResult): boolean {
-  if (p.months.some((m) => hasFigures(state.books[m]))) return true;
-  return state.booksSource?.kind === "tally" && Object.values(state.books).some(hasFigures);
+// taxable sales…) is nil, not unknown. Once any month of the year has books
+// (typed or from Tally), a period without them is nil too, so that the year's
+// difference is the returns' total less the books' total. An adjustment alone
+// (withBookAdds) is not the year's books: it counts for its own period only
+function booksIn(state: WorkingState, raw: WorkingState, p: PeriodResult): boolean {
+  return p.months.some((m) => hasFigures(state.books[m])) || Object.values(raw.books).some(hasFigures);
 }
 
 // Tally's books mapped but not put in the working yet ("empty"), or changed
@@ -1945,10 +1946,10 @@ export function booksDiffer(state: WorkingState, now: Record<string, BookMonth |
 }
 
 // Yearly books have no month: null for every period
-function periodBooks(state: WorkingState, p: PeriodResult, pick: (b: BookMonth | undefined) => Heads | null): Heads | null {
+function periodBooks(state: WorkingState, raw: WorkingState, p: PeriodResult, pick: (b: BookMonth | undefined) => Heads | null): Heads | null {
   if (state.booksMode === "yearly") return null;
   const list = p.months.map((m) => pick(state.books[m]));
-  return list.every((x) => x === null) ? (booksIn(state, p) ? { ...ZERO } : null) : addHeads(...list);
+  return list.every((x) => x === null) ? (booksIn(state, raw, p) ? { ...ZERO } : null) : addHeads(...list);
 }
 
 // total: the year's figure when it isn't the sum of the periods (yearly books)
@@ -1976,20 +1977,20 @@ export function comparisons(periods: PeriodResult[], raw: WorkingState, earlierB
   const yearOf = (pick: (b: BookMonth | undefined) => Heads | null) => (yearly ? (pick(yb) ?? (hasFigures(yb) ? { ...ZERO } : null)) : undefined);
   const g1 = line("g1", "GSTR-1 + 1A net of credit notes", periods.map((p) => p.rows.net_after_1a ?? null));
   const g3 = line("g3", "GSTR-3B sales (3.1 a, b, c, e)", periods.map((p) => p.rows.g3_sales ?? null));
-  const books = line("books", `Books: sales less credit notes, with exempt${yearly ? " (typed for the year)" : ""}`, periods.map((p) => periodBooks(state, p, bookNet)), false, yearOf(bookNet));
+  const books = line("books", `Books: sales less credit notes, with exempt${yearly ? " (typed for the year)" : ""}`, periods.map((p) => periodBooks(state, raw, p, bookNet)), false, yearOf(bookNet));
   const itc3b = line("itc3b", "GSTR-3B net ITC (4A less 4B, other than RCM)", periods.map((p) => p.rows.itc_net ?? null));
   const itc2b = line("itc2b", "GSTR-2B ITC available", periods.map((p) => p.rows.itc_2b ?? null));
-  const itcBooks = line("itcBooks", "Books ITC", periods.map((p) => periodBooks(state, p, (b) => b?.itc ?? null)), false, yearOf((b) => b?.itc ?? null));
+  const itcBooks = line("itcBooks", "Books ITC", periods.map((p) => periodBooks(state, raw, p, (b) => b?.itc ?? null)), false, yearOf((b) => b?.itc ?? null));
   const rev3b = line("rev3b", "GSTR-3B ITC reversed (4B)", periods.map((p) => p.rows.itc_rev ?? null));
   // ITC reversed earlier and taken back: in 4A, so in the net ITC too
   const recl = periods.map((p) => (p.rows.itc_recl && !isNil(p.rows.itc_recl, 0.01) ? p.rows.itc_recl : null));
   const reclaimed = recl.some(Boolean);
   const revNet3b = line("revNet3b", "GSTR-3B ITC reversed, net of ITC reclaimed", periods.map((p, i) => (p.rows.itc_rev ? subHeads(p.rows.itc_rev, recl[i] ?? ZERO) : null)));
-  const revBooks = line("revBooks", "Books: ITC reversed by journal (credit to input tax ledgers)", periods.map((p) => periodBooks(state, p, (b) => b?.itcReversed ?? null)), false, yearOf((b) => b?.itcReversed ?? null));
+  const revBooks = line("revBooks", "Books: ITC reversed by journal (credit to input tax ledgers)", periods.map((p) => periodBooks(state, raw, p, (b) => b?.itcReversed ?? null)), false, yearOf((b) => b?.itcReversed ?? null));
   const rcm3b = line("rcm3b", "GSTR-3B 3.1(d): RCM liability (taxable value and tax)", periods.map((p) => p.rows.rcm_out ?? null));
-  const rcmBooks = line("rcmBooks", "Books: RCM liability", periods.map((p) => periodBooks(state, p, (b) => b?.rcmOut ?? null)), false, yearOf((b) => b?.rcmOut ?? null));
+  const rcmBooks = line("rcmBooks", "Books: RCM liability", periods.map((p) => periodBooks(state, raw, p, (b) => b?.rcmOut ?? null)), false, yearOf((b) => b?.rcmOut ?? null));
   const rcmIn3b = line("rcmIn3b", "GSTR-3B 4A(2) + 4A(3): ITC on RCM", periods.map((p) => (p.rows.rcm_in ? { ...p.rows.rcm_in, taxable: 0 } : null)));
-  const rcmInBooks = line("rcmInBooks", "Books: ITC on RCM", periods.map((p) => periodBooks(state, p, (b) => b?.rcmIn ?? null)), false, yearOf((b) => b?.rcmIn ?? null));
+  const rcmInBooks = line("rcmInBooks", "Books: ITC on RCM", periods.map((p) => periodBooks(state, raw, p, (b) => b?.rcmIn ?? null)), false, yearOf((b) => b?.rcmIn ?? null));
   const taxOnly = (h: Heads | null): Heads | null => (h ? { ...h, taxable: 0 } : null);
   const rcmTax3b = { ...rcm3b, values: rcm3b.values.map(taxOnly), total: taxOnly(rcm3b.total) };
   const rcmTaxBooks = { ...rcmBooks, values: rcmBooks.values.map(taxOnly), total: taxOnly(rcmBooks.total) };
