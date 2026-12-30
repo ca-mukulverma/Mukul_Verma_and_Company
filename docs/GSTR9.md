@@ -852,12 +852,14 @@ firm's turnover and a button to prepare it optionally.
   below table 12; a click opens it filled with the books' ITC, and *Take ITC
   from the books again* does it over. Not filled is an error in the checks. Books
   from Tally: each voucher's ITC goes to its expense ledgers (by value where
-  there are several), and each ledger to a row by its group, mapping and name;
-  no match is N. Capital goods are O. ITC on blocked 17(5) ledgers is in the
+  there are several), and each ledger to one of two rows by its group, mapping
+  and name: goods bought (imported too) in A, Purchases; everything else
+  (expenses, services, freight, capital goods) in P, described as "Others".
+  Rows B–O are left empty, to be typed if wanted. ITC on blocked 17(5) ledgers is in the
   total ITC, not in the eligible. ITC of 12A in no Tally voucher (additions,
-  RCM ticked) is in P, so the total ITC is always 12A. Books typed or taken from
-  the returns have no ledgers: GSTR-9's capital goods, imports and services,
-  the rest in A; the value is typed. The figures are kept as typed: the checks
+  RCM ticked) is in P too, so the total ITC is always 12A. Books typed or taken from
+  the returns have no ledgers: GSTR-9's capital goods and services
+  imported are in P, the rest in A; the value is typed. The figures are kept as typed: the checks
   say so when 12A changes later.
 - **RCM of more than one rate** in a period is split between 5% and 18% so
   that the tax agrees; the checks ask staff to verify it.

@@ -3,8 +3,9 @@ import type { BooksResult, Mapping, TallyBooksFile } from "@/lib/gstr9-books";
 import { EXPENSE_LABELS, type R9cInput, type R9cState, type R9cWorking, type Values9c } from "@/lib/gstr9c";
 
 // Table 14 of GSTR-9C from the books (docs/GSTR9.md §9): the ITC of every
-// voucher counted in the books, under the expense its ledgers are for. The
-// total ITC is always that of 12A.
+// voucher counted in the books, in two rows only: goods bought in A
+// (Purchases), everything else in P (Any other expense) as "Others". The total
+// ITC is always that of 12A.
 
 export interface ExpenseLedger {
   // Row of table 14
@@ -30,20 +31,13 @@ export interface Expenses14 {
   from: "tally" | "gstr9";
 }
 
-const NAMES: [string, RegExp][] = [
-  ["14G", /royalt/i],
-  ["14B", /freight|carriage|cartage|transport|lorry|\bgta\b|logistic/i],
-  ["14D", /\bimport(s|ed)?\b|\bsez\b/i],
-  ["14E", /\brent(al|als)?\b|insurance/i],
-  ["14M", /repair|maintenance|\bamc\b/i],
-  ["14C", /electricity|\bpower\b|\bfuel\b|diesel|petrol|\bcoal\b/i],
-  ["14F", /\b(lost|stolen|destroyed|written off|gifts?|free samples?)\b/i],
-  ["14H", /salar|\bwages\b|bonus|\bstaff\b|employee|manpower/i],
-  ["14I", /conveyance|travel|\btaxi\b|\bcab\b/i],
-  ["14J", /\bbank\b|swipe charges|\bpos charges/i],
-  ["14K", /entertainment/i],
-  ["14L", /stationer|printing|postage|courier/i],
-];
+const GOODS = "14A";
+const OTHERS = "14P";
+const OTHERS_LABEL = "Others";
+
+const FREIGHT = /freight|carriage|cartage|transport|lorry|\bgta\b|logistic/i;
+// Expenses by their name, even when mapped as goods
+const EXPENSE_NAME = /royalt|\brent(al|als)?\b|insurance|repair|maintenance|\bamc\b|electricity|\bpower\b|\bfuel\b|diesel|petrol|\bcoal\b|\b(lost|stolen|destroyed|written off|gifts?|free samples?)\b|salar|\bwages\b|bonus|\bstaff\b|employee|manpower|conveyance|travel|\btaxi\b|\bcab\b|\bbank\b|swipe charges|\bpos charges|entertainment|stationer|printing|postage|courier/i;
 
 const isUnder = (file: TallyBooksFile, group: string, head: RegExp, parent: Map<string, string>) => {
   let g = group;
@@ -60,6 +54,8 @@ const EXPENSES = /^((direct|indirect) expenses|expenses \((direct|indirect)\))$/
 const PURCHASE_ROLE = /^(purchase_goods|purchase_services|capital_goods|blocked)$/;
 const NO_LEDGER = "No expense ledger in the entry";
 
+const labelsOf = (rows: Record<string, Values9c>): Record<string, string> => (rows[OTHERS] ? { [OTHERS]: OTHERS_LABEL } : {});
+
 export function expenses14Tally(sources: { file: TallyBooksFile; mapping: Mapping | null }[], result: Pick<BooksResult, "vouchers">, total: number): Expenses14 {
   const sums = new Map<string, ExpenseLedger>();
   let reversed = 0;
@@ -71,13 +67,11 @@ export function expenses14Tally(sources: { file: TallyBooksFile; mapping: Mappin
     const role = (name: string) => roles.get(name.toLowerCase()) ?? "ignore";
     const codes = new Map<string, string>();
     const work = (name: string): string => {
-      if (role(name) === "capital_goods" || under(name, ASSETS)) return "14O";
-      const named = NAMES.find(([, re]) => re.test(name))?.[0];
+      if (role(name) === "capital_goods" || under(name, ASSETS) || FREIGHT.test(name)) return OTHERS;
       // Goods bought for sale stay purchases whatever they are ("Purchase of
-      // diesel"): only their freight and imports are apart
-      const goods = under(name, PURCHASES) || (role(name) === "purchase_goods" && /purchase/i.test(name)) || role(name).startsWith("sales");
-      if (goods) return named === "14B" || named === "14D" ? named : "14A";
-      return named ?? (role(name) === "purchase_goods" ? "14A" : "14N");
+      // diesel"): only their freight is apart
+      if (under(name, PURCHASES) || (role(name) === "purchase_goods" && /purchase/i.test(name)) || role(name).startsWith("sales")) return GOODS;
+      return role(name) === "purchase_goods" && !EXPENSE_NAME.test(name) ? GOODS : OTHERS;
     };
     return {
       file,
@@ -112,7 +106,7 @@ export function expenses14Tally(sources: { file: TallyBooksFile; mapping: Mappin
     lines = lines.filter(([, a]) => -a * net > 0);
     const sum = lines.reduce((s, [, a]) => s - a, 0);
     if (!lines.length || Math.abs(sum) < 0.01) {
-      add(v.itcType === "cg" ? "14O" : "14N", NO_LEDGER, 0, itc, false);
+      add(OTHERS, NO_LEDGER, 0, itc, false);
       continue;
     }
     let left = itc;
@@ -135,31 +129,26 @@ export function expenses14Tally(sources: { file: TallyBooksFile; mapping: Mappin
     rows[x.code] = { value: round2((was.value ?? 0) + x.value), itc: round2((was.itc ?? 0) + x.itc), eligible: round2((was.eligible ?? 0) + x.itc - no) };
   }
   const rest = round2(total - ledgers.reduce((s, x) => s + x.itc, 0));
-  const labels: Record<string, string> = {};
   if (Math.abs(rest) >= 0.01) {
-    rows["14P"] = { itc: rest, eligible: rest };
-    labels["14P"] = "Other ITC as per the books";
+    const was = rows[OTHERS] ?? {};
+    rows[OTHERS] = { ...was, itc: round2((was.itc ?? 0) + rest), eligible: round2((was.eligible ?? 0) + rest) };
   }
-  return { rows, labels, ledgers, rest: Math.abs(rest) >= 0.01 ? rest : 0, blocked, reversed, from: "tally" };
+  return { rows, labels: labelsOf(rows), ledgers, rest: Math.abs(rest) >= 0.01 ? rest : 0, blocked, reversed, from: "tally" };
 }
 
 // Books typed or taken from the returns have no ledgers: the ITC of 12A by
-// the types GSTR-9 has it in, the rest being purchases
+// the types GSTR-9 has it in: capital goods and services imported are others, the
+// rest purchases
 export function expenses14Types(input: R9cInput, total: number): Expenses14 {
   const tax = (code: string) => {
     const v = input.values.get(code)?.value ?? {};
     return round2((v.integrated ?? 0) + (v.central ?? 0) + (v.state ?? 0) + (v.cess ?? 0));
   };
-  const parts: [string, number][] = [
-    ["14O", round2(tax("6B-CG") + tax("6E-CG"))],
-    ["14D", tax("6E-IP")],
-    ["14N", round2(tax("6B-IS") + tax("6F"))],
-  ];
-  const others = round2(parts.reduce((s, [, n]) => s + n, 0));
-  const use = others <= total ? parts : [];
+  const all = round2(tax("6B-CG") + tax("6E-CG") + tax("6B-IS") + tax("6F"));
+  const others = all <= total ? all : 0;
   const rows: Record<string, Values9c> = {};
-  for (const [code, n] of [["14A", use.length ? round2(total - others) : total] as [string, number], ...use]) if (Math.abs(n) >= 0.01) rows[code] = { itc: n, eligible: n };
-  return { rows, labels: {}, ledgers: [], rest: 0, blocked: 0, reversed: 0, from: "gstr9" };
+  for (const [code, n] of [[GOODS, round2(total - others)], [OTHERS, others]] as [string, number][]) if (Math.abs(n) >= 0.01) rows[code] = { itc: n, eligible: n };
+  return { rows, labels: labelsOf(rows), ledgers: [], rest: 0, blocked: 0, reversed: 0, from: "gstr9" };
 }
 
 export const total12A = (working: R9cWorking) => working.values.get("12A")?.value.amount ?? 0;
@@ -170,4 +159,4 @@ export function fill14(r9c: R9cState, x: Pick<Expenses14, "rows" | "labels">): R
   return { ...r9c, use14: true, rows: { ...keep(r9c.rows), ...x.rows }, labels: { ...keep(r9c.labels), ...x.labels } };
 }
 
-export const expenseLabel = (code: string) => EXPENSE_LABELS[code] ?? code;
+export const expenseLabel = (code: string) => (code === OTHERS ? OTHERS_LABEL : (EXPENSE_LABELS[code] ?? code));
