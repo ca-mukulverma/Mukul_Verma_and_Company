@@ -155,7 +155,7 @@ test("final only with GSTR-9 final, and undone by any change", () => {
   const st = base({ r9c: { reasons: { 10: ["Paid extra"] } } });
   const a = work(st);
   assert.equal(C.r9cFinal(st, a.working), "open");
-  const marked = { ...st, final: { at: "", by: "", table9: "4N" }, r9c: { ...st.r9c, final: { at: "", by: "A", print: C.r9cPrint(a.working, st.r9c) } } };
+  const marked = { ...st, final: { at: "", by: "" }, r9c: { ...st.r9c, final: { at: "", by: "A", print: C.r9cPrint(a.working, st.r9c) } } };
   assert.equal(C.r9cFinal(marked, a.working), "final");
   // Saved and read back: still final
   const again = W.readState(JSON.parse(JSON.stringify(marked)));

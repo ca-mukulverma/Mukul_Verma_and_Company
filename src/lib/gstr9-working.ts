@@ -260,9 +260,7 @@ export interface WorkingState {
   // differences: shown on the summary, its PDF and Excel
   baseNotes?: Record<string, string>;
   // Everything other than HSN finalised (then HSN is checked by Claude)
-  // table9: tax payable of table 9 is that of 4N. Without it, marked final when
-  // it was GSTR-3B's: kept as it was marked (see payable9)
-  final?: { at: string; by: string; table9?: "4N" } | null;
+  final?: { at: string; by: string } | null;
   // HSN from the stock items sold in the books (filled from Tally)
   booksHsn?: { hsn: string; rate: string; taxable: number; qty: number }[] | null;
   // Claude's HSN (table 17) answer brought in
@@ -1187,6 +1185,8 @@ export interface Ctx {
   // The returns read invoice by invoice, and the 2B documents ticked
   detail: JobDetail | null;
   state: WorkingState;
+  // Filed when table 9 payable was GSTR-3B's (filedWith3b)
+  as3b: boolean;
   get: (code: string) => Values;
 }
 
@@ -1236,11 +1236,16 @@ const amendDown = (c: Ctx) => addHeads(amendSplit(c.y, c.detail).down, ...earlie
 
 const PAID_HEADS = ["igst", "cgst", "sgst", "cess"] as const;
 const paidRow = (p: Payment3b["igst"]): Values => ({ payable: p.payable, cash: p.cash, itcCentral: p.itcCgst, itcState: p.itcSgst, itcIntegrated: p.itcIgst, itcCess: p.itcCess });
+// GSTR-9s filed up to this day had GSTR-3B's payable in table 9: they stay as
+// filed. Every other one, marked final or not, takes 4N's
+const LAST_3B_PAYABLE = "2026-12-29";
+export const filedWith3b = (filedOn: string | null | undefined): boolean => !!filedOn && filedOn.slice(0, 10) <= LAST_3B_PAYABLE;
+
 // Tax payable of table 9: the year's liability as declared in table 4 (4N, with
 // reverse charge), against what GSTR-3B paid
 const payable9 = (c: Ctx, head: (typeof PAID_HEADS)[number], col: Col): Values => {
   const paid = paidRow(c.y.paid[head]);
-  return c.state.final && c.state.final.table9 !== "4N" ? paid : { ...paid, payable: v(c.get("4N"), col) };
+  return c.as3b ? paid : { ...paid, payable: v(c.get("4N"), col) };
 };
 const cashOnly = (n: number): Values => ({ payable: round2(n), cash: round2(n) });
 // The rows of table 9 whose payable is 4N's, and whether staff use another
@@ -1507,7 +1512,7 @@ export interface RowResult {
 }
 
 // Every row's figures: the override where typed, else the returns' figure
-export function gstr9Values(y: YearReturns, itc2b: Heads, state: WorkingState, detail: JobDetail | null = null): Map<string, RowResult> {
+export function gstr9Values(y: YearReturns, itc2b: Heads, state: WorkingState, detail: JobDetail | null = null, filedOn: string | null = null): Map<string, RowResult> {
   const out = new Map<string, RowResult>();
   const busy = new Set<string>();
   const get = (code: string): Values => {
@@ -1532,7 +1537,7 @@ export function gstr9Values(y: YearReturns, itc2b: Heads, state: WorkingState, d
     out.set(code, { auto, value, changed });
     return value;
   };
-  const ctx: Ctx = { y, itc2b, detail, state, get };
+  const ctx: Ctx = { y, itc2b, detail, state, as3b: filedWith3b(filedOn), get };
   for (const row of ALL_ROWS) get(row.code);
   return out;
 }

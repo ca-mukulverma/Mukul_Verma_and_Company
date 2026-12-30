@@ -205,7 +205,7 @@ export function FinalToggle({ state, onChange, readOnly, userName, problems }: {
             <Unlock className="mr-1 h-3.5 w-3.5" /> Not final
           </Button>
         ) : (
-          <Button size="sm" onClick={() => (problems === 0 || confirm(`${problems} check(s) still show an error. Mark final anyway?`)) && onChange({ ...state, final: { at: new Date().toISOString(), by: userName, table9: "4N" } })}>
+          <Button size="sm" onClick={() => (problems === 0 || confirm(`${problems} check(s) still show an error. Mark final anyway?`)) && onChange({ ...state, final: { at: new Date().toISOString(), by: userName } })}>
             <Lock className="mr-1 h-3.5 w-3.5" /> Mark final (except HSN)
           </Button>
         ))}

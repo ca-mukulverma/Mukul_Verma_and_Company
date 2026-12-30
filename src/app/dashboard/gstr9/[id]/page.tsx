@@ -26,7 +26,7 @@ import { R9C_LABELS, STAGE_LABELS, files9c, fyLabel, fyText, needs9cByLaw } from
 import { REASON_TABLES, r9cChecks, r9cFinal, r9cWorking, reasonsOf, tables9c, type R9cInput } from "@/lib/gstr9c";
 import type { PanTurnover } from "@/lib/gstr9-pan";
 import type { ExcelBooks } from "@/lib/gstr9-books-excel";
-import { fyOfPortalName, portalYearWrong, booksCompanies, booksWaiting, bridge2b, ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, earlierItems, earlierRowNotes, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
+import { fyOfPortalName, portalYearWrong, booksCompanies, booksWaiting, bridge2b, ALL_ROWS, autoBookAdds, oneAWorking, withBookAdds, booksFromReturns, baseWorkingFull, booksRatesYear, booksYear, comparisons, earlierItems, earlierRowNotes, filedWith3b, gstr9Checks, gstr9Values, periodRates, readState, sumBooks, workPeriods, type WorkingState } from "@/lib/gstr9-working";
 import { rateRows } from "@/lib/gstr9-detail";
 import { reviewRequest } from "@/lib/gstr9-claude";
 import type { MatchLine } from "@/lib/gstr9-books";
@@ -332,7 +332,7 @@ function JobPage() {
   const months = useMemo(() => job?.periods.flatMap((p) => p.months) ?? [], [job]);
   // The return periods (a quarter for quarterly returns)
   const periods = useMemo(() => workPeriods(job?.periods ?? []), [job]);
-  const values = useMemo(() => (job ? gstr9Values(job.year, job.itc2b, state, detail) : null), [job, state, detail]);
+  const values = useMemo(() => (job ? gstr9Values(job.year, job.itc2b, state, detail, job.gstr9FiledOn) : null), [job, state, detail]);
   // The working with the books' ITC adjusted for the 2B bills ticked on the
   // Next year tab (when asked there): what the books' figures are read from
   const work = useMemo(() => ({ ...state, autoBookAdds: autoBookAdds(state, detail, periods) }), [state, detail, periods]);
@@ -806,7 +806,7 @@ function JobPage() {
         <TabsContent value="gstr9">
           <div className="space-y-4">
             <PortalPdfs files={job.files} state={state} onChange={change} readOnly={readOnly} />
-            <TablesTab values={values} state={state} onChange={change} checks={checks} readOnly={readOnly} rowNotes={items ? earlierRowNotes(items) : {}} />
+            <TablesTab filed9={filedWith3b(job.gstr9FiledOn)} values={values} state={state} onChange={change} checks={checks} readOnly={readOnly} rowNotes={items ? earlierRowNotes(items) : {}} />
           </div>
         </TabsContent>
         <TabsContent value="working">

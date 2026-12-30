@@ -39,9 +39,12 @@ export function TablesTab({
   checks,
   readOnly,
   rowNotes = {},
+  filed9 = false,
 }: {
   // What is kept out of a row for earlier years (earlierRowNotes)
   rowNotes?: Record<string, string>;
+  // Filed with GSTR-3B's payable in table 9: kept so
+  filed9?: boolean;
   values: Map<string, RowResult>;
   state: WorkingState;
   onChange: (next: WorkingState) => void;
@@ -112,7 +115,8 @@ export function TablesTab({
           <div key={t.no} className="overflow-x-auto rounded-md border">
             <div className="border-b bg-muted/50 px-3 py-2 text-sm font-semibold">
               {t.no}. {t.title}
-              {t.no === "9" && (
+              {t.no === "9" && filed9 && <div className="mt-1 text-xs font-normal">Already filed: tax payable is kept as filed, from GSTR-3B and not 4N</div>}
+              {t.no === "9" && !filed9 && (
                 <label className="mt-1 flex w-fit items-center gap-2 text-xs font-normal">
                   <Checkbox checked={other9} disabled={readOnly} onCheckedChange={(on) => tick9(!!on)} />
                   Use other figures for tax payable (unticked: tax of 4N)
@@ -153,8 +157,8 @@ export function TablesTab({
                       {cols.map((c) => {
                         if (!r.cols.includes(c)) return <td key={c} />;
                         const v = result?.value[c] ?? 0;
-                        const from4n = c === "payable" && !other9 && PAYABLE_9.includes(r.code);
-                        if (formula || readOnly || from4n)
+                        const locked9 = c === "payable" && (filed9 || !other9) && PAYABLE_9.includes(r.code);
+                        if (formula || readOnly || locked9)
                           return (
                             <td key={c} className="px-2 py-1 text-right tabular-nums">
                               {money(v)}

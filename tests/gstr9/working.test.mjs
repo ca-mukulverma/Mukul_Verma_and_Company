@@ -166,10 +166,13 @@ test("table 9: payable from 4N, paid from GSTR-3B 6.1, and what is left without 
   assert.equal(get("9-CGST").payable, get("4N").central);
   // Reverse charge is in it, though not in 5N
   assert.equal(round(get("4N").central - get("5N").central), get("4G").central);
-  // Marked final before payable was 4N's: kept, until opened again
-  const old = W.gstr9Values(year, W.year2b(periods, withPaid), { ...W.emptyState(), final: { at: "", by: "" } });
-  assert.equal(old.get("9-CGST").value.payable, 125280);
-  assert.equal(W.gstr9Values(year, W.year2b(periods, withPaid), { ...W.emptyState(), final: { at: "", by: "", table9: "4N" } }).get("9-CGST").value.payable, 124200);
+  // Marked final but not filed: 4N's. Filed before that was so: as filed
+  const finalState = { ...W.emptyState(), final: { at: "", by: "" } };
+  const payableOf = (st, filedOn) => W.gstr9Values(year, W.year2b(periods, withPaid), st, null, filedOn).get("9-CGST").value.payable;
+  assert.equal(payableOf(finalState, null), 124200);
+  assert.equal(payableOf(finalState, "2026-12-29"), 125280);
+  assert.equal(payableOf(W.emptyState(), "2026-12-23"), 125280);
+  assert.equal(payableOf(finalState, "2026-12-30"), 124200);
   // No difference from the tax paid is pointed out
   assert.ok(!W.gstr9Checks(values, year, null).some((c) => /6\.1|Table 9/.test(c.text)));
   // Other figures typed, and back to 4N: what else was typed stays

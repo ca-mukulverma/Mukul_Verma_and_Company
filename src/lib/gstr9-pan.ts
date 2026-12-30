@@ -45,6 +45,7 @@ export async function panTurnoverOf(jobId: string): Promise<PanTurnover | null> 
         gstin: true,
         clientId: true,
         financialYear: true,
+        gstr9FiledOn: true,
         filingQuarters: true,
         state: true,
         detail: true,
@@ -61,7 +62,7 @@ export async function panTurnoverOf(jobId: string): Promise<PanTurnover | null> 
     const r = await jobReturns(j);
     const state = readState(j.state, fy);
     const detail = readDetail(j.detail);
-    const values = gstr9Values(r.year, r.itc2b, state, detail);
+    const values = gstr9Values(r.year, r.itc2b, state, detail, j.gstr9FiledOn?.toISOString() ?? null);
     // As the GSTR-9 page works it out
     const periods = workPeriods(r.periods);
     const work = { ...state, autoBookAdds: autoBookAdds(state, detail, periods) };
