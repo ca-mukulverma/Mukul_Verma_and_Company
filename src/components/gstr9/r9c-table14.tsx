@@ -10,7 +10,7 @@ import type { Gstr9JobDetail } from "@/lib/gstr9-server";
 import { money } from "./cells";
 
 // Table 14 of GSTR-9C: closed until clicked, and the click fills it with the
-// books' ITC, expense by expense
+// books' ITC: purchases in A, all else in P as Others
 
 export function useTable14({ job, input, working, r9c, locked, set }: { job: Gstr9JobDetail; input: R9cInput; working: R9cWorking; r9c: R9cState; locked: boolean; set: (next: Partial<R9cState>) => void }) {
   const [busy, setBusy] = useState(false);
@@ -84,7 +84,7 @@ export function Table14Fill({ fill, locked, children }: { fill: ReturnType<typeo
       {found?.from === "tally" && (
         <details className="rounded-md border p-3 text-xs" open>
           <summary className="cursor-pointer font-semibold">Ledgers behind table 14, as just taken from Tally</summary>
-          <p className="py-1 text-muted-foreground">Each ledger is put in a row by its group and name. If one belongs in another row, change both rows above.</p>
+          <p className="py-1 text-muted-foreground">Goods bought are in row A (Purchases); every other ledger, capital goods and freight included, is in row P as Others. If one belongs in the other row, change both rows above.</p>
           {found.blocked > 0 && (
             <p className="py-1 text-amber-700 dark:text-amber-400">
               ITC of ₹{money(found.blocked)} is on ledgers blocked under 17(5): in the total ITC, not in the eligible.

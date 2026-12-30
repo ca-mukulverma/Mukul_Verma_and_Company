@@ -42,42 +42,48 @@ const run = (list, more = 0) => {
   return x;
 };
 
-test("each ledger's ITC in its row; one bill of two expenses split by value", () => {
-  const { rows } = run([bill([["Purchase of Diesel 18%", 1000], ["Freight Inward", 500]], 270), bill([["Office Rent", 100]], 18), bill([["Audit Fees", 200]], 36), bill([["Computer", 1000]], 180)]);
+test("purchases in A, all else in P as Others; one bill of two expenses split by value", () => {
+  const { rows, labels } = run([bill([["Purchase of Diesel 18%", 1000], ["Freight Inward", 500]], 270), bill([["Office Rent", 100]], 18), bill([["Audit Fees", 200]], 36), bill([["Computer", 1000]], 180)]);
   assert.deepEqual(rows["14A"], { value: 1000, itc: 180, eligible: 180 });
-  assert.deepEqual(rows["14B"], { value: 500, itc: 90, eligible: 90 });
-  assert.deepEqual([rows["14E"].itc, rows["14N"].itc, rows["14O"].itc], [18, 36, 180]);
-  assert.equal(rows["14C"], undefined);
+  assert.deepEqual(rows["14P"], { value: 1800, itc: 324, eligible: 324 });
+  assert.deepEqual(Object.keys(rows).sort(), ["14A", "14P"]);
+  assert.deepEqual(labels, { "14P": "Others" });
 });
 
 test("a return comes off value and ITC, blocked ITC is not eligible", () => {
   const { rows, blocked } = run([bill([["Purchase of Diesel 18%", 1000]], 180), bill([["Purchase of Diesel 18%", -100]], -18, "Debit Note"), bill([["Club Fees", 100]], 18)]);
   assert.deepEqual(rows["14A"], { value: 900, itc: 162, eligible: 162 });
-  assert.deepEqual(rows["14N"], { value: 100, itc: 18, eligible: 0 });
+  assert.deepEqual(rows["14P"], { value: 100, itc: 18, eligible: 0 });
   assert.equal(blocked, 18);
 });
 
 test("ITC reversed by journal lessens the ITC, not the value", () => {
   const { rows, reversed } = run([bill([["Office Rent", 100]], 18), ["Journal", [["Office Rent", -4], ["Input CGST", 2], ["Input SGST", 2]]]]);
-  assert.deepEqual(rows["14E"], { value: 100, itc: 14, eligible: 14 });
+  assert.deepEqual(rows["14P"], { value: 100, itc: 14, eligible: 14 });
   assert.equal(reversed, 4);
 });
 
-test("reverse charge ITC with its expense; ITC not in Tally in P", () => {
+test("reverse charge ITC and ITC not in Tally add up in P", () => {
   const rcm = ["Journal", [["Freight Inward", -1000], ["Supplier", 1000], ["RCM CGST", 25], ["RCM SGST", 25], ["Input CGST", -25], ["Input SGST", -25]]];
   const { rows, labels } = run([rcm], 300);
-  assert.deepEqual(rows["14B"], { value: 1000, itc: 50, eligible: 50 });
-  assert.deepEqual(rows["14P"], { itc: 300, eligible: 300 });
-  assert.ok(labels["14P"]);
+  assert.deepEqual(rows, { "14P": { value: 1000, itc: 350, eligible: 350 } });
+  assert.deepEqual(labels, { "14P": "Others" });
 });
 
-test("books without ledgers: GSTR-9's types, the rest purchases", () => {
+test("books without ledgers: GSTR-9's capital goods and services in P, the rest purchases", () => {
   const input = { values: new Map([["6B-CG", { value: { central: 50, state: 50 } }], ["6B-IS", { value: { integrated: 20 } }]]) };
-  assert.deepEqual(E.expenses14Types(input, 1000).rows, { "14A": { itc: 880, eligible: 880 }, "14O": { itc: 100, eligible: 100 }, "14N": { itc: 20, eligible: 20 } });
+  assert.deepEqual(E.expenses14Types(input, 1000).rows, { "14A": { itc: 880, eligible: 880 }, "14P": { itc: 120, eligible: 120 } });
   assert.deepEqual(E.expenses14Types(input, 60).rows, { "14A": { itc: 60, eligible: 60 } });
 });
 
 test("filling again replaces table 14 only", () => {
   const r = E.fill14({ rows: { "14C": { itc: 1 }, "5B": { amount: 2 } }, labels: { "14Q": "x", "9O": "y" } }, { rows: { "14A": { itc: 5 } }, labels: {} });
   assert.deepEqual(r, { use14: true, rows: { "5B": { amount: 2 }, "14A": { itc: 5 } }, labels: { "9O": "y" } });
+});
+
+test("imports are purchases; freight and expenses mapped as goods are not", () => {
+  Object.assign(L, { "Import of Goods": ["purchase_goods", "Local Purchase"], "Freight on Purchase": ["purchase_goods", "Local Purchase"], "Diesel": ["purchase_goods", "Direct Expenses"], "Packing Material": ["purchase_goods", "Direct Expenses"] });
+  mapping.ledgers = Object.fromEntries(Object.entries(L).map(([k, [role]]) => [k, { role }]));
+  const { ledgers } = run([bill([["Import of Goods", 100]], 18), bill([["Freight on Purchase", 100]], 18), bill([["Diesel", 100]], 18), bill([["Packing Material", 100]], 18)]);
+  assert.deepEqual(Object.fromEntries(ledgers.map((x) => [x.ledger, x.code])), { "Import of Goods": "14A", "Freight on Purchase": "14P", Diesel: "14P", "Packing Material": "14A" });
 });
