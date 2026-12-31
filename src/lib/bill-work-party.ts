@@ -77,3 +77,25 @@ export function remarkWithParty(party: WorkParty | null, remark: string | null) 
   const line = `Party: ${party.name}${party.gstin ? ` (${party.gstin})` : ""}`;
   return remark ? `${line} – ${remark}` : line;
 }
+
+interface OtherFields {
+  name: string;
+  address: string;
+  gstin: string;
+}
+
+// The name typed under Other changed. The saved address and GSTIN belong to the
+// saved name: they are cleared for a different name, so its bill isn't reported
+// under the previous party's GSTIN, and return with the saved name. Anything
+// typed since is kept.
+export function otherRenamed(other: OtherFields, name: string, saved: OtherFields | null): OtherFields {
+  if (!saved?.name.trim()) return { ...other, name };
+  const was = sameName(other.name, saved.name);
+  const is = sameName(name, saved.name);
+  const next = (key: "address" | "gstin") => {
+    if (was && !is && other[key] === saved[key]) return "";
+    if (!was && is && !other[key]) return saved[key];
+    return other[key];
+  };
+  return { name, address: next("address"), gstin: next("gstin") };
+}

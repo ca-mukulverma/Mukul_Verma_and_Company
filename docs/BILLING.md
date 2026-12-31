@@ -226,6 +226,9 @@ was filed for is still named (`lib/bill-work-party.ts`):
 - The **printed bill** (PDF and Word) has *On account of: name* above the
   description. Bills are printed from what is saved, so an earlier bill shows
   the line too when downloaded or emailed again.
+- A different name typed under **Other** clears the previous party's address and
+  GSTIN in the form (*Put them back* undoes it), so the bill isn't printed or
+  reported as B2B under that party's GSTIN.
 - The party ledger is that of whoever is billed. An outside party's own
   connector or Tally ledger is used only while the bill is in its name.
 

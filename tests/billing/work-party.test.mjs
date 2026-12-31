@@ -38,6 +38,19 @@ test("only the name changed under Other: the old GSTIN left there doesn't hide t
   assert.equal(P.otherWorkParty(b)?.name, "Sample Traders");
 });
 
+test("a new name under Other clears the previous party's address and GSTIN", () => {
+  const saved = { name: "Sample Traders", address: "Bhopal", gstin: outside.gstin };
+  const moved = P.otherRenamed(saved, "Example Chamber", saved);
+  assert.deepEqual(moved, { name: "Example Chamber", address: "", gstin: "" });
+  assert.deepEqual(P.otherRenamed(moved, "Sample Traders", saved), saved);
+  assert.equal(P.otherRenamed(saved, "M/s Sample Traders", saved).gstin, outside.gstin);
+  // Typed since: kept
+  const typed = { ...moved, gstin: payer.gstin };
+  assert.equal(P.otherRenamed(typed, "Example Chamber Ltd", saved).gstin, payer.gstin);
+  // A new entry has nothing saved
+  assert.equal(P.otherRenamed(typed, "X", null).gstin, payer.gstin);
+});
+
 test("the same name written differently", () => {
   assert.ok(P.sameName("M/s ABC Private Limited", "Abc Pvt. Ltd."));
   assert.ok(!P.sameName("ABC Traders", "ABD Traders"));

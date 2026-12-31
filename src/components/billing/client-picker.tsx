@@ -1,5 +1,6 @@
 "use client";
 
+import { otherRenamed, sameName } from "@/lib/bill-work-party";
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { useSession } from "next-auth/react";
@@ -358,6 +359,10 @@ export function BillToPicker({
 }) {
   const unknown = allowUnknown && !!value.unknown;
   const other = unknown ? null : value.other;
+  // The Other party the form opened with (see otherRenamed)
+  const [saved] = useState(value.other);
+  const clearedFrom =
+    other && saved && !sameName(other.name, saved.name) && ((saved.gstin && !other.gstin) || (saved.address && !other.address)) ? saved : null;
   const useOther = () => onChange({ client: null, other: other ?? { name: "", address: "", gstin: "" } });
   return (
     <div className="space-y-3">
@@ -406,9 +411,26 @@ export function BillToPicker({
               autoFocus
               placeholder="Person or firm the bill is made out to"
               value={other.name}
-              onChange={(e) => onChange({ client: null, other: { ...other, name: e.target.value } })}
+              onChange={(e) => onChange({ client: null, other: otherRenamed(other, e.target.value, saved) })}
             />
           </div>
+          {clearedFrom && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              The address and GSTIN of {clearedFrom.name} were cleared, as the name changed.{" "}
+              <button
+                type="button"
+                className="underline"
+                onClick={() =>
+                  onChange({
+                    client: null,
+                    other: { ...other, address: other.address || clearedFrom.address, gstin: other.gstin || clearedFrom.gstin },
+                  })
+                }
+              >
+                Same party? Put them back
+              </button>
+            </p>
+          )}
           <div className="space-y-1">
             <Label htmlFor="other-address">Address (optional)</Label>
             <Textarea
