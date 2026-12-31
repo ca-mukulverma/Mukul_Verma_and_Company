@@ -185,6 +185,15 @@ given an amount or approved before that. Whoever logged it is notified of the
 client chosen, and *My entries* shows *Client to be chosen by the billing
 manager* meanwhile.
 
+**Income ledger while approving.** On bills in the billing manager's list and in
+Admin's final approval queue, a line below the party ledger shows
+the **income ledger** (service) the bill goes to in Tally, so both are
+confirmed together. A bill without its own shows the default from Company
+profiles, marked as such; with neither, *Income ledger: not set* is in amber
+once the amount is entered. **Check / change** (or **Choose ledger**) opens the
+*Tally ledger* window. A missing income ledger doesn't stop the approval; the
+bill then waits on the Tally tab.
+
 **Party ledger while approving.** On bills in the billing manager's list and
 in Admin's final approval queue, a line shows the **party ledger** the bill
 goes to in Tally and where it comes from: the connector's ledger, the ledger
