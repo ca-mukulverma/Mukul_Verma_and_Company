@@ -126,6 +126,8 @@ export function BillList({
   const debouncedSearch = useDebounce(search, 300);
   const [bills, setBills] = useState<Bill[] | null>(null);
   const [total, setTotal] = useState(0);
+  // Company profiles' income ledger for bills without their own, by bill type
+  const [defaultLedgers, setDefaultLedgers] = useState<Record<string, string>>({});
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<{ bill: Bill; dialog: BillDialog } | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -160,6 +162,7 @@ export function BillList({
       });
       setBills(response.data.bills);
       setTotal(response.data.total);
+      setDefaultLedgers(response.data.defaultIncomeLedgers ?? {});
       setSelected(new Set());
     } catch (error) {
       toast.error(apiErrorMessage(error, "Could not load bills"));
@@ -381,6 +384,7 @@ export function BillList({
             <BillCard
               key={bill.id}
               bill={bill}
+              defaultIncomeLedger={bill.type ? defaultLedgers[bill.type] : undefined}
               mode={mode}
               onOpen={(dialog) => setOpen({ bill, dialog })}
               onSetType={(type) => setType(bill, type)}
@@ -421,8 +425,14 @@ export function BillList({
   );
 }
 
+// Bills whose amount (and usually income ledger) is still to be entered
+function isBeforeAmount(status: BillStatusValue) {
+  return status === "draft" || status === "awaiting_amount";
+}
+
 function BillCard({
   bill,
+  defaultIncomeLedger,
   mode,
   onOpen,
   onSetType,
@@ -437,6 +447,8 @@ function BillCard({
   onLogAgain,
 }: {
   bill: Bill;
+  // Used in Tally when the bill has no income ledger of its own
+  defaultIncomeLedger?: string;
   mode: BillListMode;
   onOpen: (dialog: BillDialog) => void;
   onSetType: (type: MvcBillTypeValue) => void;
@@ -457,10 +469,13 @@ function BillCard({
   const editable = (EDITABLE_BILL_STATUSES as string[]).includes(bill.status);
   const canManage = mode === "manage" && bill.canManage;
   const isAwaitingMe = mode === "amounts" && bill.status === "awaiting_amount";
-  // The billing manager and Admin see the party ledger while approving, and
-  // can correct it until final approval
+  // The billing manager and Admin see the party ledger and the income ledger
+  // while approving. The party can be corrected until final approval, the
+  // income ledger at any time.
   const showsLedger = (mode === "manage" || mode === "final") && bill.canManage && !["cancelled", "not_billable"].includes(bill.status);
   const canFixLedger = showsLedger && PARTY_EDITABLE_STATUSES.includes(bill.status);
+  // New bills get their income ledger with the amount, so it is only flagged after that
+  const incomeLedgerMissing = !bill.incomeLedger && !defaultIncomeLedger && !isBeforeAmount(bill.status);
 
   return (
     <Card>
@@ -528,7 +543,7 @@ function BillCard({
             <span className="font-medium text-foreground/80">{billWhereabouts(bill)}</span>
           )}
           {bill.amountEnteredBy && <span>Amount by {bill.amountEnteredBy.name}</span>}
-          {canManage && bill.incomeLedger && <span>Tally: {bill.incomeLedger.name}</span>}
+          {canManage && !showsLedger && bill.incomeLedger && <span>Tally: {bill.incomeLedger.name}</span>}
           <EmailStatus bill={bill} compact />
         </div>
         {showsLedger && (
@@ -554,6 +569,33 @@ function BillCard({
                 {bill.partyLedger ? "Check / change" : "Choose client"}
               </Button>
             )}
+          </div>
+        )}
+        {showsLedger && (
+          <div
+            className={cn(
+              "flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border px-2 py-1 text-xs",
+              incomeLedgerMissing
+                ? "border-amber-400 bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+                : "bg-muted/40"
+            )}
+          >
+            <BookOpen className="h-3.5 w-3.5 shrink-0" />
+            {bill.incomeLedger ? (
+              <span>
+                Income ledger: <span className="font-semibold">{bill.incomeLedger.name}</span>
+              </span>
+            ) : defaultIncomeLedger ? (
+              <span>
+                Income ledger: <span className="font-semibold">{defaultIncomeLedger}</span>{" "}
+                <span className="opacity-75">(default in Company profiles – none set on the bill)</span>
+              </span>
+            ) : (
+              <span className="font-medium">Income ledger: not set</span>
+            )}
+            <Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={() => onOpen("income_ledger")}>
+              {bill.incomeLedger || defaultIncomeLedger ? "Check / change" : "Choose ledger"}
+            </Button>
           </div>
         )}
         {bill.remark && <p className="text-xs text-muted-foreground">Remark: {bill.remark}</p>}

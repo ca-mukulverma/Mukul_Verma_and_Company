@@ -11,6 +11,7 @@ import {
   getBillingAccess,
   getBillingManagerIds,
   hasBillTo,
+  managesCompany,
   notifyBillingUsers,
   otherPartySchema,
   serializeBill,
@@ -67,7 +68,7 @@ export async function GET(request: NextRequest) {
   const status = searchParams.get("status");
   const isQueue = (view === "manage" || view === "amounts") && (status === "returned" || WAITING_BILL_STATUSES.includes(status as never));
 
-  const [bills, total, sums] = await Promise.all([
+  const [bills, total, sums, defaults] = await Promise.all([
     prisma.bill.findMany({
       where,
       include: billInclude,
@@ -89,13 +90,27 @@ export async function GET(request: NextRequest) {
           _sum: { amount: true },
         })
       : Promise.resolve(null),
+    // The income ledger Tally gets for bills without their own (Company
+    // profiles), so whoever approves sees the ledger really used
+    view === "manage"
+      ? prisma.billingEntity.findMany({
+          where: { tallySalesLedger: { not: null } },
+          select: { type: true, tallySalesLedger: true },
+        })
+      : Promise.resolve([]),
   ]);
+  const defaultIncomeLedgers = Object.fromEntries(
+    defaults
+      .filter((e) => e.tallySalesLedger && managesCompany(access, e.type === "BEDGE" ? "BEDGE" : "MVC"))
+      .map((e) => [e.type, e.tallySalesLedger])
+  );
 
   return NextResponse.json({
     bills: bills.map((bill) => serializeBill(bill, access)),
     total,
     page,
     pages: Math.ceil(total / PAGE_SIZE),
+    defaultIncomeLedgers,
     ...(sums && {
       totals: sums.map((row) => ({ type: row.type, amount: Number(row._sum.amount ?? 0) })),
     }),
