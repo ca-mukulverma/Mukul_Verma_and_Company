@@ -76,11 +76,18 @@ export function billListWhere(
   }
 
   if (search) {
+    const byName = { contains: search, mode: "insensitive" } as const;
+    const client = { OR: [{ contactPerson: byName }, { companyName: byName }] };
+    const partyLinks: Prisma.BillWhereInput = {
+      OR: [{ complianceItem: { client } }, { gstr9Job: { client } }, { gstr9Job: { party: { legalName: byName } } }],
+    };
     where.OR = [
       { description: { contains: search, mode: "insensitive" } },
       { client: { contactPerson: { contains: search, mode: "insensitive" } } },
       { client: { companyName: { contains: search, mode: "insensitive" } } },
       { billToName: { contains: search, mode: "insensitive" } },
+      // The party of GST work billed to someone else (lib/bill-work-party.ts)
+      ...[partyLinks, { reissuedFrom: partyLinks }, { reissuedFrom: { reissuedFrom: partyLinks } }],
       // Who the work came from: the task's creator, or who logged it
       { task: { assignedBy: { name: { contains: search, mode: "insensitive" } } } },
       { taskId: null, createdBy: { name: { contains: search, mode: "insensitive" } } },

@@ -1,3 +1,4 @@
+import { otherWorkParty, remarkWithParty, workPartyInclude } from "@/lib/bill-work-party";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import ExcelJS from "exceljs";
@@ -47,7 +48,7 @@ export async function GET(request: NextRequest) {
         createdBy: { select: { name: true } },
         task: { select: { assignedBy: { select: { name: true } } } },
         amountEnteredBy: { select: { name: true } },
-        reissuedFrom: { select: { billNumber: true } },
+        ...workPartyInclude,
         reissuedAs: { select: { billNumber: true } },
       },
       orderBy: [{ billDate: "asc" }, { sequence: "asc" }],
@@ -137,7 +138,7 @@ export async function GET(request: NextRequest) {
       email: bill.emailStatus ? EMAIL_STATUS_LABELS[bill.emailStatus] : "Not emailed",
       emailedTo: bill.emailedTo ?? "",
       emailedAt: bill.emailedAt ? formatIndianDate(bill.emailedAt) : "",
-      remark: bill.remark ?? "",
+      remark: remarkWithParty(otherWorkParty(bill), bill.remark) ?? "",
     });
     added.alignment = { vertical: "top", wrapText: true };
     if (bill.status === "cancelled") added.font = { color: { argb: "FF999999" }, strike: true };

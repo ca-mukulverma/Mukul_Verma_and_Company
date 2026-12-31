@@ -1,5 +1,6 @@
 "use client";
 
+import { remarkWithParty } from "@/lib/bill-work-party";
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { format } from "date-fns";
@@ -104,15 +105,16 @@ function useBillAction({ bill, onDone }: Pick<DialogProps, "bill" | "onDone">) {
 // The bill, and why it was last sent back, so whoever acts on it sees the comment
 function BillSummary({ bill }: { bill: Bill }) {
   const client = billParty(bill) ?? "No client";
+  const remark = remarkWithParty(bill.workParty, bill.remark);
   return (
     <>
       <div className="rounded-md bg-muted/50 p-3 text-sm">
         <p className="font-medium">{client}</p>
         <p className="text-muted-foreground whitespace-pre-line line-clamp-3">{bill.description}</p>
         {/* Not printed on the bill: details for whoever enters the amount (e.g. the period) */}
-        {bill.remark && (
+        {remark && (
           <p className="mt-1 whitespace-pre-line break-words rounded bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-            <span className="font-medium">Remark:</span> {bill.remark}
+            <span className="font-medium">Remark:</span> {remark}
           </p>
         )}
         {bill.status === "awaiting_amount" && bill.amountRequestNote && (

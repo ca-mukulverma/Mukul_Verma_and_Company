@@ -1,5 +1,6 @@
 "use client";
 
+import { remarkWithParty } from "@/lib/bill-work-party";
 import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { toast } from "sonner";
@@ -346,6 +347,7 @@ export function BillingRegister({ types, onChanged }: { types: BillTypeValue[]; 
                     </TableCell>
                     <TableCell className="min-w-40">
                       {billParty(bill) ?? "—"}
+                      {bill.workParty && <p className="text-xs text-muted-foreground">{remarkWithParty(bill.workParty, null)}</p>}
                     </TableCell>
                     <TableCell className="min-w-48 max-w-72">
                       <p className="line-clamp-2">{bill.description.split("\n")[0]}</p>

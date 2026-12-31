@@ -211,6 +211,20 @@ the *Party ledger* window, until final approval:
 - A connector's client goes to the connector's ledger; change that in Billing
   → Connectors or the client's connector.
 
+**GST work billed to someone else.** When the bill of a return (Compliance, or
+GSTR 9 & 9C) is moved to another client or an Other name, the party the return
+was filed for is still named (`lib/bill-work-party.ts`):
+- The **remark** starts with *Party: name (GSTIN)* on the bill, in the approval
+  windows and in the Billing List's Excel; the Billing List shows it below the
+  client. Searching for the party's name finds the bill.
+- The **Tally narration** starts with the party's name instead of the billed
+  client's.
+- The party comes from the return the bill was raised for, so it can't be typed
+  over, it survives a reissue, and it goes away when the bill is moved back.
+  Bills logged by hand or from a task have no return behind them: they name only
+  the client billed.
+- The printed bill is unchanged.
+
 After final approval the ledger is fixed on the bill as before; a change then
 goes through an edit request.
 

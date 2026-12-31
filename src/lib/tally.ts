@@ -6,6 +6,7 @@ import { MVC_GST_STATE_CODE } from "@/lib/bill-formats";
 import { BillingAccess } from "@/lib/billing";
 import { billTypesOf, TALLY_DEFAULT_VOUCHER_TYPES, TALLY_DEFAULTS, TALLY_MVC_COMPANY } from "@/lib/billing-constants";
 import { billShowsGstin, clientLedger } from "@/lib/connectors";
+import { otherWorkParty, workPartyInclude } from "@/lib/bill-work-party";
 
 // Tally import (XML) of sales vouchers, one file per billing entity. The
 // four MVC names go into one Tally company, each in its own voucher type;
@@ -68,7 +69,7 @@ const tallyBillInclude = {
     },
   },
   connector: { select: { name: true } },
-  reissuedFrom: { select: { billNumber: true } },
+  ...workPartyInclude,
   incomeLedger: { select: { id: true, name: true } },
 } satisfies Prisma.BillInclude;
 
@@ -101,9 +102,10 @@ function oneLine(text: string) {
 }
 
 // The voucher's narration, as the firm writes it in Tally: the client, a tab,
-// then the work (and the bill a reissue replaces)
+// then the work (and the bill a reissue replaces). GST work billed to another
+// ledger names the party it was done for, not the one billed.
 export function voucherNarration(bill: TallyBill) {
-  const client = bill.client ? bill.client.companyName || bill.client.contactPerson : bill.billToName;
+  const client = otherWorkParty(bill)?.name ?? (bill.client ? bill.client.companyName || bill.client.contactPerson : bill.billToName);
   const work = oneLine(bill.description);
   return [
     client ? `${client}\t${work}` : work,

@@ -11,6 +11,7 @@ import {
   formatBillNumber,
   financialYearOf,
 } from "@/lib/billing-constants";
+import { otherWorkParty, workPartyInclude } from "@/lib/bill-work-party";
 
 // What the signed-in user may do in billing. Read from the database on every
 // request (not the session) so a permission removed by Admin applies at once.
@@ -120,7 +121,7 @@ export const billInclude = {
   amountRequestedFrom: { select: { id: true, name: true } },
   amountEnteredBy: { select: { id: true, name: true } },
   returnedBy: { select: { id: true, name: true } },
-  reissuedFrom: { select: { id: true, billNumber: true } },
+  ...workPartyInclude,
   reissuedAs: { select: { id: true, billNumber: true } },
   incomeLedger: { select: { id: true, name: true } },
   changeRequests: {
@@ -175,6 +176,8 @@ export function serializeBill(bill: BillWithRelations, access: BillingAccess) {
     description: bill.description,
     workDate: bill.workDate,
     remark: bill.remark,
+    // GST work billed to someone else: the party it was done for
+    workParty: otherWorkParty(bill),
     // When it reached its current stage, for "waiting 4 days"
     statusChangedAt: bill.statusChangedAt,
     task: bill.task,
@@ -211,7 +214,7 @@ export function serializeBill(bill: BillWithRelations, access: BillingAccess) {
         : null,
     billNumber: canSeeNumber ? bill.billNumber : null,
     billDate: canSeeNumber ? bill.billDate : null,
-    reissuedFrom: canSeeNumber ? bill.reissuedFrom : null,
+    reissuedFrom: canSeeNumber && bill.reissuedFrom ? { id: bill.reissuedFrom.id, billNumber: bill.reissuedFrom.billNumber } : null,
     reissuedAs: canSeeNumber ? bill.reissuedAs : null,
     emailedAt: canSeeNumber ? bill.emailedAt : null,
     emailedTo: canSeeNumber ? bill.emailedTo : null,
