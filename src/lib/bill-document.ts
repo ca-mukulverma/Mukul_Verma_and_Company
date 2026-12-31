@@ -6,6 +6,7 @@ import { BILL_FORMATS, MVC_GST_STATE_CODE } from "@/lib/bill-formats";
 import { billShowsGstin } from "@/lib/connectors";
 import { GST_STATES } from "@/lib/gst-states";
 import { clientPhones } from "@/lib/client-contacts";
+import { otherWorkParty, workPartyInclude } from "@/lib/bill-work-party";
 
 // Everything printed on one bill (PDF or Word). Built only for bills in a
 // Billing List the user may see, so amounts never reach anyone else.
@@ -44,6 +45,18 @@ export interface BillDocument {
     footerNote: string | null;
   };
   reissuedFromNumber: string | null;
+  // GST work billed to someone else: the party it was done for
+  onAccountOf: string | null;
+}
+
+// What is printed under DESCRIPTION. The party comes first, so a long
+// description can't push it off the bill.
+export function particularsLines(doc: Pick<BillDocument, "description" | "reissuedFromNumber" | "onAccountOf">) {
+  return [
+    ...(doc.onAccountOf ? [`On account of: ${doc.onAccountOf}`] : []),
+    ...doc.description.split("\n"),
+    ...(doc.reissuedFromNumber ? ["", `(Replaces bill no. ${doc.reissuedFromNumber})`] : []),
+  ];
 }
 
 export { GST_STATES };
@@ -129,7 +142,7 @@ export function billTotals(type: BillType, fee: number, stateCode: string | null
 
 const documentInclude = {
   client: { select: { contactPerson: true, companyName: true, address: true, gstin: true, email: true, connectorId: true, phone: true, phones: true } },
-  reissuedFrom: { select: { billNumber: true } },
+  ...workPartyInclude,
 } satisfies Prisma.BillInclude;
 
 // Loads the printable data for the given bills, in the order asked for.
@@ -199,6 +212,7 @@ export async function loadBillDocuments(ids: string[], access: BillingAccess): P
           footerNote: entity?.footerNote || null,
         },
         reissuedFromNumber: bill.reissuedFrom?.billNumber ?? null,
+        onAccountOf: otherWorkParty(bill)?.name ?? null,
       },
     ];
   });

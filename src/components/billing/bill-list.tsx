@@ -1,5 +1,6 @@
 "use client";
 
+import { remarkWithParty } from "@/lib/bill-work-party";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -598,7 +599,9 @@ function BillCard({
             </Button>
           </div>
         )}
-        {bill.remark && <p className="text-xs text-muted-foreground">Remark: {bill.remark}</p>}
+        {(bill.workParty || bill.remark) && (
+          <p className="text-xs text-muted-foreground">Remark: {remarkWithParty(bill.workParty, bill.remark)}</p>
+        )}
         {bill.status === "awaiting_amount" && bill.amountRequestNote && (
           <p className="whitespace-pre-line rounded-md bg-muted px-2 py-1 text-xs">
             Remark for the amount: {bill.amountRequestNote}

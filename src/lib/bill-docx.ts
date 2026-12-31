@@ -13,7 +13,7 @@ import {
   UnderlineType,
   WidthType,
 } from "docx";
-import { BillDocument } from "@/lib/bill-document";
+import { BillDocument, particularsLines } from "@/lib/bill-document";
 import { BILL_FORMATS, BillFormat, BillImage, billTotalRows, formatAmount } from "@/lib/bill-formats";
 import * as assets from "@/lib/bill-format-assets";
 import { formatIndianDate } from "@/lib/billing-constants";
@@ -175,10 +175,7 @@ function billTo(doc: BillDocument, format: BillFormat, width: number) {
 function particulars(doc: BillDocument, format: BillFormat, width: number) {
   const widths = columns(width, [14 / 180, 136 / 180, 30 / 180]);
   const text = hex(format.text);
-  const description = [
-    ...doc.description.split("\n"),
-    ...(doc.reissuedFromNumber ? ["", `(Replaces bill no. ${doc.reissuedFromNumber})`] : []),
-  ];
+  const description = particularsLines(doc);
   return table(
     widths,
     [

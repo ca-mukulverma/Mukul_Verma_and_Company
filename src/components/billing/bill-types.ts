@@ -1,5 +1,6 @@
 import axios from "axios";
 import { BillReturnKindValue, BillStatusValue, BillTypeValue, CompanyValue, MvcBillTypeValue } from "@/lib/billing-constants";
+import type { WorkParty } from "@/lib/bill-work-party";
 import { ClientOption } from "./client-picker";
 
 // A bill as returned by /api/bills (amounts are null when the user may not see them)
@@ -11,6 +12,8 @@ export interface Bill {
   description: string;
   workDate: string;
   remark: string | null;
+  // GST work billed to someone else: the party it was done for (or null)
+  workParty: WorkParty | null;
   statusChangedAt: string;
   // assignedBy: who created the task
   task: { id: string; title: string; assignedBy: { id: string; name: string } } | null;
