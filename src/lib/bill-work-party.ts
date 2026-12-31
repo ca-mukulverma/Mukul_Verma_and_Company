@@ -2,8 +2,8 @@ import type { Prisma } from "@prisma/client";
 
 // Whose GST work a bill is for. A return's bill (Compliance, GSTR 9 & 9C) may
 // be billed to someone else's ledger, e.g. whoever referred the party: the
-// party is then named in the bill's remark and the Tally narration, so the
-// bill can still be identified (docs/BILLING.md).
+// party is then named in the bill's remark, on the printed bill and in the
+// Tally narration, so the bill can still be identified (docs/BILLING.md).
 
 const nameSelect = { contactPerson: true, companyName: true, gstin: true } as const;
 
@@ -41,6 +41,16 @@ export interface WorkParty {
 const nameOf = (c: Named) => c.companyName || c.contactPerson;
 const same = (a?: string | null, b?: string | null) => !!a?.trim() && a.trim().toUpperCase() === b?.trim().toUpperCase();
 
+// "M/s ABC Private Limited" and "ABC Pvt. Ltd." are the same name
+const plainName = (name: string) =>
+  name
+    .toUpperCase()
+    .replace(/^\s*M\/S\b\.?/, "")
+    .replace(/\bPRIVATE\b/g, "PVT")
+    .replace(/\bLIMITED\b/g, "LTD")
+    .replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+export const sameName = (a: string, b: string) => plainName(a) === plainName(b);
+
 function linkedParty(bill: WorkLinks): WorkParty | null {
   const job = bill.gstr9Job;
   if (job) return { name: job.client ? nameOf(job.client) : job.party?.legalName ?? job.gstin, gstin: job.gstin };
@@ -50,13 +60,15 @@ function linkedParty(bill: WorkLinks): WorkParty | null {
 }
 
 // The party the return was filed for, when the bill is made out to someone
-// else; null when they are the same (by name or GSTIN) or it isn't GST work
-export function otherWorkParty(bill: WorkLinks & { client: Named | null; billToName: string | null; billToGstin?: string | null }): WorkParty | null {
+// else; null when they are the same or it isn't GST work. A saved client is
+// also matched by GSTIN; a name typed under Other is not, as the form keeps the
+// previous party's GSTIN when only the name is changed.
+export function otherWorkParty(bill: WorkLinks & { client: Named | null; billToName: string | null }): WorkParty | null {
   const party = linkedParty(bill);
   if (!party) return null;
-  const billed = bill.client ? { name: nameOf(bill.client), gstin: bill.client.gstin } : { name: bill.billToName, gstin: bill.billToGstin };
+  const billed = bill.client ? { name: nameOf(bill.client), gstin: bill.client.gstin } : { name: bill.billToName, gstin: null };
   if (!billed.name) return null; // no client chosen yet
-  return same(party.name, billed.name) || same(party.gstin, billed.gstin) ? null : party;
+  return sameName(party.name, billed.name) || same(party.gstin, billed.gstin) ? null : party;
 }
 
 // The bill's remark as shown: the party first, then what was typed

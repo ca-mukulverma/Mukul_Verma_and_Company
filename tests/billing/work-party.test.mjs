@@ -13,6 +13,7 @@ const jiti = createJiti(import.meta.url, {
 });
 process.env.DATABASE_URL ??= "postgresql://none:none@localhost:1/none";
 const P = await jiti.import(path.join(root, "src/lib/bill-work-party.ts"));
+const D = await jiti.import(path.join(root, "src/lib/bill-document.ts"));
 const T = await jiti.import(path.join(root, "src/lib/tally.ts"));
 
 const client = (companyName, gstin = null) => ({ contactPerson: "Contact", companyName, gstin });
@@ -30,6 +31,23 @@ test("monthly return moved to an Other name", () => {
   const b = bill({ client: null, billToName: "Someone Else", complianceItem: { client: client("Sample Mills") } });
   assert.equal(P.remarkWithParty(P.otherWorkParty(b), null), "Party: Sample Mills");
   assert.ok(T.voucherNarration(b).startsWith("Sample Mills\t"));
+});
+
+test("only the name changed under Other: the old GSTIN left there doesn't hide the party", () => {
+  const b = bill({ client: null, billToName: "Example Chamber", billToGstin: outside.gstin, gstr9Job: outside });
+  assert.equal(P.otherWorkParty(b)?.name, "Sample Traders");
+});
+
+test("the same name written differently", () => {
+  assert.ok(P.sameName("M/s ABC Private Limited", "Abc Pvt. Ltd."));
+  assert.ok(!P.sameName("ABC Traders", "ABD Traders"));
+});
+
+test("the printed bill names the party first", () => {
+  assert.deepEqual(D.particularsLines({ description: "GSTR-9\nGSTIN: X", reissuedFromNumber: "1", onAccountOf: "Sample Traders" }), [
+    "On account of: Sample Traders", "GSTR-9", "GSTIN: X", "", "(Replaces bill no. 1)",
+  ]);
+  assert.deepEqual(D.particularsLines({ description: "Audit", reissuedFromNumber: null, onAccountOf: null }), ["Audit"]);
 });
 
 test("a reissue, and a reissue of it, keep the party", () => {

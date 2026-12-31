@@ -1,5 +1,5 @@
 import { GState, jsPDF } from "jspdf";
-import { BillDocument } from "@/lib/bill-document";
+import { BillDocument, particularsLines } from "@/lib/bill-document";
 import { BILL_FORMATS, BillImage, billTotalRows, formatAmount } from "@/lib/bill-formats";
 import * as assets from "@/lib/bill-format-assets";
 import { formatIndianDate } from "@/lib/billing-constants";
@@ -117,10 +117,7 @@ function drawBill(pdf: jsPDF, doc: BillDocument) {
   set(10.5, BLACK, "normal");
   pdf.text("1", (L + NO_COL) / 2, Y_TABLE_HEAD + 8, { align: "center" });
   pdf.text(formatAmount(doc.fee), R - 2, Y_TABLE_HEAD + 8, { align: "right" });
-  const description = [
-    ...doc.description.split("\n"),
-    ...(doc.reissuedFromNumber ? ["", `(Replaces bill no. ${doc.reissuedFromNumber})`] : []),
-  ];
+  const description = particularsLines(doc);
   // A long description is printed smaller so that it fits the table
   const descriptionWidth = AMT_COL - NO_COL - 4;
   const room = Y_WORDS - Y_TABLE_HEAD - 10;

@@ -223,7 +223,11 @@ was filed for is still named (`lib/bill-work-party.ts`):
   over, it survives a reissue, and it goes away when the bill is moved back.
   Bills logged by hand or from a task have no return behind them: they name only
   the client billed.
-- The printed bill is unchanged.
+- The **printed bill** (PDF and Word) has *On account of: name* above the
+  description. Bills are printed from what is saved, so an earlier bill shows
+  the line too when downloaded or emailed again.
+- The party ledger is that of whoever is billed. An outside party's own
+  connector or Tally ledger is used only while the bill is in its name.
 
 After final approval the ledger is fixed on the bill as before; a change then
 goes through an edit request.

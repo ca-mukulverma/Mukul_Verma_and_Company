@@ -4,6 +4,7 @@ import { z } from "zod";
 import { authOptions, getSessionUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getBillingAccess, notifyBillingUsers } from "@/lib/billing";
+import { sameName } from "@/lib/bill-work-party";
 
 // Connectors bring clients to the firm and pay their fees, so a connector
 // client's bills go to the connector's ledger in Tally (see docs/BILLING.md).
@@ -89,13 +90,15 @@ export async function ledgersAtApproval(billIds: string[]) {
       id: true,
       billToName: true,
       client: { select: ledgerClientSelect },
-      // GSTR 9 & 9C of an outside party: its connector or own Tally ledger
+      // GSTR 9 & 9C of an outside party: its connector or own Tally ledger,
+      // unless the bill was made out to another name
       gstr9Job: { select: { party: { select: { legalName: true, tallyLedgerName: true, connector: { select: { id: true, name: true, tallyLedgerName: true } } } } } },
     },
   });
   return new Map(
     bills.map((b) => {
-      const party = b.gstr9Job?.party;
+      const jobParty = b.gstr9Job?.party;
+      const party = !b.client && jobParty && (!b.billToName || sameName(b.billToName, jobParty.legalName)) ? jobParty : null;
       return [
         b.id,
         {
